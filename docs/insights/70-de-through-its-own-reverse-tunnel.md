@@ -1,4 +1,4 @@
-# §68. DE through its own reverse tunnel: entry reaches the reserve again (2026-11-25)
+# §70. DE through its own reverse tunnel: entry reaches the reserve again (2026-11-25)
 
 Since the evening of 2026-11-18, entry (157.22.231.40) cannot open any connection to DE's address 212.60.153.208, nor to exit's 84.75.76.109 (§64). Exit got a reverse tunnel on 19.11, DE did not. On 2026-11-25 DE got one too. Like exit's tunnel, it was set up by hand on prod and is not in the repo; this section describes it.
 

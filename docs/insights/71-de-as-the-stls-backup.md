@@ -1,10 +1,10 @@
-# §69. DE as the stls backup: when exit's tunnel is down, stls goes to DE (2026-11-25)
+# §71. DE as the stls backup: when exit's tunnel is down, stls goes to DE (2026-11-25)
 
-On 2026-11-25 the hosting powered exit off for 37 minutes (11:53–12:30 UTC), and nothing that goes through exit worked. The owner asked to send users through DE in such a case, all users and not only the paid ones: «давай в случае сбоя всех». This covers stls, the main protocol since 2026-11-19. Like §64 and §68 it was set up by hand on prod; this section describes it, with the two scripts in full.
+On 2026-11-25 the hosting powered exit off for 37 minutes (11:53–12:30 UTC), and nothing that goes through exit worked. The owner asked to send users through DE in such a case, all users and not only the paid ones: «давай в случае сбоя всех». This covers stls, the main protocol since 2026-11-19. Like §64 and §70 it was set up by hand on prod; this section describes it, with the two scripts in full.
 
 ## Why a copy of the keys on DE
 
-Inside stls is Shadowsocks-2022 (`2022-blake3-aes-128-gcm`, multi-user): one server key plus one key per user, on exit's inbound :8444. DE knew none of them: its panel only holds the paid users' VLESS Reality keys (§68). So DE got its own Shadowsocks-2022 inbound with the same keys, and entry got a switch in front of the two.
+Inside stls is Shadowsocks-2022 (`2022-blake3-aes-128-gcm`, multi-user): one server key plus one key per user, on exit's inbound :8444. DE knew none of them: its panel only holds the paid users' VLESS Reality keys (§70). So DE got its own Shadowsocks-2022 inbound with the same keys, and entry got a switch in front of the two.
 
 ## The path
 
@@ -26,7 +26,7 @@ client -> entry :443 shadow-tls -> 127.0.0.1:19443 haproxy (frontend/backend stl
   - Only the keys come from exit. The inbound, the outbounds and the routing are fixed in the script, so a compromised exit cannot open anything but this loopback inbound.
   - Its routing is the guards of DE's own xray (ports 62789/11111/8081, `geoip:private`, bittorrent) plus DE's public address.
   - It checks every key's length and every email, runs `xray run -test`, and restarts the backup only when the config changed.
-- The tunnel (`nekovpn-revssh-de`, §68) got a fourth forward, `-R 172.17.0.1:19544:127.0.0.1:18444`.
+- The tunnel (`nekovpn-revssh-de`, §70) got a fourth forward, `-R 172.17.0.1:19544:127.0.0.1:18444`.
 
 ## On exit
 
@@ -37,7 +37,7 @@ client -> entry :443 shadow-tls -> 127.0.0.1:19443 haproxy (frontend/backend stl
 
 ## On entry
 
-- `/etc/ssh/sshd_config.d/61-nekovpn-de.conf` lets `nekovpn-de` hold 172.17.0.1:19544 as well (§68).
+- `/etc/ssh/sshd_config.d/61-nekovpn-de.conf` lets `nekovpn-de` hold 172.17.0.1:19544 as well (§70).
 - haproxy: frontend and backend `stls_out` (block at the end of `haproxy.cfg`; backup `haproxy.cfg.bak-stls-failover-20261125-140900`):
   - `server exit 127.0.0.1:19442 check inter 10s fall 2 rise 2 observe layer4 error-limit 10 on-error mark-down`;
   - `server de 172.17.0.1:19544 check inter 30s fall 2 rise 2 backup`;
@@ -58,7 +58,7 @@ client -> entry :443 shadow-tls -> 127.0.0.1:19443 haproxy (frontend/backend stl
 - **During a failover:**
   - traffic through DE is not counted against quotas: exit's panel counts, DE's backup does not;
   - users created since the last push cannot connect, and nobody would without the backup either.
-- **The stls probe goes the users' way,** so during a failover it reads OK through DE. Exit's outage shows on `reach:via:tun`, hy2 and the other protocols. The bot's alerts get out through DE's proxy (§68).
+- **The stls probe goes the users' way,** so during a failover it reads OK through DE. Exit's outage shows on `reach:via:tun`, hy2 and the other protocols. The bot's alerts get out through DE's proxy (§70).
 - **DE is small:** 1 CPU, 925 MB, and other people's services on it. It carries everyone for a short outage, not for days.
 
 ## Checked on 2026-11-25
