@@ -173,12 +173,14 @@ def tier_client_values(user, config,
       (``users.quota_gb``, which the monthly reset, the NekoVPN app's
       raise and an admin's gift write; never below the other-clients
       allowance, see ``demo_tiers``, and an admin's 0, unlimited, stays
-      0), DEMO_DAYS from now like a new key,
-      ``demo_limit_ip``. The monthly demo job renews it on the 1st.
+      0), the expiry of a new key (``monthly_renewal.demo_grant_expiry_ms``:
+      DEMO_DAYS, and past the next renewal), ``demo_limit_ip``. The
+      monthly demo job renews it on the 1st.
     """
+    from bot.services import monthly_renewal
     from bot.services.demo_tiers import demo_traffic_gb
     from bot.services.ru_exit import is_eligible
-    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    now = now or monthly_renewal.utc_now().replace(tzinfo=None)
     expiry = getattr(user, 'subscription_expiry', None)
     if is_eligible(user, now):
         return _paid_client_values(user, config, paid_until_ms(expiry))
@@ -189,15 +191,9 @@ def tier_client_values(user, config,
     demo_gb = _stored_quota_gb(user)
     if demo_gb != 0:
         demo_gb = max(demo_gb or 0.0, float(demo_traffic_gb(config, in_app=False)))
-    try:
-        days = int(getattr(config, 'DEMO_DAYS', 30))
-    except (TypeError, ValueError):
-        days = 30
     limit_ip = demo_limit_ip(user, config)
-    expiry_ms = 0
-    if days > 0:
-        until = now.replace(tzinfo=timezone.utc) + timedelta(days=days)
-        expiry_ms = int(until.timestamp() * 1000)
+    expiry_ms = monthly_renewal.demo_grant_expiry_ms(
+        monthly_renewal.demo_days(config), now)
     return {
         'expiryTime': expiry_ms,
         'enable': True,

@@ -1,4 +1,4 @@
-# §74. Paid access: a charge grants once, one date rule, the reserve follows the date, every payer reminded (2026-12-01)
+# §75. Paid access: a charge grants once, one date rule, the reserve follows the date, every payer reminded (2026-12-01)
 
 - **Found** while the payment flow was drawn (`docs/flows/09-payments.md`, PR #98). Four bugs on the paid path, each checked in the code before the fix.
 - **A Stars charge grants once** (`bot/services/stars_payments.py`).

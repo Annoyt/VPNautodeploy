@@ -18,7 +18,7 @@ NotificationService against it, on a real sqlite bot.db.
 """
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -33,7 +33,7 @@ GB = 1024 ** 3
 REALITY, WS, SS, WS2 = 1, 4, 5, 6
 FLOW = 'xtls-rprx-vision'
 # Last month's renewal: still ahead (tick turns off expired clients).
-OLD_EXPIRY = int((datetime.utcnow() + timedelta(days=30)).timestamp() * 1000)
+OLD_EXPIRY = int((datetime.now(timezone.utc) + timedelta(days=30)).timestamp() * 1000)
 
 
 class RacePanel:
@@ -49,13 +49,16 @@ class RacePanel:
       flow, as the panel did at 00:03:43.
     - ``lost_resets[email] = n``: the next n resets of that client are
       undone by the traffic job writing the old counters back.
+    - ``clock``: the traffic job's time, an aware UTC datetime; None is
+      the real clock.
     """
 
-    def __init__(self):
+    def __init__(self, clock=None):
         self.inbounds = {REALITY: {}, WS: {}, SS: {}, WS2: {}}
         self.rows = {}
         self.lost_resets = {}
         self.calls = []
+        self.clock = clock
 
     def has(self, email, *, used=0, total=5 * GB, enable=True,
             expiry=OLD_EXPIRY):
@@ -70,7 +73,7 @@ class RacePanel:
                             'expiryTime': expiry}
 
     def tick(self):
-        now_ms = int(datetime.utcnow().timestamp() * 1000)
+        now_ms = int((self.clock or datetime.now(timezone.utc)).timestamp() * 1000)
         for email, row in self.rows.items():
             spent = row['total'] and row['up'] + row['down'] >= row['total']
             expired = row['expiryTime'] and row['expiryTime'] <= now_ms
@@ -174,12 +177,12 @@ def seed(db, chat_id, status='demo'):
         email=f'user_{chat_id}@x', quota_gb=5.0))
 
 
-def run_job(db, panel):
+def run_job(db, panel, now=None):
     cfg = _config(db.db_path)
     svc = NotificationService(Mock(), db, cfg)
     with patch('bot.services.xui_service.XUIService',
                return_value=_xui(panel, cfg)), patch('time.sleep'):
-        svc._reset_demo_quota_sync()
+        svc._reset_demo_quota_sync(now)
     return svc
 
 
@@ -264,13 +267,13 @@ class TestMonthlyJob:
     def test_every_demo_user_starts_the_month_on(self, db):
         for chat_id in (1, 2, 3):
             seed(db, chat_id)
-        panel = RacePanel()
+        run = datetime(2026, 12, 1, 0, 3, 39, tzinfo=timezone.utc)
+        panel = RacePanel(clock=run)
         panel.has('user_1@x', used=6 * GB, enable=False)   # spent November
         panel.has('user_2@x', used=4 * GB)                 # at 80 %
         panel.has('user_3@x', used=1 * GB)
-        start_ms = int(datetime.utcnow().timestamp() * 1000)
 
-        svc = run_job(db, panel)
+        svc = run_job(db, panel, now=run)
 
         for chat_id in '123':
             state = panel.state(f'user_{chat_id}@x')
@@ -281,12 +284,11 @@ class TestMonthlyJob:
         # Right the first time: the re-read had nothing to renew again.
         assert [c for c in panel.calls if c[0] == 'reset'] == [
             ('reset', f'user_{c}@x') for c in '123']
-        # The next renewal is on the 1st: the expiry outlasts a 31-day
-        # month (30 days ran out on 2026-12-31, a day before it).
-        expiry = panel.state('user_1@x')['expiry']
-        assert expiry - start_ms > 32 * 86400 * 1000
-        assert db.get_setting('quota_reset_month') == \
-            datetime.utcnow().strftime('%Y-%m')
+        # A week past the next renewal (§74): 30 days ran out on
+        # 2026-12-31, a day before it.
+        jan_8 = datetime(2027, 1, 8, tzinfo=timezone.utc)
+        assert panel.state('user_1@x')['expiry'] == int(jan_8.timestamp() * 1000)
+        assert db.get_setting('quota_reset_month') == '2026-12'
 
     def test_the_recheck_renews_a_client_the_panel_turned_off_again(self, db):
         """The panel's traffic job can still write last month's counters
@@ -376,10 +378,3 @@ class TestQuotaAlertsWaitForTheRenewal:
                                      datetime(2026, 12, 2, 0, 2)])
     def test_after_the_hold_they_go_out_as_before(self, db, now):
         assert len(self.alert(db, now, '2026-11')) == 1
-
-
-def test_the_expiry_check_uses_the_monthly_horizon():
-    """A renewal on the 1st of a 31-day month must outlast the month."""
-    run = datetime(2026, 12, 1, 0, 3, 39)
-    expiry = run + timedelta(days=NotificationService.DEMO_RENEW_DAYS)
-    assert expiry > datetime(2027, 1, 1, 0, 3, 39) + timedelta(days=1)
