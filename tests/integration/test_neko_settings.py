@@ -69,6 +69,21 @@ class TestCommittedFile:
     def test_public_key_is_a_raw_ed25519_key(self):
         assert len(base64.b64decode(ns.PUBLIC_KEY, validate=True)) == 32
 
+    def test_the_users_address_is_named_but_not_first(self):
+        # The app sends SOS reports and asks for settings at every endpoint
+        # in order, and since 2026-11-18 users' subscriptions come from
+        # entry (§60), which needs neither exit nor the tunnel. Network
+        # diagnostics probe and upload to the first endpoint only, through
+        # the VPN (§67), and the profile sends entry's address DIRECT
+        # (GEOIP,RU): the probe would pass with the tunnel down, and
+        # entry's nginx would log the phone's own address.
+        users, mirror = 'https://radar.nekoweather.xyz:8443', 'https://sub.nekoweather.xyz:2096'
+        doc, _, _ = ns.decode(json.loads(ns.SIGNED.read_text(encoding='utf-8')))
+        endpoints = doc['endpoints']
+        assert users in endpoints and mirror in endpoints
+        assert endpoints[0] != users
+        assert endpoints.index(users) < endpoints.index(mirror)
+
 
 class TestSigning:
 
