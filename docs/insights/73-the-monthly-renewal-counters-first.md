@@ -32,6 +32,7 @@
 - **Prod, 2026-12-01 (with the owner's OK).**
   - The client was turned back on through the bot's update path (all four inbounds and the traffic row), then Xray was restarted through the panel at 11:21 UTC. The panel's database was backed up first, to `/opt/backups/x-ui-pre-enable-20261201-112119/` on exit.
   - The three `quota100:2026-12` rows of 00:02:33 were deleted from `notification_log`. bot.db was backed up first, to `/opt/backups/bot.db.pre-quota-marks-20261201-112318` on entry.
+- **Diagram:** `docs/flows/10-traffic-accounting.md`, steps A21 (the hold) and B5, B16, B22–B26 (the order, the re-read, the month record).
 - **Tests.**
   - `tests/integration/test_monthly_renew_race.py`: a fake panel whose traffic job runs after every call the bot makes. Seven mutants were killed by text replacement, the old order among them.
   - `tests/unit/test_xui_api_mode.py` and `tests/unit/test_notifications_helpers.py`.

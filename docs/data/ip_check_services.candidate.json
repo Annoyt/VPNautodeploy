@@ -562,14 +562,6 @@
    "nekovpn_lookup_by_ip": false
   },
   {
-   "host": "api.2ip.io",
-   "service": "2IP API",
-   "category": "ru_ip_check",
-   "source": "https://2ip.ru/free/",
-   "seen_in": [],
-   "nekovpn_lookup_by_ip": false
-  },
-  {
    "host": "api.sypexgeo.net",
    "service": "Sypex Geo",
    "category": "ru_ip_check",
@@ -743,7 +735,7 @@
   ],
   "notes": "NekoVPN's main screen (country flag) and the Panel's IP card ask these through the profile's rules (routedOutbound, lib/providers/outbound_ip.dart); DIRECT would show the user's real IP and country. The probe is dialled by the core itself, so a PROCESS-NAME rule for NekoVPN would not catch it. Options: keep these out of the list, or make the client probe through the selected proxy group (a client release). www.cloudflare.com/cdn-cgi/trace is also asked, but a path cannot be a host rule."
  },
- "conflict_runbook": "docs/runbooks/flclash_field_test.md steps 1 and 7 open https://ifconfig.me to see the exit IP; with ifconfig.me DIRECT the check would show the real IP. 2ip.io is not in the list and can take its place.",
+ "conflict_runbook": "Resolved 2026-12-01 (owner: «полевой на 2ip»): docs/runbooks/flclash_field_test.md steps 1 and 7 check the exit on https://2ip.io instead of ifconfig.me. 2ip.io and api.2ip.io stay out of the list; 2ip.ru is DIRECT already (category-ru) and would show the real address.",
  "ru_already_direct": [
   {
    "host": "ipv4-internet.yandex.net",
@@ -1039,6 +1031,14 @@
    "source": "https://yandex.ru/internet/",
    "seen_in": [],
    "why": "a general website; the Internetometer page calls ipv4-/ipv6-internet.yandex.net"
+  },
+  {
+   "host": "api.2ip.io",
+   "service": "2IP API",
+   "category": "ru_ip_check",
+   "source": "https://2ip.ru/free/",
+   "seen_in": [],
+   "why": "the field test checks the exit on https://2ip.io (owner, 2026-12-01); 2ip.io answers automated requests with a JS check, so whether its page reads the address from api.2ip.io is unknown: keep both in the tunnel"
   }
  ],
  "not_direct": {
