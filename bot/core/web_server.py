@@ -5091,13 +5091,12 @@ class WebAppServer:
                     self.db,
                 )
 
-                reason = (
-                    "Отсутствует username" if not user.username
-                    else "Заявка отклонена"
-                )
+                # The same reason as the «❌ Reject» button and /reject,
+                # in the user's language.
+                from bot.services.admin_notifications import reject_reason
                 await asyncio.to_thread(
                     self.notification_service.notify_rejected,
-                    chat_id, reason, user.lang
+                    chat_id, reject_reason(user), user.lang
                 )
             elif action == 'ban':
                 # Same as /ban command — kill the x-ui client so the ban
@@ -5156,18 +5155,19 @@ class WebAppServer:
                 # ext_* (email-only) users get it by mail instead of a
                 # send_message that throws on a non-Telegram chat_id.
                 if user.lang == 'ru':
+                    # No Turbo here: it has been off since 2026-09-21 (§76).
                     msg = (
                         "⭐ Вам выдан полный доступ!\n\n"
-                        "Теперь доступны все протоколы (включая Hysteria2 "
-                        "Turbo) и резервный сервер в Германии. Обновите "
-                        "подписку в приложении, чтобы изменения подтянулись."
+                        "Теперь доступны все протоколы и резервный сервер "
+                        "в Германии. Обновите подписку в приложении, чтобы "
+                        "изменения подтянулись."
                     )
                 else:
                     msg = (
                         "⭐ You've been upgraded to full access!\n\n"
-                        "All protocols (including Hysteria2 Turbo) and the "
-                        "DE backup server are now available. Refresh your "
-                        "subscription in the app to pick up the changes."
+                        "All protocols and the DE backup server are now "
+                        "available. Refresh your subscription in the app to "
+                        "pick up the changes."
                     )
                 await asyncio.to_thread(
                     self.notification_service._deliver_user_notice,

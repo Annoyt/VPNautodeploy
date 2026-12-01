@@ -2,12 +2,14 @@
 
 import logging
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 from bot.config import UserState
 from bot.core.state_machine import StateMachine
 from bot.handlers.callbacks.base import BaseCallbackHandler
-from bot.services.admin_notifications import build_rejected_user_keyboard
+from bot.services.admin_notifications import (
+    build_rejected_user_keyboard, reject_reason,
+)
 from bot.services.notifications import NotificationService
 from bot.services.user_lifecycle import revoke_user_key
 from bot.utils.exceptions import PermissionDeniedError, UserNotFoundError
@@ -214,16 +216,16 @@ class RejectUserHandler(BaseCallbackHandler):
         sm = StateMachine(self.db)
         sm.transition(target_id, UserState.REJECTED)
 
-        # Increment reject counter
+        # Increment reject counter on the row as transition() left it:
+        # `user` was read before the move, and saving it wrote pending_demo
+        # back — the request stayed open after «отклонена» (§76).
+        user = self.db.get_user(target_id) or user
         user.reject_count = (user.reject_count or 0) + 1
         self.db.save_user(user)
 
-        # Default rejection reason based on missing username
-        reason = "Отсутствует username в Telegram" if not user.username else "Заявка отклонена"
-
         # Notify user
         notifier = NotificationService(self.bot, self.db, self.config)
-        notifier.notify_rejected(target_id, reason, user.lang)
+        notifier.notify_rejected(target_id, reject_reason(user), user.lang)
 
         # Forum updates
         if digest:
@@ -487,28 +489,48 @@ class ResetApprovalHandler(BaseCallbackHandler):
         """Send permission denied message."""
         self.bot.send_message(chat_id=admin_id, text="❌ No permission.")
     
+    # The button sits on the card of a rejected user (TOPIC_REJECTED); a
+    # banned user could always be reset. Any other status is refused: an
+    # old card pressed after the user was approved or paid must not wipe
+    # a working key.
+    RESETTABLE_STATUSES = (UserState.REJECTED.value, UserState.BANNED.value)
+
     def _reset_approval(self, target_id: str, admin_id: str, message: dict) -> None:
-        """Reset user approval."""
+        """Reset user approval: back to new, key and device cleared, the
+        reject count zeroed, so the user can apply again.
+
+        An admin reset, like /reset and the dashboard's: set_state, not
+        transition. STATE_TRANSITIONS lets only banned go to new, so the
+        button refused every rejected user it is drawn for (§76).
+        """
         try:
             user = self.validator.validate_user_exists(target_id)
         except UserNotFoundError:
             self._send_user_not_found(admin_id, message, target_id)
             return
-        
-        # Try transition
-        sm = StateMachine(self.db)
-        success = sm.transition(target_id, UserState.NEW)
-        
-        if not success:
+
+        if user.status not in self.RESETTABLE_STATUSES:
             self._send_transition_error(admin_id, message, target_id, user.status)
             return
-        
+
+        sm = StateMachine(self.db)
+        if not sm.set_state(target_id, UserState.NEW):
+            self._send_transition_error(admin_id, message, target_id, user.status)
+            return
+
         # Remove from X-UI
         self._remove_from_xui(user)
-        
-        # Clear user data
-        self._clear_user_data(user)
-        
+
+        # Clear user data on the row as set_state left it: _clear_user_data
+        # saves the whole row it is given, and `user`, read before the
+        # move, wrote the old status back (a banned user stayed banned,
+        # though told «сброшено»).
+        fresh = self.db.get_user(target_id)
+        if fresh is None:   # the row vanished meanwhile: never the old status
+            user.status = UserState.NEW.value
+            fresh = user
+        self._clear_user_data(fresh)
+
         # Notify user
         self._notify_user_reset(target_id, user.lang)
         
@@ -584,18 +606,25 @@ class ResetApprovalHandler(BaseCallbackHandler):
 
 
 class CloseTicketHandler(BaseCallbackHandler):
-    """Handle close ticket callback."""
-    
+    """«🔒 Закрыть» under a ticket's first post.
+
+    Any forum admin may press it (the owner, 2026-12-01; §76), as any of
+    them may answer the ticket (``ForumHandler._is_forum_admin``): the
+    super admin, or an administrator of the forum group by getChatMember.
+    The group asked is always the forum group, wherever the button was
+    pressed, so a copy of the post in another chat closes nothing.
+    «🚫 Бан» stays with the super admin (``BanFromTicketHandler``).
+    """
+
     CALLBACK_PATTERN = 'close_ticket:'
-    
+
     def can_handle(self, callback_data: str) -> bool:
         return callback_data.startswith(self.CALLBACK_PATTERN)
-    
+
     def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
         """Process ticket closure."""
-        try:
-            self.validator.validate_admin(user_id)
-        except PermissionDeniedError:
+        forum_group = str(self.config.FORUM_GROUP_ID or '') or None
+        if not self._is_admin(str(user_id), forum_group):
             self.bot.send_message(chat_id=user_id, text="❌ No permission.")
             return
         
@@ -909,39 +938,70 @@ class MailRequestHandler(BaseCallbackHandler):
         if cb_id:
             self.bot.answer_callback_query(cb_id, text="Выдаю ключ…")
 
-        from bot.services.demo_tiers import demo_traffic_gb
-        demo_gb = demo_traffic_gb(self.config, in_app=False)
-        try:
-            from bot.handlers.admin import AdminHandler
-            admin = AdminHandler(self.bot, self.db, self.config)
-            sub_url = admin._provision_email_user(
-                addr, demo_gb, 30, status='demo')
-        except Exception as e:
-            logger.exception("mailreq: provisioning failed")
-            update_card(f"❌ <b>Ошибка выдачи:</b> {str(e)[:150]}")
+        # The address may be a user's already (§76): a key holder gets their
+        # own key again, a payer without one gets nothing, anyone else a
+        # demo key. The card said which (bot/services/mail_intake.py). The
+        # old path made every known address a demo key: a payer lost the
+        # paid status, quota and date.
+        from bot.services.mail_intake import address_owner
+        owner = address_owner(self.db, addr)
+        if owner is not None and owner.has_key:
+            user = self.db.get_user(owner.chat_id)
+            if user is None:
+                update_card("❌ <b>Юзер не найден</b> — письмо не отправлено.")
+                return
+            sub_url = self._own_key_url(user, update_card)
+            if not sub_url:
+                return
+            lang, platform = user.lang or 'ru', user.platform
+            sent_line = (f"✅ <b>Переслан:</b> свой ключ юзера ({user.status}) "
+                         f"отправлен письмом заново, тариф не менялся.")
+            audit = f"resend {user.status}"
+        elif owner is not None and owner.payer:
+            update_card(f"⚠️ <b>Не выдана:</b> адрес платного юзера "
+                        f"({owner.status}) без ключа, демо платному не выдаю. "
+                        f"Ключ — /addmail.")
             return
-        if not sub_url:
-            update_card("❌ <b>Ключ создан, но ссылка не собралась</b> "
-                        "(проверь SUB_PUBLIC_URL / WEBAPP_URL).")
-            return
+        else:
+            from bot.services.demo_tiers import demo_traffic_gb
+            demo_gb = demo_traffic_gb(self.config, in_app=False)
+            try:
+                from bot.handlers.admin import AdminHandler
+                admin = AdminHandler(self.bot, self.db, self.config)
+                # The user the card named (address_owner), when the address
+                # is someone's already: that account, not a second ext_.
+                known = {'chat_id': owner.chat_id} if owner else {}
+                sub_url = admin._provision_email_user(
+                    addr, demo_gb, 30, status='demo', **known)
+            except Exception as e:
+                logger.exception("mailreq: provisioning failed")
+                update_card(f"❌ <b>Ошибка выдачи:</b> {str(e)[:150]}")
+                return
+            if not sub_url:
+                update_card("❌ <b>Ключ создан, но ссылка не собралась</b> "
+                            "(проверь SUB_PUBLIC_URL / WEBAPP_URL).")
+                return
+            lang, platform = 'ru', None
+            sent_line = (f"✅ <b>Выдана:</b> демо-ключ ({demo_gb} ГБ/мес) "
+                         f"отправлен письмом.")
+            audit = f"demo {demo_gb}GB"
 
         mailer = None
         if getattr(self.bot, 'services', None):
             mailer = self.bot.services.get('email')
         if mailer is None or not mailer.is_configured():
-            update_card("⚠️ <b>Ключ создан, но SMTP не настроен</b> — "
+            update_card("⚠️ <b>Ключ есть, но SMTP не настроен</b> — "
                         "письмо не отправлено.")
             return
 
         import threading
 
         def _worker() -> None:
-            ok = mailer.send_key(addr, sub_url, lang='ru')
+            ok = mailer.send_key(addr, sub_url, lang=lang, platform=platform)
             if ok:
-                update_card(f"✅ <b>Выдана:</b> демо-ключ ({demo_gb} ГБ/мес) "
-                            f"отправлен письмом.")
+                update_card(sent_line)
             else:
-                update_card("⚠️ <b>Ключ создан, но письмо не ушло</b> — "
+                update_card("⚠️ <b>Ключ есть, но письмо не ушло</b> — "
                             "проверь SMTP, можно повторить /addmail.")
 
         threading.Thread(target=_worker, daemon=True,
@@ -949,6 +1009,39 @@ class MailRequestHandler(BaseCallbackHandler):
 
         try:
             self.db.log_admin_action(str(user_id), 'mailreq_approve', addr,
-                                     f"demo {demo_gb}GB")
+                                     audit)
         except Exception:
             pass
+
+    def _own_key_url(self, user, update_card) -> Optional[str]:
+        """The subscription link of a key holder's own key, as «🔑 Мой
+        ключ» gives it back (§44): a key the panel lost is put back under
+        its uuid with the user's own tier, a key the panel has is left
+        alone. A lapsed payer gets nothing: only a payment turns their key
+        on again. None, with the card saying why, when there is nothing to
+        send."""
+        from bot.services.billing import readd_client, tier_client_values
+        from bot.services.subscription import SubscriptionService
+        values = tier_client_values(user, self.config)
+        if values is None:
+            update_card("⚠️ <b>Не переслан:</b> платная подписка закончилась, "
+                        "ключ выключен. Продлить — /expire.")
+            return None
+        services = getattr(self.bot, 'services', None)
+        xui = services.get('xui') if isinstance(services, dict) else None
+        if xui is not None and user.email:
+            try:
+                if not xui.client_attached_sync(user.email):
+                    if not readd_client(xui, self.config, user, values):
+                        raise RuntimeError("re-add refused")
+                    logger.info(f"mailreq: lost key of {user.chat_id} re-added")
+            except Exception as e:
+                logger.warning(f"mailreq: key of {user.chat_id} not back: {e}")
+                update_card("❌ <b>Ключ не вернулся на панель</b> — письмо не "
+                            "отправлено. Проверь панель.")
+                return None
+        sub_url = SubscriptionService(self.config).build_subscription_url(user)
+        if not sub_url:
+            update_card("❌ <b>Ключ есть, но ссылка не собралась</b> "
+                        "(проверь SUB_PUBLIC_URL / WEBAPP_URL).")
+        return sub_url

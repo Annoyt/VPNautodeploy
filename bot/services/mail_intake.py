@@ -31,7 +31,7 @@ import email.utils
 import imaplib
 import logging
 import re
-from typing import Optional
+from typing import NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +42,59 @@ _MACHINE_SENDER = re.compile(
 )
 
 _LAST_UID_KEY = 'mail_intake_last_uid'
+
+
+class AddressOwner(NamedTuple):
+    """The user a key request's address belongs to, as the request card
+    and «✅ Выдать» (``MailRequestHandler``) see them."""
+    chat_id: str
+    status: str
+    has_key: bool   # demo / paid / support_topic with a uuid
+    payer: bool     # paid (lapsed too), or a payer with an open ticket
+    lapsed: bool    # a key holder whose paid-until date has passed
+
+
+# A key holder first, a payer before a demo user: when two rows share the
+# address, «Выдать» must find the one whose key and tier it would touch.
+_OWNER_SQL = (
+    "SELECT chat_id, status, "
+    "(status IN ('demo', 'paid', 'support_topic') "
+    " AND uuid IS NOT NULL AND uuid != '') AS has_key, "
+    "(status = 'paid' OR (status = 'support_topic' AND ("
+    " (subscription_expiry IS NOT NULL AND subscription_expiry != '')"
+    " OR previous_state = 'paid'))) AS payer, "
+    "uuid, subscription_expiry, previous_state "
+    "FROM users WHERE LOWER(TRIM(contact_email)) = ? "
+    "ORDER BY has_key DESC, payer DESC LIMIT 1"
+)
+
+
+def address_owner(db, addr: str) -> Optional[AddressOwner]:
+    """Who the address of a key request belongs to: the user whose
+    ``contact_email`` it is, case and spaces aside. None when nobody has
+    it, or when the lookup fails. ``users.email`` is the synthetic panel
+    id and never matches a real address.
+
+    «Выдать» re-sends a key holder's own key, gives a payer without a key
+    nothing, and a demo key to anyone else (§76); the card says which."""
+    try:
+        with db._connect() as conn:
+            row = conn.execute(
+                _OWNER_SQL, ((addr or '').strip().lower(),)).fetchone()
+    except Exception as e:
+        logger.warning(f"mail_intake: owner lookup failed: {e}")
+        return None
+    if not row:
+        return None
+    has_key, payer = bool(row[2]), bool(row[3])
+    # Lapsed by the payer rule «🔑 Мой ключ» and the re-send use
+    # (billing.tier_client_values): only a payment turns such a key on.
+    from types import SimpleNamespace
+    from bot.services.ru_exit import is_eligible
+    lapsed = has_key and payer and not is_eligible(SimpleNamespace(
+        status=row[1], uuid=row[4], subscription_expiry=row[5],
+        previous_state=row[6]))
+    return AddressOwner(str(row[0]), row[1] or '', has_key, payer, lapsed)
 
 
 class MailIntakeService:
@@ -198,22 +251,18 @@ class MailIntakeService:
                 "AND status = 'pending'", (addr,),
             ).fetchone():
                 return False
-            known = conn.execute(
-                "SELECT chat_id, status FROM users WHERE contact_email = ? "
-                "LIMIT 1", (addr,),
-            ).fetchone()
+            owner = address_owner(self.db, addr)
             cur = conn.execute(
                 "INSERT INTO email_requests "
                 "(from_addr, subject, message_id, imap_uid, known_user) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (addr, subject, message_id, uid,
-                 known[0] if known else None),
+                 owner.chat_id if owner else None),
             )
             req_id = cur.lastrowid
             conn.commit()
 
-        self._notify_admin(req_id, addr, subject,
-                           known[1] if known else None)
+        self._notify_admin(req_id, addr, subject, owner)
         return True
 
     # ---- SOS by mail (IMPROVEMENT_PLAN E24) ----
@@ -302,7 +351,7 @@ class MailIntakeService:
             return value
 
     def _notify_admin(self, req_id: int, addr: str, subject: str,
-                      known_status: Optional[str]) -> None:
+                      owner: Optional[AddressOwner]) -> None:
         from bot.services.demo_tiers import demo_traffic_gb
         demo_gb = demo_traffic_gb(self.config, in_app=False)
         lines = [
@@ -311,13 +360,30 @@ class MailIntakeService:
         ]
         if subject:
             lines.append(f"Тема: {subject}")
-        if known_status:
+        # What «Выдать» will do — MailRequestHandler decides the same way.
+        if owner is None:
+            lines.append(f"«Выдать» = демо {demo_gb} ГБ/мес письмом.")
+        elif owner.lapsed:
             lines.append(
-                f"⚠️ Уже есть юзер со статусом <b>{known_status}</b> — "
-                f"«Выдать» просто перешлёт ключ заново."
+                f"⚠️ Уже есть юзер со статусом <b>{owner.status}</b>: платная "
+                f"подписка закончилась, ключ выключен — «Выдать» ничего не "
+                f"перешлёт. Продлить — /expire."
+            )
+        elif owner.has_key:
+            lines.append(
+                f"⚠️ Уже есть юзер со статусом <b>{owner.status}</b> — "
+                f"«Выдать» перешлёт его ключ заново, тариф не изменится."
+            )
+        elif owner.payer:
+            lines.append(
+                f"⚠️ Уже есть юзер со статусом <b>{owner.status}</b>, ключа "
+                f"нет — демо платному «Выдать» не даст. Ключ — /addmail."
             )
         else:
-            lines.append(f"«Выдать» = демо {demo_gb} ГБ/мес письмом.")
+            lines.append(
+                f"⚠️ Уже есть юзер со статусом <b>{owner.status}</b>, ключа "
+                f"нет — «Выдать» = демо {demo_gb} ГБ/мес письмом."
+            )
         keyboard = {'inline_keyboard': [[
             {'text': '✅ Выдать', 'callback_data': f'mailreq:ok:{req_id}'},
             {'text': '❌ Отклонить', 'callback_data': f'mailreq:no:{req_id}'},
