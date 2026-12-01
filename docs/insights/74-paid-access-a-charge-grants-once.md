@@ -1,0 +1,30 @@
+# §74. Paid access: a charge grants once, one date rule, the reserve follows the date, every payer reminded (2026-12-01)
+
+- **Found** while the payment flow was drawn (`docs/flows/09-payments.md`, PR #98). Four bugs on the paid path, each checked in the code before the fix.
+- **A Stars charge grants once** (`bot/services/stars_payments.py`).
+  - **The bug.** The polling loop confirms a batch of updates only with its next getUpdates. A bot that stopped between handling a `successful_payment` and that request got the payment again: a deploy restarts the container, and so does a crash. Every delivery extended the subscription by the months bought. The charge id (`telegram_payment_charge_id`) went only into the audit line.
+  - **The ledger.** Table `stars_payments`: `charge_id` (primary key), `chat_id`, `months`, `stars`, `paid_until`, `received_at`, `granted_at`. The row is written before the grant, with the date this payment gives; `granted_at` is set after the grant.
+  - **A charge seen before.** With `granted_at`: nothing is done, no grant, no message to the payer, no line for the admin. Without it the first delivery stopped mid-grant: the grant runs again with the row's date, never with one earlier than the user's own. `grant_paid_access` writes absolute values, so two runs with one date grant once.
+  - **Never at the payer's cost.** A payment without a charge id, or a ledger that cannot be read or written, is granted without the check, as before.
+  - **Backups.** The table goes into the daily backup (it is not in `BOT_DB_LEFT_OUT`): it is the record of what was paid, and a refund (`refundStarPayment`) needs the charge id. The first payment creates it (`CREATE TABLE IF NOT EXISTS`); there is no migration.
+- **One date rule** (`billing.extended_paid_until`).
+  - /approve_payment set «now + 30 days» by the server's clock, so a payer who renewed early lost the days they had left.
+  - Now a Stars payment, /approve_payment and the dashboard's «⭐ Paid» all count from the paid-until date while it is still ahead, and from now otherwise, in naive UTC. A date with a zone is read in UTC; the dashboard's grant used to fail on one.
+- **The DE reserve follows the paid-until date** (`fallback_node.reserve_allowed`).
+  - **The bug.** The gate was `FALLBACK_ALLOWED_STATUSES` alone, and a lapsed payer keeps status `paid`: the exit panel's expiry is what switches the main key off. The reserve's client is added with `expiryTime` 0 and removed only when the key is revoked. A lapsed payer's profile kept the DE server, and their client on DE kept working.
+  - **The profile.** Every format (sing-box, Clash, xray, links) and the /kit files carry the reserve only until the payer lapses, by the menu's own rule (`user_status.lapsed`, «⌛ Подписка закончилась»). No date, or one that does not parse, is no limit.
+  - **The panel.** The background call of /sub and the /kit worker run `sync_client`. Before the date it runs `ensure_client`; after it, `drop_client` takes the client off the DE panel: delClient by uuid, once a read shows the client is there. That answer is reused for 10 minutes, like `ensure_client`'s. After a payment the next fetch adds the client back with the same uuid.
+  - **Unchanged.** A demo user with an open ticket (`support_topic` without a paid-until date) still gets the reserve, as the status rule always gave it. Whether they should is the owner's call; the RU-zone, xhr and the SSH exit use the stricter `ru_exit.is_eligible`.
+  - **Not covered.** A lapsed payer whose app never fetches the profile again keeps the DE client until their next /sub or /kit, or until the key is revoked; the profile header asks for a refresh every 6 hours. The same goes for payers who lapsed before this change. A sweep of the DE panel would close that and is not done.
+- **Every payer gets the reminder a day before the end.**
+  - **The bug.** The hourly reminder read only the active `subscriptions` rows, and a Stars payment created none: `grant_paid_access` updated the active rows, and only /approve_payment and the dashboard create one. A payer who paid only with Stars was never reminded.
+  - **The row.** `grant_paid_access` creates it for a payer who has none: plan `stars` for a Stars payment, `monthly` for an admin's grant.
+  - **The reminder.** `Database.get_expiring_subscriptions` also reads payers without an active row (status `paid` or `support_topic`) by `users.subscription_expiry`. Whoever paid only with Stars before this change is reminded too, with no backfill. A row's holder is read by the row, as before; nobody else is added.
+- **Prod:** not read or touched by this change; the deploy is the owner's word.
+- **Diagram:** `docs/flows/09-payments.md` (PR #98): steps A10, A13, B8, B17, B18, C4, D2, D6, and a step for a payment delivered again.
+- **Tests** (real sqlite; each fix was undone by text replacement and its tests went red):
+  - `tests/integration/test_stars_charge_once.py`: a polling run that stops before it confirms the batch, then a second one; a grant cut short before and after its write; the backup copy keeps the ledger.
+  - `tests/integration/test_paid_until_extension.py`: the same date from all three surfaces; a server clock five hours off UTC.
+  - `tests/integration/test_sub_fallback_provisioning.py::TestLapsedPayer`: a fake 2.8.x panel with delClient; every /sub format, /kit, a payment and a second lapse.
+  - `tests/integration/test_expiry_reminder.py`: the row, and the hourly job with and without one.
+  - `tests/unit/test_billing.py`, `tests/unit/test_fallback_node.py`.

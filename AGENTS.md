@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§72: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§74: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -170,7 +170,9 @@ Files with this mark: `test_database.py`, `test_security.py`, `test_state_machin
 | `bot/handlers/callbacks/user*.py` | Corresponding unit + integration callback tests |
 | `bot/utils/user_label.py` (how an admin sees a user) | `userLabel` in `bot/webapp/app.js` (the same rule), `tests/integration/test_email_user_labels.py`, `TestEmailUsers` in `tests/e2e/test_dashboard_playwright.py` |
 | `bot/services/xui_service.py` | `tests/integration/test_xui_service.py`, `tests/integration/test_code_review_fixes.py` |
-| `bot/services/billing.py` | `tests/unit/test_billing.py`, `tests/integration/test_limit_ip.py`, `tests/integration/test_mykey_lost_key.py` (the key re-add uses its values) |
+| `bot/services/billing.py` | `tests/unit/test_billing.py`, `tests/integration/test_limit_ip.py`, `tests/integration/test_mykey_lost_key.py` (the key re-add uses its values); `extended_paid_until` and the subscriptions row: `tests/integration/test_paid_until_extension.py`, `tests/integration/test_expiry_reminder.py` (§74) |
+| `bot/services/stars_payments.py` (one grant per Stars charge), `PaymentHandler._on_successful_payment` | `tests/integration/test_stars_charge_once.py`, `tests/unit/test_payments.py`; the `stars_payments` table stays in the backup, out of `BOT_DB_LEFT_OUT` in `scripts/service_backup.py` (a test checks it); §74 |
+| The DE reserve's gate: `reserve_allowed` / `sync_client` / `drop_client` in `bot/services/fallback_node.py`, its callers in `bot/services/subscription.py`, `WebAppServer._schedule_fallback_provisioning`, `SosService.send_kit` | `tests/integration/test_sub_fallback_provisioning.py` (`TestLapsedPayer`), `tests/unit/test_fallback_node.py`; §74 |
 | `bot/core/database.py` schema | `tests/integration/test_migration.py`, `tests/unit/test_database.py` |
 | `bot/core/repositories/user.py` `save()` / `SAVE_COLUMNS` | `tests/integration/test_user_save.py`, `tests/unit/test_repositories_user.py` |
 | `bot/services/netstat.py` (the D2 body, the `NekoToken` header, `netstat_events`), `handle_neko_netstat` in `bot/core/web_server.py`, `bot/utils/unlogged.py`, `bot/utils/request_body.py` | `tests/integration/test_neko_netstat.py`, `tests/integration/test_neko_app_sos.py` (the SOS report reads its body the same way); a change to D2 needs the app's sender (client plan C3) and `docs/NEKO6_PLAN.md`; a new table there needs `BOT_DB_LEFT_OUT` in `scripts/service_backup.py` (a test keeps them equal); §67 |
@@ -319,3 +321,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §68. Email and Telegram as one account: a code mailed to the address (2026-11-24) — [docs/insights/68-email-and-telegram-as-one-account.md](docs/insights/68-email-and-telegram-as-one-account.md)
 - §69. iPhone: Clash Mi only (2026-11-25) — [docs/insights/69-iphone-clash-mi-only.md](docs/insights/69-iphone-clash-mi-only.md)
 - §72. The bot's flow: the device at /start, one key card, the plan in the menu (2026-12-01) — [docs/insights/72-the-bot-flow-device-at-start-one-key-card.md](docs/insights/72-the-bot-flow-device-at-start-one-key-card.md)
+- §74. Paid access: a charge grants once, one date rule, the reserve follows the date, every payer reminded (2026-12-01) — [docs/insights/74-paid-access-a-charge-grants-once.md](docs/insights/74-paid-access-a-charge-grants-once.md)

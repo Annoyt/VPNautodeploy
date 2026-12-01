@@ -1,5 +1,6 @@
 """Fallback reserve node: provisioning, outbound building, revocation."""
 import json
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +12,8 @@ from bot.services.fallback_node import (
     FallbackNodeService,
     _ENSURE_CACHE_TTL,
     _PANEL_SKIP_S,
+    reserve_allowed,
+    reserve_lapsed,
 )
 
 
@@ -357,3 +360,75 @@ class TestSubscriptionGating:
         out = svc.build_singbox_config(make_user(status='demo'), ('reality',))
         tags = [o['tag'] for o in out['outbounds']]
         assert not any(t.endswith('-de') for t in tags)
+
+
+class TestReserveGate:
+    """The status and the paid-until date (``user_status.lapsed``, the
+    menu's «⌛ Подписка закончилась»): a lapsed payer keeps status 'paid',
+    and the reserve's client has no expiry of its own."""
+
+    NOW = datetime(2026, 12, 1, 12, 0, 0)
+
+    @pytest.mark.parametrize('status, expiry, allowed, lapsed', [
+        ('paid', None, True, False),
+        ('paid', '2026-12-02T00:00:00', True, False),
+        ('paid', '2026-12-01T12:00:00', True, False),            # not passed yet
+        ('paid', '2026-11-30T23:59:59.500000', False, True),
+        ('paid', 'not a date', True, False),                     # no limit, as the menu reads it
+        ('support_topic', None, True, False),
+        ('support_topic', '2026-12-31T00:00:00', True, False),
+        ('support_topic', '2026-11-30T00:00:00', False, True),
+        ('demo', None, False, False),
+        ('demo', '2026-11-30T00:00:00', False, False),
+        ('banned', '2026-12-31T00:00:00', False, False),
+        (None, None, False, False),
+    ])
+    def test_the_gate(self, status, expiry, allowed, lapsed):
+        user = SimpleNamespace(status=status, subscription_expiry=expiry, uuid=UUID)
+        assert reserve_allowed(user, self.NOW) is allowed
+        assert reserve_lapsed(user, self.NOW) is lapsed
+
+    def test_no_user(self):
+        assert reserve_allowed(None) is False
+        assert reserve_lapsed(None) is False
+
+    @pytest.mark.parametrize('expiry, called', [
+        ('2026-12-31T00:00:00', 'ensure_client'),
+        ('2026-11-30T00:00:00', 'drop_client'),
+    ])
+    def test_sync_client_follows_the_date(self, expiry, called):
+        svc = FallbackNodeService(make_config())
+        user = SimpleNamespace(status='paid', subscription_expiry=expiry,
+                               uuid=UUID, email=EMAIL, chat_id='123')
+        with patch.object(FallbackNodeService, 'ensure_client', return_value='e') as ensure, \
+                patch.object(FallbackNodeService, 'drop_client', return_value='d') as drop:
+            assert svc.sync_client(user, self.NOW) == called[0]
+        assert ensure.called is (called == 'ensure_client')
+        assert drop.called is (called == 'drop_client')
+
+    def test_sync_client_leaves_a_demo_user_alone(self):
+        svc = FallbackNodeService(make_config())
+        with patch.object(FallbackNodeService, '_new_session') as session:
+            assert svc.sync_client(make_user(status='demo'), self.NOW) is None
+        session.assert_not_called()
+
+    @pytest.mark.parametrize('expiry, carried', [
+        ('2099-01-01T00:00:00', True),
+        ('2020-01-01T00:00:00', False),
+    ])
+    def test_every_profile_follows_the_date(self, expiry, carried):
+        from bot.services.subscription import SubscriptionService
+        # The links builder wants the main node's settings even with no
+        # protocol enabled; only the reserve is asked about here.
+        cfg = make_config(
+            ENTRY_NODE_IP='203.0.113.20', REALITY_PUBLIC_KEY='pbk', SNI_VALUE='sni',
+            HY2_HOST='', WS_HOST='', WS2_HOST='', STLS_HOST='',
+        )
+        svc = SubscriptionService(cfg)
+        user = make_user()
+        user.subscription_expiry = expiry
+        tag = 'user_paidguy_123-de'
+        singbox = [o['tag'] for o in svc.build_singbox_config(user, ())['outbounds']]
+        xray = [o.get('tag') for o in svc.build_xray_config(user, ())['outbounds']]
+        assert (tag in singbox, tag in xray, tag in svc.build_links(user, ())) == (
+            carried, carried, carried)

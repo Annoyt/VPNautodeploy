@@ -15,6 +15,12 @@ Design
   background, /sub never waits for the panel. No changes to the
   key-issuance flow, and users who never fetch /sub never touch the
   reserve panel.
+- **The paid-until date is the gate** (``reserve_allowed``), not the
+  status alone: a lapsed payer keeps status 'paid', and the reserve's
+  client has no expiry of its own (``expiryTime`` 0). A lapsed payer's
+  profile carries no reserve, and their /sub or /kit takes the client off
+  the panel in the same background call (``sync_client``). A payment
+  brings it back on the next fetch, with the same uuid.
 - **Same uuid as the main system** — one credential per user, revocation
   is a delete-by-uuid mirroring ``user_lifecycle.revoke_user_key``.
 - **Panel is 2.8.x**: form login → session cookie, classic
@@ -44,12 +50,13 @@ from typing import Optional
 import requests
 import urllib3
 
-from bot.services import tls_fingerprint
+from bot.services import tls_fingerprint, user_status
 
 logger = logging.getLogger(__name__)
 
 # Statuses that get the fallback node. Mirrors PAID_USER_STATUSES in
-# callbacks/user.py — keep in sync.
+# callbacks/user.py — keep in sync. Not enough on its own: the paid-until
+# date must not have passed either (``reserve_allowed``).
 FALLBACK_ALLOWED_STATUSES = ('paid', 'support_topic')
 
 # Membership re-check interval per user. The /sub handler calls
@@ -73,6 +80,37 @@ _PANEL_SKIP_S = 60
 _UNREACHABLE = (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
 
 
+def reserve_allowed(user, now=None) -> bool:
+    """Does this user's profile carry the reserve, and may they have a
+    client on its panel? A status of ``FALLBACK_ALLOWED_STATUSES``, and not
+    a lapsed payer (``user_status.lapsed``: the paid-until date has passed,
+    what the menu shows as «⌛ Подписка закончилась»). No date, or one that
+    does not parse, is no limit.
+
+    A lapsed payer keeps status 'paid': the exit panel's expiry is what
+    switches their main key off. The reserve's client has no expiry, so with
+    the status alone a lapsed payer kept a working server. Never raises."""
+    try:
+        return (getattr(user, 'status', None) in FALLBACK_ALLOWED_STATUSES
+                and not user_status.lapsed(user, now))
+    except Exception as e:
+        logger.warning(f'fallback_node: reserve check failed: {e}')
+        return False
+
+
+def reserve_lapsed(user, now=None) -> bool:
+    """A status of ``FALLBACK_ALLOWED_STATUSES`` and a lapsed payer
+    (``user_status.lapsed``): their client on the reserve's panel goes.
+    Never raises."""
+    try:
+        return (getattr(user, 'status', None) in FALLBACK_ALLOWED_STATUSES
+                and user_status.lapsed(user, now))
+    except Exception as e:
+        logger.warning(f'fallback_node: reserve check failed: {e}')
+        return False
+
+
+
 class FallbackNodeService:
     """Provisioning + outbound builder for the reserve node."""
 
@@ -86,6 +124,10 @@ class FallbackNodeService:
     # idempotent check. Size: one entry per paid uuid that fetched /sub
     # since the process started.
     _ensure_cache: dict = {}
+    # uuid -> time.monotonic() of a drop_client check that left no client of
+    # this uuid on the panel, reused for _ENSURE_CACHE_TTL like the cache
+    # above. ensure_client clears it when it finds or adds the client.
+    _drop_cache: dict = {}
     # time.monotonic() before which ensure_client does not call the panel
     # (_PANEL_SKIP_S). On the class like the cache: one panel, one window.
     _panel_skip_until: float = 0.0
@@ -209,10 +251,22 @@ class FallbackNodeService:
     @classmethod
     def _remember(cls, uuid: str, result: bool) -> None:
         cls._ensure_cache[uuid] = (time.monotonic(), result)
+        if result:
+            cls._drop_cache.pop(uuid, None)
 
     @classmethod
     def _forget(cls, uuid: str) -> None:
         cls._ensure_cache.pop(uuid, None)
+
+    @classmethod
+    def _dropped(cls, uuid: str) -> bool:
+        """A fresh drop_client check left no client of this uuid."""
+        at = cls._drop_cache.get(uuid)
+        return at is not None and time.monotonic() - at < _ENSURE_CACHE_TTL
+
+    @classmethod
+    def _remember_dropped(cls, uuid: str) -> None:
+        cls._drop_cache[uuid] = time.monotonic()
 
     @classmethod
     def _panel_skipped(cls) -> bool:
@@ -288,6 +342,70 @@ class FallbackNodeService:
             logger.warning(f'fallback_node: ensure_client failed for {email}: {e}')
             return False
 
+    def sync_client(self, user, now=None) -> Optional[bool]:
+        """The reserve's panel follows the paid-until date: a user the
+        reserve is for gets their client (``ensure_client``), a lapsed
+        payer's client goes (``drop_client``). None for anyone else, without
+        a panel call. /sub (in the background) and /kit call this."""
+        if reserve_allowed(user, now):
+            return self.ensure_client(user)
+        if reserve_lapsed(user, now):
+            return self.drop_client(user)
+        return None
+
+    def drop_client(self, user) -> bool:
+        """Take a lapsed payer's client off the reserve's panel. Idempotent.
+
+        True when the panel has no client of this uuid any more: removed
+        now, or not there. That answer is reused for ``_ENSURE_CACHE_TTL``
+        seconds, so a lapsed payer's refreshes do not log into the panel
+        each time; a payment makes the next ensure_client ask the panel
+        anyway. A failure is logged, returns False and is not remembered:
+        the next fetch asks again. Inside the skip window of a silent panel
+        nothing is asked, as for ensure_client."""
+        uuid = getattr(user, 'uuid', None)
+        if not (self.enabled and self._api_configured and uuid):
+            return False
+        if self._dropped(uuid):
+            return True
+        if self._panel_skipped():
+            return False
+
+        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+        who = getattr(user, 'chat_id', '?')
+        try:
+            s = self._new_session()
+            if not self._login(s):
+                return False
+            if uuid in self._get_client_uuids(s).values():
+                if not self._delete(s, uuid):
+                    return False
+                logger.info(f'fallback_node: removed the client of lapsed payer {who}')
+            self._forget(uuid)
+            self._remember_dropped(uuid)
+            return True
+        except _UNREACHABLE as e:
+            self._skip_panel()
+            logger.warning(
+                f'fallback_node: panel did not answer ({e}) — provisioning '
+                f'skips it for {_PANEL_SKIP_S}s')
+            return False
+        except Exception as e:
+            logger.warning(f'fallback_node: drop_client failed for {who}: {e}')
+            return False
+
+    def _delete(self, s: requests.Session, uuid: str) -> bool:
+        """delClient by uuid on the fallback inbound; True when the panel
+        says it is done."""
+        r = s.post(
+            f'{self._base()}/panel/api/inbounds/{self._inbound_id()}/delClient/{uuid}',
+            timeout=_PANEL_TIMEOUT_S,
+        )
+        ok = r.status_code == 200 and r.json().get('success') is True
+        if not ok:
+            logger.warning(f'fallback_node: delClient failed: {r.json().get("msg")}')
+        return ok
+
     def remove_client(self, uuid: str) -> bool:
         """Delete a client by uuid (revocation path). Best-effort.
 
@@ -303,15 +421,9 @@ class FallbackNodeService:
             s = self._new_session()
             if not self._login(s):
                 return False
-            r = s.post(
-                f'{self._base()}/panel/api/inbounds/{self._inbound_id()}/delClient/{uuid}',
-                timeout=_PANEL_TIMEOUT_S,
-            )
-            ok = r.status_code == 200 and r.json().get('success') is True
+            ok = self._delete(s, uuid)
             if ok:
                 logger.info('fallback_node: removed client by uuid')
-            else:
-                logger.warning(f'fallback_node: delClient failed: {r.json().get("msg")}')
             return ok
         except Exception as e:
             logger.warning(f'fallback_node: remove_client failed: {e}')

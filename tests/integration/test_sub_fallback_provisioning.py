@@ -16,6 +16,12 @@ request may take the full 15-s timeout. A blackholed panel used to hold
 every paid fetch that missed the cache for that long. A few such calls on the
 default pool also stalled the to_thread calls of every other request.
 
+The paid-until date decides, not the status alone (TestLapsedPayer): a
+lapsed payer keeps status 'paid', and the reserve's client has no expiry of
+its own, so a lapsed payer's profile used to keep the reserve and their
+client kept working. Now their profile has none, and their /sub or /kit takes
+the client off the panel; a payment brings it back on the next fetch.
+
 Level 2: the /sub handler on a REAL sqlite with the real builders and the
 real FallbackNodeService, which talks HTTP to a fake 2.8.x panel on
 127.0.0.1:0, or to a socket that accepts the connection and never answers.
@@ -30,6 +36,7 @@ import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -60,7 +67,9 @@ FAST = 3.0
 
 class FakePanel:
     """The reserve x-ui 2.8.x panel, as much of it as FallbackNodeService uses:
-    form login, GET inbound, POST addClient. ``healthy=False`` answers 500;
+    form login, GET inbound, POST addClient, POST delClient/<uuid> (which
+    answers success=false for a uuid it does not have). ``healthy=False``
+    answers 500;
     ``garbage=True`` answers the inbound read with an HTML page (what x-ui
     serves for a dropped session) — an answer, just not JSON."""
 
@@ -112,6 +121,14 @@ class FakePanel:
                     for client in json.loads(json.loads(raw)['settings'])['clients']:
                         panel.clients[client['email']] = client['id']
                     return self._reply({'success': True})
+                delete = f'{BASE}/panel/api/inbounds/{INBOUND}/delClient/'
+                if self.path.startswith(delete):
+                    uuid = self.path[len(delete):]
+                    gone = [e for e, u in panel.clients.items() if u == uuid]
+                    for email in gone:
+                        del panel.clients[email]
+                    return self._reply({'success': bool(gone),
+                                        'msg': '' if gone else 'client not found'})
                 self._reply({'success': False}, 404)
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -125,6 +142,9 @@ class FakePanel:
 
     def adds(self):
         return sum(1 for _method, path in self.calls if path.endswith('/addClient'))
+
+    def deletes(self):
+        return sum(1 for _method, path in self.calls if '/delClient/' in path)
 
     def stop(self):
         if self.server is not None:
@@ -250,10 +270,11 @@ def _config(panel_url, **over):
     return SimpleNamespace(**cfg)
 
 
-def _server(tmp_path, panel_url, status='paid'):
+def _server(tmp_path, panel_url, status='paid', paid_until=None):
     db = Database(str(tmp_path / 'bot.db'))
     db._users.save(User(chat_id='1', username='u1', status=status, uuid=UUID,
-                        email=EMAIL, quota_gb=100.0, lang='ru'))
+                        email=EMAIL, quota_gb=100.0, lang='ru',
+                        subscription_expiry=paid_until.isoformat() if paid_until else None))
     db.set_setting('cascade_protocol_order', json.dumps(['reality', 'hy2', 'ws', 'stls']))
     srv = WebAppServer(_config(panel_url), db, xui_service=Mock())
     srv.xui.get_client_traffic = AsyncMock(return_value={'upload': 1, 'download': 2})
@@ -582,3 +603,130 @@ class TestKit:
         self._kit(db, _config(hanging.url))
         assert time.perf_counter() - started < FAST
         assert hanging.accepted == 1
+
+
+def _utcnow():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _renew(db, days=30):
+    """A payment: the paid-until date moves ahead (the rest of the grant is
+    billing's, tested there)."""
+    user = db.get_user('1')
+    user.subscription_expiry = (_utcnow() + timedelta(days=days)).isoformat()
+    db.save_user(user)
+
+
+class TestLapsedPayer:
+    """Status 'paid' after the paid-until date: the exit panel switched the
+    main key off, and the reserve must not stay open behind it."""
+
+    @pytest.mark.asyncio
+    async def test_no_format_carries_the_reserve(self, tmp_path, panel, clock):
+        srv, _db = _server(tmp_path, panel.url, paid_until=_utcnow() - timedelta(days=1))
+        assert not _de_served(await _sub(srv))
+        for fmt in ('clash', 'links', 'xray'):
+            resp = await _sub(srv, query={'format': fmt})
+            assert resp.status == 200
+            assert 'user_u1_1-de' not in resp.text, fmt
+            assert '198.51.100.9' not in resp.text, fmt      # the reserve's address
+
+    @pytest.mark.asyncio
+    async def test_their_client_comes_off_the_panel(self, tmp_path, panel, clock):
+        panel.clients = {EMAIL: UUID, 'someone_else@nekovo.ru': 'not-ours-uuid'}
+        srv, _db = _server(tmp_path, panel.url, paid_until=_utcnow() - timedelta(days=1))
+        await _timed_sub(srv)
+        await _flush(srv)
+        assert panel.clients == {'someone_else@nekovo.ru': 'not-ours-uuid'}
+        assert (panel.adds(), panel.deletes()) == (0, 1)
+
+    @pytest.mark.asyncio
+    async def test_within_ten_minutes_the_panel_is_not_asked_again(
+            self, tmp_path, panel, clock):
+        panel.clients = {EMAIL: UUID}
+        srv, _db = _server(tmp_path, panel.url, paid_until=_utcnow() - timedelta(days=1))
+        await _sub(srv)
+        await _flush(srv)
+        await _sub(srv)
+        await _flush(srv)
+        assert (panel.logins(), panel.deletes()) == (1, 1)
+        clock.now += _ENSURE_CACHE_TTL
+        await _sub(srv)
+        await _flush(srv)
+        assert (panel.logins(), panel.deletes()) == (2, 1)    # gone: nothing to delete
+
+    @pytest.mark.asyncio
+    async def test_a_payment_brings_it_back(self, tmp_path, panel, clock):
+        panel.clients = {EMAIL: UUID}
+        srv, db = _server(tmp_path, panel.url, paid_until=_utcnow() - timedelta(days=1))
+        await _sub(srv)
+        await _flush(srv)
+        assert panel.clients == {}
+
+        _renew(db)
+        assert _de_served(await _sub(srv))
+        await _flush(srv)
+        assert panel.clients == {EMAIL: UUID}                  # the same uuid
+
+    @pytest.mark.asyncio
+    async def test_a_payer_before_the_date_keeps_it(self, tmp_path, panel, clock):
+        srv, _db = _server(tmp_path, panel.url, paid_until=_utcnow() + timedelta(hours=1))
+        assert _de_served(await _sub(srv))
+        await _flush(srv)
+        assert panel.clients == {EMAIL: UUID}
+        assert panel.deletes() == 0
+
+    @pytest.mark.asyncio
+    async def test_a_payers_ticket_after_the_date(self, tmp_path, panel, clock):
+        panel.clients = {EMAIL: UUID}
+        srv, _db = _server(tmp_path, panel.url, status='support_topic',
+                           paid_until=_utcnow() - timedelta(days=1))
+        assert not _de_served(await _sub(srv))
+        await _flush(srv)
+        assert panel.clients == {}
+
+    @pytest.mark.asyncio
+    async def test_a_ticket_without_a_date_is_unchanged(self, tmp_path, panel, clock):
+        # support_topic without a paid-until date: the status rule as before.
+        srv, _db = _server(tmp_path, panel.url, status='support_topic')
+        assert _de_served(await _sub(srv))
+        await _flush(srv)
+        assert panel.clients == {EMAIL: UUID}
+
+    @pytest.mark.asyncio
+    async def test_a_failed_delete_is_asked_again(self, tmp_path, panel, clock):
+        panel.clients = {EMAIL: UUID}
+        panel.healthy = False
+        srv, _db = _server(tmp_path, panel.url, paid_until=_utcnow() - timedelta(days=1))
+        await _sub(srv)
+        await _flush(srv)
+        panel.healthy = True
+        await _sub(srv)
+        await _flush(srv)
+        assert panel.clients == {}
+
+    def test_the_kit_takes_it_off_too(self, tmp_path, panel, clock):
+        panel.clients = {EMAIL: UUID}
+        _srv, db = _server(tmp_path, panel.url, paid_until=_utcnow() - timedelta(days=1))
+        bot = TestKit()._kit(db, _config(panel.url))
+        assert panel.clients == {}
+        for call in bot.send_document.call_args_list:
+            assert b'user_u1_1-de' not in call.kwargs['content'], call.kwargs['filename']
+
+    @pytest.mark.asyncio
+    async def test_lapsing_again_takes_it_off_again(self, tmp_path, panel, clock):
+        # The marker of a drop must not outlive a payment: renewed, then
+        # lapsed again within ten minutes, the client goes again.
+        panel.clients = {EMAIL: UUID}
+        srv, db = _server(tmp_path, panel.url, paid_until=_utcnow() - timedelta(days=1))
+        await _sub(srv)
+        await _flush(srv)
+        _renew(db)
+        await _sub(srv)
+        await _flush(srv)
+        assert panel.clients == {EMAIL: UUID}
+        _renew(db, days=-1)
+        await _sub(srv)
+        await _flush(srv)
+        assert panel.clients == {}
+        assert panel.deletes() == 2

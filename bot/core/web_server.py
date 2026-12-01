@@ -1552,7 +1552,9 @@ class WebAppServer:
             logger.warning(f"sub_fetches insert failed: {e}")
 
     def _schedule_fallback_provisioning(self, user) -> None:
-        """Provision a paid user on the DE reserve without making /sub wait.
+        """Provision a paid user on the DE reserve without making /sub wait,
+        or take a lapsed payer's client off it (``FallbackNodeService.
+        sync_client``: the paid-until date decides).
 
         A panel request may take its full 15-s timeout, and a failed call is
         not cached. Awaited inline, a blackholed panel held every paid fetch
@@ -1576,7 +1578,7 @@ class WebAppServer:
             try:
                 await asyncio.get_running_loop().run_in_executor(
                     self._fallback_pool,
-                    FallbackNodeService(self.config).ensure_client, user,
+                    FallbackNodeService(self.config).sync_client, user,
                 )
             except Exception as e:
                 logger.warning(f'sub: fallback provisioning failed for {user.chat_id}: {e}')
@@ -1817,7 +1819,9 @@ class WebAppServer:
         # builder below, whatever the panel says. Provision them there
         # lazily (idempotent, cached) so the outbound actually
         # authenticates when they switch to it — in the background: this
-        # response never waits for the reserve panel.
+        # response never waits for the reserve panel. A lapsed payer
+        # (status paid, the date passed) gets no reserve in the profile,
+        # and the same call takes their client off its panel.
         if user.status in FALLBACK_ALLOWED_STATUSES:
             self._schedule_fallback_provisioning(user)
 
@@ -4855,9 +4859,9 @@ class WebAppServer:
             # Stars payment: validity-checked transition, subscriptions
             # audit row, then the shared grant (status/quota floor/
             # subscription_expiry + panel expiry/enable/quota sync).
-            from datetime import datetime, timedelta
-
-            from bot.services.billing import grant_paid_access
+            # 30 days from the paid-until date while it is still ahead,
+            # in UTC (billing.extended_paid_until, as the other two count).
+            from bot.services.billing import extended_paid_until, grant_paid_access
             success = await asyncio.to_thread(
                 self.state_machine.transition, target_chat_id, UserState.PAID
             )
@@ -4865,14 +4869,7 @@ class WebAppServer:
                 return web.json_response({
                     'error': f'Invalid transition: {user.status} → paid'
                 }, status=400)
-            try:
-                cur = (
-                    datetime.fromisoformat(user.subscription_expiry)
-                    if user.subscription_expiry else datetime.now()
-                )
-            except ValueError:
-                cur = datetime.now()
-            paid_until = max(cur, datetime.now()) + timedelta(days=30)
+            paid_until = extended_paid_until(user, 30)
             await asyncio.to_thread(
                 self.db.create_subscription, target_chat_id,
                 plan_type='monthly', end_date=paid_until.isoformat(),
@@ -4881,6 +4878,7 @@ class WebAppServer:
             grant = await asyncio.to_thread(
                 grant_paid_access,
                 self.db, self.config, xui, target_chat_id, paid_until,
+                plan_type='monthly',
             )
             if grant.get('panel_ok') is False:
                 logger.warning(
