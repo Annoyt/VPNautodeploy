@@ -67,6 +67,29 @@ def demo_key_expiry_ms(when: datetime) -> int:
     return int(demo_key_expiry(when).timestamp() * 1000)
 
 
+def demo_days(config) -> int:
+    """DEMO_DAYS of the config: 30 when unset or unreadable, 0 or less
+    for no expiry."""
+    try:
+        return int(getattr(config, 'DEMO_DAYS', 30))
+    except (TypeError, ValueError):
+        return 30
+
+
+def demo_grant_expiry_ms(days: int, now: Optional[datetime] = None) -> int:
+    """The panel's expiryTime for a demo key granted at ``now`` (a new
+    key, a lost one put back): ``days`` (DEMO_DAYS) from then, and never
+    before the date the next renewal writes (``demo_key_expiry``). With
+    the days alone, a key granted on the 1st of a 31-day month after the
+    renewal ran out on the 31st, hours before the next one. 0, no
+    expiry, when ``days`` is 0 or less."""
+    if days <= 0:
+        return 0
+    now = as_utc(now or utc_now())
+    until = max(now + timedelta(days=days), demo_key_expiry(now))
+    return int(until.timestamp() * 1000)
+
+
 def catch_up_due(when: datetime, done: Optional[str],
                  tried: Optional[str]) -> bool:
     """Does the month of ``when`` need its renewal run now?

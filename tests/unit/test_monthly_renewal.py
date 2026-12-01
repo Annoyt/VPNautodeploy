@@ -87,6 +87,45 @@ class TestDemoKeyExpiry:
             time.tzset()
 
 
+class TestDemoGrantExpiry:
+    """A demo key granted mid-month (a new key, a mail request, a lost key
+    put back): DEMO_DAYS, and never before the renewal's own date."""
+
+    @pytest.mark.parametrize('granted, expiry', [
+        # The bug: + 30 days ran out on 31 December at 14:00.
+        (utc(2026, 12, 1, 14, 0), utc(2027, 1, 8)),
+        (utc(2026, 12, 15, 10, 0), utc(2027, 1, 14, 10, 0)),   # + 30 is later
+        (utc(2026, 11, 1, 10, 0), utc(2026, 12, 8)),            # 30-day month
+        (utc(2027, 2, 1, 10, 0), utc(2027, 3, 8)),              # February
+        (utc(2027, 2, 20, 10, 0), utc(2027, 3, 22, 10, 0)),
+    ])
+    def test_the_later_of_the_days_and_the_renewals_date(self, granted, expiry):
+        assert mr.demo_grant_expiry_ms(30, granted) == int(expiry.timestamp() * 1000)
+
+    @pytest.mark.parametrize('days', [0, -1])
+    def test_no_days_is_no_expiry(self, days):
+        assert mr.demo_grant_expiry_ms(days, utc(2026, 12, 1, 14, 0)) == 0
+
+    def test_every_grant_reaches_the_next_renewal(self):
+        when = utc(2026, 1, 1, 0, 3, 39)
+        while when.year < 2029:
+            for days in (7, 30):
+                ms = mr.demo_grant_expiry_ms(days, when)
+                assert ms > mr.next_renewal(when).timestamp() * 1000
+                assert ms >= (when + timedelta(days=days)).timestamp() * 1000
+            when += timedelta(hours=13)
+
+    def test_now_by_default(self, monkeypatch):
+        monkeypatch.setattr(mr, 'utc_now', lambda: utc(2026, 12, 1, 14, 0))
+        assert mr.demo_grant_expiry_ms(30) == int(utc(2027, 1, 8).timestamp() * 1000)
+
+    @pytest.mark.parametrize('value, days', [(None, 30), ('x', 30), (0, 0), ('14', 14)])
+    def test_demo_days_of_the_config(self, value, days):
+        from types import SimpleNamespace
+        cfg = SimpleNamespace() if value is None else SimpleNamespace(DEMO_DAYS=value)
+        assert mr.demo_days(cfg) == days
+
+
 class TestCatchUpDue:
     JAN_1 = utc(2027, 1, 1, 8, 0)
 

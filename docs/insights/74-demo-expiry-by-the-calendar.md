@@ -3,12 +3,13 @@
 - **The bug.**
   - The monthly renewal (`_reset_demo_quota_sync`, 00:00 UTC on the 1st) gave every demo key «the run + 30 days» (since a4cab8a, 2026-07-03). A renewal on the 1st of a 31-day month ran out on the 31st, a day before the next renewal. The panel turns a key off at its expiry.
   - The renewal of 2026-12-01 set 2026-12-31 around 00:01–00:04 UTC for 86 demo keys: New Year's Eve without VPN for every demo user. §73 (PR #101) made it + 35 days; this section replaces that with a date on the calendar.
-  - A key granted on the 1st of a 31-day month after the renewal (`DEMO_DAYS`, 30) runs out on the 31st the same way. The grant is not changed here; `scripts/demo_expiry.py` moves such keys.
+  - A key granted on the 1st of a 31-day month after the renewal (`DEMO_DAYS`, 30) ran out on the 31st the same way.
   - The paid pass sets no expiry. A payer's key runs to the paid-until date, and `/expire` writes 23:59 of that day.
 - **Now: the expiry is a date** (`bot/services/monthly_renewal.py`).
   - A renewal run at any time in a month gives 00:00 UTC on the 8th of the next month: the next renewal plus `DEMO_EXPIRY_MARGIN_DAYS` (7). The run on the 1st, a catch-up later in the month and an admin's run all write the same date.
   - Everything is in UTC by name. The cron is `CronTrigger(day=1, hour=0, minute=0, timezone='UTC')`, and the expiry comes from aware UTC datetimes. The old `datetime.utcnow().timestamp()` read the naive time in the machine's zone: right in the UTC container, 5 h early on a dev machine in Almaty.
   - Without a renewal the demo keys go off on the 8th. The week is the time to put a missed run right.
+  - **A grant gets the same floor** (`demo_grant_expiry_ms`): `DEMO_DAYS` from now, and never before that date. It covers a new Telegram key (`GetKeyHandler._create_new_key`), a demo key for a mail request (`_provision_email_user(..., status='demo')`, 30 days) and a lost demo key put back (`billing.tier_client_values`). A key granted on 2026-12-15 still gets 30 days (2027-01-14); one granted on 2026-12-01 after the renewal gets 2027-01-08 instead of 2026-12-31. `DEMO_DAYS` = 0 is still no expiry. A paid grant keeps its own date.
 - **Now: a missed renewal is caught up at start.**
   - The scheduler keeps its jobs in memory. A bot that was down at 00:00 UTC on the 1st skipped the month: last month's counters stayed, and the demo keys ran out a few days later.
   - At start, `_plan_monthly_catch_up` reads two app_settings: `quota_reset_month` (§73, the month whose renewal went through) and `quota_reset_catch_up` (the month of the last catch-up). When neither is this month, it schedules `_catch_up_monthly_renewal_sync` for `CATCH_UP_DELAY_S` (2 min) after the start.
@@ -24,10 +25,10 @@
   - After the writes it reads the panel once. A key whose row shows the new expiry is audited as `admin_actions('owner', 'demo_expiry', <chat_id>, '<old>-><new>')`; the others are listed as not confirmed, and a second run moves what is still early.
   - It prints chat ids, never addresses. It refuses `--apply` on the 1st before 06:00 UTC, while the renewal writes every key.
 - **Not covered.**
-  - The first grant still uses `DEMO_DAYS` (30).
   - Users with status `support_topic` on the 1st are renewed by neither pass: they take status `demo` or `paid` only.
   - Quota alerts after a missed renewal: past the 6 h hold of §73 they read last month's counters until the catch-up has run.
 - **Tests.**
   - `tests/unit/test_monthly_renewal.py`: the calendar on a fixed clock (a 30-day month, a 31-day month, February, a leap year, another zone, every 13 h of 2026–2028) and `catch_up_due`.
   - `tests/integration/test_demo_expiry.py`: the renewal, the catch-up and the script against the fake panel of §73 on a fixed clock, real sqlite. The wiring runs with the real APScheduler (CI installs it; locally it is skipped without it).
+  - `tests/integration/test_demo_first_grant.py`: the three grants on a fixed clock, and a key granted on 2026-12-01 at 14:00 still on when the renewal of 1 January comes. 10 more mutants killed.
   - 21 mutants killed by text replacement, the old «+ 30 days» and §73's «+ 35 days» among them.
