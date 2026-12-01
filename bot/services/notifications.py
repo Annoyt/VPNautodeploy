@@ -3,6 +3,7 @@
 import html
 import asyncio
 import logging
+import threading
 from datetime import datetime
 from typing import Optional, Dict, Any
 
@@ -81,6 +82,10 @@ class NotificationService:
         # Lives on bot.services['alert_manager'] for the callback
         # handler that processes the "✅ ACK" buttons.
         self._alert_manager = None
+        # One monthly renewal at a time: the cron run of the 1st and the
+        # catch-up at start (_monthly_renewal_job_sync,
+        # _catch_up_monthly_renewal_sync) both write every client.
+        self._renewal_lock = threading.Lock()
     
     # ========== User Notifications ==========
     
@@ -689,9 +694,15 @@ class NotificationService:
             logger.exception(f"support-state repair failed: {e}")
 
     # The monthly renewal, 00:00 UTC on the 1st (_reset_demo_quota_sync).
-    # A demo client's new expiry: 30 days ran out on the 31st of a long
-    # month, a day before the next renewal.
-    DEMO_RENEW_DAYS = 35
+    # A demo client's new expiry is monthly_renewal.demo_key_expiry: the
+    # 8th of the next month (30 days ran out on the 31st of a long month,
+    # a day before the next renewal).
+    # The cron run still starts this late (a busy scheduler, a slow
+    # start). APScheduler's default grace, 1 s, drops the month's run.
+    RENEWAL_MISFIRE_GRACE_S = 3600
+    # A renewal missed while the bot was down runs this long after the
+    # start (_plan_monthly_catch_up), once the start is over.
+    CATCH_UP_DELAY_S = 120
     # Seconds from a pass's last write to its re-read: the panel turns
     # clients off from its traffic job, every ~10 s.
     RENEW_SETTLE_S = 20
@@ -798,15 +809,98 @@ class NotificationService:
             done = None
         return done == now.strftime('%Y-%m')
 
-    def _reset_demo_quota_sync(self):
+    def _monthly_renewal_job_sync(self):
+        """The cron job of the 1st (``demo_quota_reset``): the renewal,
+        never at the same time as a catch-up run."""
+        with self._renewal_lock:
+            self._reset_demo_quota_sync()
+
+    def _plan_monthly_catch_up(self, now=None) -> bool:
+        """At start: when this month's renewal did not go through and no
+        catch-up was tried this month, run it once, CATCH_UP_DELAY_S from
+        now. The scheduler keeps its jobs in memory: a bot that was down
+        at 00:00 UTC on the 1st skipped the month, and its demo keys ran
+        out on the 8th (§74). True when a run was scheduled."""
+        from datetime import timedelta
+        from bot.services import monthly_renewal as mr
+
+        now = mr.as_utc(now or mr.utc_now())
+        month = mr.month_key(now)
+        try:
+            done = self.db.get_setting(self.QUOTA_RESET_KEY)
+            tried = self.db.get_setting(mr.CATCH_UP_KEY)
+            if done is None and tried is None:
+                # The record starts here, after this month's renewal.
+                self.db.set_setting(mr.CATCH_UP_KEY, month)
+                return False
+            if not mr.catch_up_due(now, done, tried):
+                return False
+            self.scheduler.add_job(
+                self._catch_up_monthly_renewal_sync,
+                'date',
+                run_date=now + timedelta(seconds=self.CATCH_UP_DELAY_S),
+                id='demo_quota_reset_catch_up',
+                replace_existing=True,
+                misfire_grace_time=self.RENEWAL_MISFIRE_GRACE_S,
+            )
+        except Exception as e:
+            logger.warning(f"monthly renewal: catch-up not planned: {e}")
+            return False
+        logger.warning(
+            f"monthly renewal: {month} did not go through (last: "
+            f"{done or 'none'}); running it in {self.CATCH_UP_DELAY_S} s")
+        return True
+
+    def _catch_up_monthly_renewal_sync(self, now=None) -> bool:
+        """The run ``_plan_monthly_catch_up`` scheduled. It waits for a
+        renewal under way and asks again: the cron run of the 1st may
+        just have gone through. True when this month's renewal went
+        through."""
+        from bot.services import monthly_renewal as mr
+
+        with self._renewal_lock:
+            now = mr.as_utc(now or mr.utc_now())
+            month = mr.month_key(now)
+            done = self.db.get_setting(self.QUOTA_RESET_KEY)
+            if not mr.catch_up_due(now, done,
+                                   self.db.get_setting(mr.CATCH_UP_KEY)):
+                return False
+            # Recorded before the run: one a month, whatever happens in it.
+            if not self.db.set_setting(mr.CATCH_UP_KEY, month):
+                logger.error("monthly renewal: catch-up not recorded; "
+                             "not run")
+                return False
+            self._tell_admins(
+                f"⏰ <b>Месячное продление за {month}</b> не прошло "
+                f"1-го в 00:00 UTC (последнее прошедшее: "
+                f"{done or 'нет записи'}): бот не работал или панель "
+                f"никого не продлила. Запускаю его один раз сейчас.")
+            try:
+                self._reset_demo_quota_sync(now)
+            except Exception as e:
+                logger.exception(f"monthly renewal: catch-up failed: {e}")
+            went = self.db.get_setting(self.QUOTA_RESET_KEY) == month
+            if went:
+                self._tell_admins(
+                    f"✅ <b>Пропущенное продление за {month}</b> прошло.")
+            else:
+                self._tell_admins(
+                    f"⚠️ <b>Пропущенное продление за {month}</b> не прошло "
+                    f"(журнал бота: «demo quota reset»). Само оно в этом "
+                    f"месяце больше не запустится; как повторить — §74.")
+            return went
+
+    def _reset_demo_quota_sync(self, now=None):
         """Monthly: reset traffic counters for demo AND paid users.
 
         Freemium model: demo users get a monthly allowance forever —
         DEMO_TRAFFIC_GB if the NekoVPN app fetched their profile within
         the last week, DEMO_OTHER_TRAFFIC_GB otherwise (demo_tiers). Per
         user the panel client gets its traffic zeroed, then that quota,
-        re-enabled, its expiry pushed DEMO_RENEW_DAYS forward (so 3x-ui
-        does not purge it as "expired"); users.quota_gb follows.
+        re-enabled, its expiry set past the next renewal (so 3x-ui does
+        not turn it off or purge it as "expired"): 00:00 UTC on the 8th
+        of next month, ``monthly_renewal.demo_key_expiry``. users.quota_gb
+        follows.
 
         Paid users get their counters zeroed too (quota is "N GB per
         month") — but their quota amount and paid-until date stay
@@ -817,10 +911,14 @@ class NotificationService:
         fallback for deployments with a local panel database. Users are
         notified only after their refresh actually succeeded, and in API
         mode once a re-read of the panel shows it (``_recheck_renewed_sync``).
+
+        ``now``: the run's time (UTC), the real clock by default. The
+        cron job and the catch-up call this under ``_renewal_lock``.
         """
         import sqlite3
         import time as _time
-        from datetime import datetime, timedelta
+        from datetime import datetime
+        from bot.services import monthly_renewal
         from bot.services.xui_service import XUIService
 
         bot_db_path = getattr(self.config, 'DB_PATH', None)
@@ -829,7 +927,8 @@ class NotificationService:
             return
 
         xui = XUIService(self.config)
-        month = datetime.utcnow().strftime('%Y-%m')
+        now = monthly_renewal.as_utc(now or monthly_renewal.utc_now())
+        month = monthly_renewal.month_key(now)
 
         # Paid pass first — it must run even when there are no demo
         # users (the demo pass below early-returns in that case).
@@ -842,8 +941,7 @@ class NotificationService:
         from bot.services import demo_tiers
         from bot.services.billing import demo_limit_ip
 
-        new_expiry_ms = int((datetime.utcnow() + timedelta(
-            days=self.DEMO_RENEW_DAYS)).timestamp() * 1000)
+        new_expiry_ms = monthly_renewal.demo_key_expiry_ms(now)
 
         try:
             conn = sqlite3.connect(bot_db_path)
@@ -1810,11 +1908,14 @@ class NotificationService:
         )
         # Monthly on the 1st at 00:00 UTC: reset demo traffic counters
         # and extend expiry so demo users keep their monthly allowance.
+        # UTC by name, not by the container's clock: the renewal's month
+        # and the demo expiry are UTC (monthly_renewal).
         self.scheduler.add_job(
-            self._reset_demo_quota_sync,
-            CronTrigger(day=1, hour=0, minute=0),
+            self._monthly_renewal_job_sync,
+            CronTrigger(day=1, hour=0, minute=0, timezone='UTC'),
             id='demo_quota_reset',
             replace_existing=True,
+            misfire_grace_time=self.RENEWAL_MISFIRE_GRACE_S,
         )
         # Hourly: re-surface stuck pending_demo requests in the
         # requests topic. The per-request notify is one-shot — when it
@@ -2009,6 +2110,8 @@ class NotificationService:
             replace_existing=True,
         )
         self.scheduler.start()
+        # The month's renewal, if the bot was down at 00:00 UTC on the 1st.
+        self._plan_monthly_catch_up()
 
     def _snapshot_traffic_sync(self):
         """Snapshot current x-ui traffic counters into traffic_history.

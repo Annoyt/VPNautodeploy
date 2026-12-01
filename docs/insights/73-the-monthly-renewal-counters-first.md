@@ -20,14 +20,14 @@
     - A client still wrong gets no «трафик обновлён» and keeps its bot.db counters.
     - The admins get one message per pass in TOPIC_AI, with chat ids and reasons. It lists the clients still wrong and the ones whose renewal the panel refused. The super-admin's PM is only the fallback.
     - A panel that cannot be read holds nobody back, as before the check.
-  - **Demo expiry `DEMO_RENEW_DAYS` = 35.** It outlasts a 31-day month and the job's run. The first grant still uses `DEMO_DAYS` (30): a key granted on the 1st of a 31-day month, after the renewal, still expires on the 31st.
+  - **Demo expiry.** It was + 35 days here; since §74 it is 00:00 UTC on the 8th of the next month. The first grant still uses `DEMO_DAYS` (30): a key granted on the 1st of a 31-day month, after the renewal, still expires on the 31st.
   - **Quota alerts wait for the month's renewal.**
     - The renewal records its month in `app_settings.quota_reset_month` once it went through: it renewed someone, or there were no demo users.
     - In the first `QUOTA_ALERT_HOLD_H` (6) hours of a month, alerts go out only once that month is recorded.
     - After that they go out as before. A run that failed, or never ran, costs alerts at most six hours.
 - **In the log.** «paid quota reset: 9/10» counts lapsed payers in the total: the pass skips them on purpose.
 - **Not covered.**
-  - A run missed because the bot was down at 00:00 on the 1st is still not repeated: the scheduler keeps its jobs in memory. The demo clients then expire around the 5th.
+  - A run missed because the bot was down at 00:00 on the 1st was not repeated: the scheduler keeps its jobs in memory. Since §74 the bot runs it once at start.
   - The panel dropping the flow when it turns a client off is the fork's own behaviour. The bot only no longer leaves it a reason to.
 - **Prod, 2026-12-01 (with the owner's OK).**
   - The client was turned back on through the bot's update path (all four inbounds and the traffic row), then Xray was restarted through the panel at 11:21 UTC. The panel's database was backed up first, to `/opt/backups/x-ui-pre-enable-20261201-112119/` on exit.

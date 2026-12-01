@@ -1016,20 +1016,42 @@ class XUIService:
             logger.warning(f"renewal_problems: panel read failed: {e}")
             return None
 
-    async def _renewal_problems_async(self, expected: Dict[str, dict]
-                                      ) -> Optional[Dict[str, str]]:
-        primary = await self._resolve_inbound_id_async()
-        # The list leaves out the Reality inbound (see
-        # _resolve_inbound_id_async); its flows come from its own read.
+    def client_rows_sync(self) -> Optional[Dict[str, dict]]:
+        """Every client's traffic row, ``{email: row}``, from one read of
+        ``inbounds/list``: the row is what gates the client (``enable``,
+        ``expiryTime`` ms, ``total``, ``up``, ``down``). None when the
+        panel cannot be read."""
+        if not self.api:
+            return None
+        try:
+            return self._run_sync(self._client_rows_async())
+        except Exception as e:
+            logger.warning(f"client_rows: panel read failed: {e}")
+            return None
+
+    async def _client_rows_async(self) -> Optional[Dict[str, dict]]:
+        # A client's row is the same on every inbound it is on. The
+        # list leaves out the Reality inbound (see
+        # _resolve_inbound_id_async); the bot's keys are on the others too.
         inbounds = await self.api.get_inbounds()
-        reality = await self.api.get_inbound(primary)
-        if not inbounds or reality is None:
+        if not inbounds:
             return None
         rows = {}
         for inbound in inbounds:
             for row in inbound.get('clientStats') or []:
                 if row.get('email'):
                     rows[row['email']] = row
+        return rows
+
+    async def _renewal_problems_async(self, expected: Dict[str, dict]
+                                      ) -> Optional[Dict[str, str]]:
+        primary = await self._resolve_inbound_id_async()
+        # The list leaves out the Reality inbound (see
+        # _resolve_inbound_id_async); its flows come from its own read.
+        rows = await self._client_rows_async()
+        reality = await self.api.get_inbound(primary)
+        if rows is None or reality is None:
+            return None
         raw = reality.get('settings')
         try:
             settings = json.loads(raw) if isinstance(raw, str) else (raw or {})
