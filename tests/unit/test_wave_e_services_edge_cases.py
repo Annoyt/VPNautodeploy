@@ -182,17 +182,6 @@ class TestVPNServiceEdgeCases:
         assert result['valid'] is True
         assert result['name'] == 'unnamed'
     
-    def test_get_instructions_unknown_lang(self):
-        """Test get_instructions falls back to ru for unknown language."""
-        config = MagicMock()
-        config.ENTRY_NODE_IP = '1.1.1.1'
-        config.REALITY_PUBLIC_KEY = 'pk'
-        config.SNI_VALUE = 'sni'
-        vpn = VPNService(config)
-        
-        text = vpn.get_instructions(Platform.ANDROID, lang='zz')
-        assert text is not None  # Should fallback to ru
-    
     def test_generate_uuid_format(self):
         """Test generate_uuid produces valid v4 UUID."""
         config = MagicMock()
@@ -219,9 +208,10 @@ class TestNotificationServiceEdgeCases:
         return NotificationService(bot, db, config)
     
     def test_notify_welcome_missing_language(self, notifier):
-        """BUG: notify_welcome crashes when language is not in MESSAGES."""
-        with pytest.raises(KeyError):
-            notifier.notify_welcome('123', lang='nonexistent')
+        """A language the bot has no texts for gets the Russian welcome
+        (it used to raise KeyError)."""
+        assert notifier.notify_welcome('123', lang='nonexistent') is True
+        assert 'Добро пожаловать' in notifier.bot.send_message.call_args[1]['text']
     
     def test_notify_welcome_success(self, notifier):
         """Test notify_welcome sends message successfully."""

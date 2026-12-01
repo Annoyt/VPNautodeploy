@@ -1,0 +1,639 @@
+# 11. Мониторинг и блокировки
+
+Как сервис замечает, что протокол заблокирован или что-то легло, и что с этим делает. Запускают таймеры (пробы — 15 мин, тик тревог — 60 с, DPIMonitor — 10 мин, скрипт проверки на entry — 15 мин, репортёр на exit — 5 мин, сводка DPI — 09:00 UTC) и клиенты со своей телеметрией.
+Кончается тревогой в топике `TOPIC_AI` с ACK и разбором агента, понижением протокола в каскаде (`cascade_auto`), режимом lockdown или сообщением пользователям сети (обратный SOS).
+Как понижение и lockdown меняют профиль пользователя — в [06-subscription-serving.md](06-subscription-serving.md).
+
+## Схема: часть 1 — пробы протоколов и пейджер
+
+```mermaid
+flowchart TD
+    A1["Каждые 15 мин: прогон проб"] --> A2["Протоколы из настроек развёртывания"]
+    A2 --> A3{"Сайдкар тега не готов?"}
+    A3 -->|да| A4["Строк не пишем, только лог"]
+    A3 -->|нет| A5["10 HEAD через сайдкар к exit"]
+    A5 --> A6["Строки в outbound_health"]
+    A6 --> A7["Загрузка 128 КБ в outbound_bulk"]
+    A6 -.-> A8["Тик тревог: окно 3 прогонов"]
+    A8 --> A9{"Новейшая строка старше 45 мин?"}
+    A9 -->|да| A10["protocol_down:probe_pipeline, critical"]
+    A9 -->|нет| A11["Вердикт окна каждого протокола"]
+    A11 --> A12{"Выключен в каскаде?"}
+    A12 -->|да| A13["Без тревоги, ключ лечится"]
+    A12 -->|нет| A14{"Все протоколы каскада тёмные?"}
+    A14 -->|да| A15["protocol_down:all, critical"]
+    A14 -->|нет| A16{"Вердикт протокола?"}
+    A16 -->|dark| A17["protocol_down:‹tag›, critical"]
+    A16 -->|degraded| A18["protocol_down:‹tag›:degraded, warn"]
+    A16 -->|мало строк| A19["Нет вердикта: ключ ждёт"]
+    A16 -->|ok| A20["Ключ здоров"]
+    A10 --> A21["Доставка и ACK: часть 2"]
+    A13 --> A21
+    A15 --> A21
+    A17 --> A21
+    A18 --> A21
+    A19 --> A21
+    A20 --> A21
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    classDef timer fill:#fff5e0,stroke:#c9a14a
+    class A1 timer
+    class A5 ext
+```
+
+## Схема: часть 2 — доставка тревоги, ACK и разбор агента
+
+```mermaid
+flowchart TD
+    B1["Каждые 60 с: тик тревог"] --> B2["Все проверки по очереди"]
+    B2 --> B3{"Ключ в ответе проверки?"}
+    B3 -->|нет| B4{"Проверка вынесла вердикт?"}
+    B4 -->|нет| B5["Ключ не меняется"]
+    B4 -->|да| B6{"Открыт и 5 тихих тиков?"}
+    B6 -->|да| B7["Закрыт, «✅ Восстановилось» в топик"]
+    B6 -->|нет| B9["Ждём следующего тика"]
+    B3 -->|да| B8{"Серия набрана, нет ACK и паузы?"}
+    B8 -->|нет| B9
+    B8 -->|да| B10["Строка в alert_history"]
+    B10 --> B11{"critical и не dpi_*?"}
+    B11 -->|нет| B12["Только дашборд «Алерты»"]
+    B11 -->|да| B13["Топик TOPIC_AI, кнопка «✅ Понятно»"]
+    B13 --> B14["ACK: тишина 6 ч"]
+    B10 --> B15{"Чей разбор?"}
+    B15 -->|protocol_down, inbound_drop| B16["Один ход агента на тик"]
+    B15 -->|dpi_hsfail, dpi_short, dpi_rst| B17["DPI: разбор только в дашборд"]
+    B15 -->|прочие| B18["Без агента"]
+    B16 --> B19["Hermes: сначала protocol_healthcheck.py"]
+    B19 --> B20{"Агент ответил?"}
+    B20 -->|нет| B21["«🤖 Агент не ответил» в топик"]
+    B20 -->|да| B22["Диагноз в alert_history и топик"]
+    B22 --> B23["Кнопка ▶️, если есть ДЕЙСТВИЕ"]
+    B23 --> B24["Админ жмёт: restart_xray или demote 6 ч"]
+    B21 --> B25["/protocols: сводка без агента"]
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    classDef timer fill:#fff5e0,stroke:#c9a14a
+    class B1 timer
+    class B13,B19 ext
+```
+
+## Схема: часть 3 — скрипт проверки на entry и путь к exit
+
+```mermaid
+flowchart TD
+    C1["Каждые 15 мин на entry: protocol_healthcheck.py"] --> C2["Слои: bot.db, entry, exit по ssh"]
+    C2 --> C3["Туннели exit → entry: файлы, очереди"]
+    C3 --> C4["Вердикт протоколов и находки"]
+    C4 --> C5["POST /api/healthcheck/report с токеном"]
+    C5 --> C6{"Токен, размер, JSON в порядке?"}
+    C6 -->|нет| C7["Отказ 403, 413 или 400"]
+    C6 -->|да| C8["Отчёт в healthcheck_reports"]
+    C8 -.-> C9["Тик тревог: 3 последних отчёта"]
+    C9 --> C10{"Отчётов не было никогда?"}
+    C10 -->|да| C11["Таймер не стоит: молчим"]
+    C10 -->|нет| C12{"Новейший старше 45 мин?"}
+    C12 -->|да| C13["healthcheck:stale, находки ждут"]
+    C12 -->|нет| C14{"Слой слеп 3 прогона подряд?"}
+    C14 -->|да| C15["healthcheck:blind, critical"]
+    C14 -->|нет| C16["Находка → healthcheck:‹key›, без агента"]
+    C15 --> C16
+    C16 --> C17["entry_tunnel:* открыт: затор туннеля"]
+    C18["Каждую минуту: путь к exit"] --> C19{"Цели заданы?"}
+    C19 -->|нет| C20["Нечего смотреть, ключи лечатся"]
+    C19 -->|да| C21["TCP, PROXY v2, TLS: exit и транзиты"]
+    C21 --> C22["Последняя проверка для /protocols"]
+    C22 --> C23["reach:exit или reach:via:‹имя›"]
+    C23 --> C24["Раз на инцидент, потом «Восстановилось»"]
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    classDef timer fill:#fff5e0,stroke:#c9a14a
+    class C1,C18 timer
+    class C21 ext
+```
+
+## Схема: часть 4 — DPIMonitor и каскад
+
+```mermaid
+flowchart TD
+    D1["Каждые 10 мин: DPIMonitor"] --> D2{"Монитор включён?"}
+    D2 -->|нет| D3["Прогон пропущен, lockdown тоже"]
+    D2 -->|да| D4["Пробы: dark, degraded, bulk"]
+    D4 --> D5{"Деградация, но юзеры ходят как обычно?"}
+    D5 -->|да| D6["Вето на degraded"]
+    D5 -->|нет| D7["Клиенты: client_dark и client_dark_global"]
+    D6 --> D7
+    D7 --> D8["По ASN: Reality, шторм hy2, жалобы"]
+    D8 --> D9{"Сборщик упал, пробы стары, туннель забит?"}
+    D9 -->|да| D10["Правило заморожено: без вердикта"]
+    D9 -->|нет| D11{"Состояние в app_settings читается?"}
+    D10 --> D11
+    D11 -->|нет| D3
+    D11 -->|да| D12{"Все измеренные протоколы тёмные?"}
+    D12 -->|да| D13["Ничего не двигаем, серии стоят"]
+    D12 -->|нет| D14["Серии bad и good по правилам"]
+    D14 --> D15{"Горит 2 оценки, 30 мин прошло?"}
+    D15 -->|да| D16["Понизить: в конец каскада"]
+    D15 -->|нет| D17{"Тихо 6·2ⁿ оценок, 30 мин прошло?"}
+    D17 -->|да| D18["Вернуть на место"]
+    D17 -->|нет| D19["cascade_auto и серии в app_settings"]
+    D13 --> D19
+    D16 --> D19
+    D18 --> D19
+    D19 -->|есть изменения| D20["Аудит и сообщение в TOPIC_AI"]
+    D19 --> D21["/sub и карточка: понижённые в конце"]
+    D19 -->|понижение client_dark| D22["client_dark: обратный SOS, часть 7"]
+    D19 --> D23["Детектор lockdown, часть 5"]
+    D20 --> D24["/cascade: обзор и отмена"]
+    D24 -.->|reset| D19
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    classDef timer fill:#fff5e0,stroke:#c9a14a
+    class D1 timer
+    class D20 ext
+```
+
+## Схема: часть 5 — lockdown
+
+```mermaid
+flowchart TD
+    E1["Детектор на пробах этого прогона"] --> E2{"lockdown_mode читается?"}
+    E2 -->|нет| E3["Детектор пропущен"]
+    E2 -->|да| E4{"Пробы свежие, сборщик цел?"}
+    E4 -->|нет| E5["Серии заморожены, событий нет"]
+    E4 -->|да| E6{"ws измерен и тёмен?"}
+    E6 -->|да| E5
+    E6 -->|нет| E7{"≥2 прямых измерены, все тёмные, ws жив?"}
+    E7 -->|да| E8["streak_on +1, streak_off в ноль"]
+    E7 -->|нет| E9{"≥2 прямых живы?"}
+    E9 -->|нет| E5
+    E9 -->|да| E10["streak_off +1, streak_on в ноль"]
+    E8 --> E11{"auto, streak_on ≥ 2, не активен?"}
+    E11 -->|да| E13["LOCKDOWN включён: auto:probe_signature"]
+    E11 -->|нет| E12["Только серии: видно в /lockdown"]
+    E10 --> E14{"auto, streak_off ≥ 12, включал детектор?"}
+    E14 -->|да| E15["LOCKDOWN снят"]
+    E14 -->|нет| E12
+    E13 --> E16["lockdown_mode, аудит, сообщение в TOPIC_AI"]
+    E15 --> E16
+    E16 --> E17["/sub: ws первым, DNS через туннель"]
+    E16 --> E18["Тик тревог: lockdown:active раз в 2 ч"]
+    E18 -.-> E19["/lockdown on, off, auto"]
+    E19 --> E17
+```
+
+## Схема: часть 6 — отчёты exit и тревоги DPI
+
+```mermaid
+flowchart TD
+    F1["Каждые 5 мин на exit: репортёр"] --> F2["Новые строки логов xray, журнал hysteria"]
+    F2 --> F3["Отказ REALITY: адрес юзера или чужой"]
+    F3 --> F4["POST /api/dpi/exit_report по пину"]
+    F4 --> F5{"Токен X-DPI-Token верен?"}
+    F5 -->|нет: окно уйдёт снова| F1
+    F5 -->|да| F6["Присутствие, сессии hy2, протоколы юзеров"]
+    F6 --> F7["Гео-корзины в dpi_metrics"]
+    F7 --> F8["Пульс в exit_reports, и пустой"]
+    F9["Каждые 5 мин: hy2 и RST"] -.-> F10["Тик: сбои рукопожатий за час"]
+    F7 -.-> F10
+    F10 --> F11{"Чьи адреса у сбоев?"}
+    F11 -->|наших юзеров| F12["dpi_hsfail_users: дашборд, без агента"]
+    F11 -->|незнакомые или не разделены| F13["dpi_hsfail: дашборд и агент"]
+    F12 --> F14{"Туннель exit → entry был забит?"}
+    F13 --> F14
+    F14 -->|да| F15["warn, пометка затора, без агента"]
+    F7 -.-> F16["dpi_rst: только дашборд; dpi_short не срабатывает"]
+    F9 -.-> F16
+    F7 -.-> F17["Тик: подключения инбаундов по 2 ч"]
+    F8 -.-> F17
+    F9 -.-> F17
+    F17 --> F18{"Отчёты были, протокол не понижен?"}
+    F18 -->|нет| F19["Без вердикта, ключ ждёт"]
+    F18 -->|да| F20{"4 блока ниже 1/5 обычного?"}
+    F20 -->|да| F21["inbound_drop:‹proto›, critical, агент"]
+    F20 -->|нет| F22["Инбаунд в норме, ключ лечится"]
+    F17 --> F23["Отчётов нет или пустые: warn"]
+    F7 -.-> F24["09:00 UTC: сводка DPI в топик"]
+    F24 --> F25["Разбор агента в dpi_reports"]
+    classDef timer fill:#fff5e0,stroke:#c9a14a
+    class F1,F9,F24 timer
+```
+
+## Схема: часть 7 — телеметрия клиентов и обратный SOS
+
+```mermaid
+flowchart TD
+    G1["Клиент Clash проверяет каждый протокол"] --> G2["GET /probe/‹token›/p-‹proto›: сразу 204"]
+    G2 --> G3{"Токен и группа знакомы?"}
+    G3 -->|нет| G4["Строки нет"]
+    G3 -->|да| G5["client_probe: раз в минуту на группу"]
+    G5 --> G6["Кто жив через каскад за 2 ч"]
+    G6 --> G7{"В сети ≥3 мёртвых, 0 живых?"}
+    G7 -->|да| G8["client_dark: понизить в этой сети"]
+    G7 -->|нет| G11["Нет сигнала: тишина не сигнал"]
+    G6 --> G9{"≥2 мёртвых в ≥2 сетях, 0 живых?"}
+    G9 -->|да| G10["client_dark_global: понизить везде"]
+    G9 -->|нет| G11
+    G8 -.-> G12["Вернуть, когда клиент снова прошёл"]
+    G10 -.-> G12
+    G8 -->|понижение применено| G13["Обратный SOS после понижения client_dark"]
+    G13 --> G14{"Лимит отправок читается?"}
+    G14 -->|нет| G15["Никому не пишем"]
+    G14 -->|да| G16["Сеть, активный ключ, p-‹proto› за сутки"]
+    G16 --> G17{"Писали ему за 24 ч?"}
+    G17 -->|да| G18["Пропуск: лимит раз в сутки"]
+    G17 -->|нет| G19["Отметить в reverse_sos_sent заранее"]
+    G19 --> G20["Telegram или письмо для ext_*"]
+    G20 --> G21["Аудит и строка в TOPIC_AI"]
+    G5 -.-> G22["Дашборд: клиенты по операторам"]
+    G5 -.-> G23["Личное понижение на /sub, см. 06"]
+    G5 -.-> G24["lockdown: ws первым, где проходит"]
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    class G1,G20 ext
+```
+
+## Схема: часть 8 — диагностика сети из NekoVPN
+
+```mermaid
+flowchart TD
+    H1["NekoVPN: drop при сбое, ok ежечасно"] --> H2["POST /api/neko/netstat, NekoToken"]
+    H2 --> H3["Запрос не попадает в журналы"]
+    H3 --> H4{"Метод POST?"}
+    H4 -->|нет| H5["Отказ: 405, 401, 429, 413, 400"]
+    H4 -->|да| H6{"Токен активного ключа?"}
+    H6 -->|нет| H5
+    H6 -->|да| H7{"Не больше 30 в час?"}
+    H7 -->|нет| H5
+    H7 -->|да| H8{"Тело ≤ 64 КБ и строго верно?"}
+    H8 -->|нет| H5
+    H8 -->|да| H9["netstat_events без токена и адреса"]
+    H9 --> H10["204"]
+    H9 -.-> H11["Раз в сутки: удалить старше 14 дней"]
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    classDef timer fill:#fff5e0,stroke:#c9a14a
+    class H1 ext
+    class H11 timer
+```
+
+## Шаги и код
+
+| Шаг | Что происходит | Код |
+|---|---|---|
+| A1 | Джоба `health_check` раз в 15 мин запускает прогон проб по всем тегам (§48). | `bot/services/notifications.py` · `NotificationService._health_check_sync`; `bot/services/health_checker.py` · `HealthChecker.check_all_outbounds` |
+| A2 | Теги из настроек: reality, hy2, ws, stls всегда; hy2t при `HY2T_PORT`; резерв `de` при `FALLBACK_NODE_HOST` и `FALLBACK_NODE_PBK`; xhr при `XHR_SNI`; ssh и ssh-entry там, где бот выдаёт SSH-путь. xhr, ssh, ssh-entry идут через сайдкар `probe-proxy-mihomo`, остальные — через `probe-proxy` (sing-box). | `bot/services/health_checker.py` · `HealthChecker.probe_tags_for`; `bot/services/health_checker.py` · `HealthChecker.probe_ports_for` |
+| A3 | Только для de, xhr, ssh, ssh-entry: порт их сайдкара не принимает TCP за 3 с, или все 10 ответов `proxy_down` (вход для тега ещё не сгенерирован). | `bot/services/health_checker.py` · `HealthChecker._check_protocol`; `bot/services/health_checker.py` · `HealthChecker._sidecar_answers` |
+| A4 | Ничего не пишется, в лог — предупреждение: «тёмные» строки пейджили бы путь, который может быть жив. | `bot/services/health_checker.py` · `HealthChecker._check_protocol` |
+| A5 | Одновременно 10 HEAD к целям `PROBE_TARGETS` через HTTP-прокси сайдкара, у каждого свои 10 с. Статус ok (ответ ниже 400), blocked (403), error, timeout, proxy_down; задержка пишется, если ответ вернулся. У четырёх базовых тегов мёртвый сайдкар даёт строки без задержки — proxy_down (порт закрыт) или error (контейнера нет, имя не находится): все протоколы тёмные разом (A15). | `bot/services/health_checker.py` · `HealthChecker._check_one`; `bot/services/probe_rules.py` · `PROBE_TARGETS` |
+| A6 | Строка на (протокол, цель) с временем. | `bot/services/health_checker.py` · `HealthChecker._write_result` |
+| A7 | Загрузка 128 КБ с speed.cloudflare.com за 20 с: ok, partial (началась и встала), timeout, error, proxy_down; пишется в `outbound_bulk`, не в `outbound_health`. Её читают DPIMonitor (`probe_bulk`, D4) и /protocols. | `bot/services/health_checker.py` · `HealthChecker._check_bulk`; `bot/services/health_checker.py` · `HealthChecker._write_bulk` |
+| A8 | Проверка в тике тревог (B2): строки за 3 ч, у каждого тега новейшие 30 (3 прогона по 10), и `cascade_protocol_order`. Ошибка чтения — ни одного вердикта. | `bot/services/alert_manager.py` · `check_protocol_probe_down` |
+| A9 | Новейшая строка таблицы старше 45 мин, или строк нет вовсе. | `bot/services/alert_manager.py` · `check_protocol_probe_down`; `bot/services/probe_rules.py` · `PROBE_STALE_MIN` |
+| A10 | «Пробы не пишутся N мин», critical, после 2 тиков; ключи протоколов без вердикта. | `bot/services/alert_manager.py` · `check_protocol_probe_down` |
+| A11 | Меньше 15 строк — мало строк; ни одной живой (есть задержка или ok) — dark; от 25 строк и ok меньше 25 % — degraded; иначе ok. Те же числа у пейджера, DPIMonitor, /protocols и скрипта проверки. | `bot/services/probe_rules.py` · `judge_window`; `bot/services/probe_rules.py` · `is_alive` |
+| A12 | Протокол выключен в редакторе каскада, или opt-in протокол (xhr) никто не включил. | `bot/services/probe_rules.py` · `operator_disabled` |
+| A13 | Тревоги нет, ключи протокола проверены и закрываются. Выключенный, но отвечающий протокол доказывает, что канал жив (A14 «нет»). | `bot/services/alert_manager.py` · `check_protocol_probe_down` |
+| A14 | Не меньше 2 протоколов каскада с вердиктом, все dark, и ни один выключенный не отвечает. Резерв de, ssh и ssh-entry сюда не входят. | `bot/services/alert_manager.py` · `check_protocol_probe_down`; `bot/services/probe_rules.py` · `NON_CASCADE_TAGS` |
+| A15 | «Все протоколы молчат (N шт.)», critical, после 2 тиков: сайдкар, линк entry→exit или сам exit. Ключи отдельных протоколов без вердикта. | `bot/services/alert_manager.py` · `check_protocol_probe_down` |
+| A16 | Вердикт окна каждого включённого протокола. | `bot/services/alert_manager.py` · `check_protocol_probe_down` |
+| A17 | «Протокол X мёртв (лежит …)», critical, после 2 тиков; de — «Резерв DE не отвечает», critical; ssh и ssh-entry — warn. В деталях каждой тревоги строка по всем протоколам. | `bot/services/alert_manager.py` · `check_protocol_probe_down`; `bot/services/probe_rules.py` · `summary_line` |
+| A18 | «Протокол X деградировал: ok a/n», warn, после 3 тиков — по умолчанию только дашборд. | `bot/services/alert_manager.py` · `check_protocol_probe_down` |
+| A19 | Меньше 15 строк: ключ не проверен, открытая тревога остаётся как была. | `bot/services/alert_manager.py` · `check_protocol_probe_down` |
+| A20 | Ключ проверен и тревоги нет: тихий тик (B6). | `bot/services/alert_manager.py` · `check_protocol_probe_down` |
+| A21 | Проверка отдаёт тику тревоги и множество проверенных ключей. | `bot/services/alert_manager.py` · `AlertManager.run_once` |
+| B1 | Джоба `alert_tick` раз в 60 с (если AlertManager собрался) — один проход `run_once`. Последний огонь, ACK и «открыт» каждого ключа лежат в `alert_state` и переживают рестарт; серии — только в памяти. | `bot/services/notifications.py` · `NotificationService._alert_tick_sync`; `bot/services/alert_manager.py` · `AlertManager.run_once`; `bot/services/alert_manager.py` · `AlertManager._load_state` |
+| B2 | Проверки по порядку: Telegram API, CPU, RAM, диск, агент, sidecar перезагрузки xray, inbound'ы локальной панели, пробы (часть 1), инбаунды exit (часть 6), скрипт проверки (часть 3), DPI (часть 6), lockdown (часть 5), бэкап, путь к exit (часть 3). Ответ проверки — ничего, тревога или префикс со списком тревог (и множеством проверенных ключей). Упавшая проверка ничего не меняет. | `bot/services/alert_manager.py` · `build_default_checks`; `bot/services/alert_manager.py` · `check_telegram_api`; `bot/services/alert_manager.py` · `check_cpu`; `bot/services/alert_manager.py` · `check_ram`; `bot/services/alert_manager.py` · `check_disk`; `bot/services/alert_manager.py` · `check_opencode`; `bot/services/alert_manager.py` · `check_xray_reload_sidecar`; `bot/services/alert_manager.py` · `check_xui_inbounds`; `bot/services/alert_manager.py` · `check_backup` |
+| B3 | Есть ли ключ среди тревог ответа. | `bot/services/alert_manager.py` · `AlertManager.run_once` |
+| B4 | Ключ в множестве проверенных (или проверка множества не дала); одиночная проверка ответила «ничего» или другим ключом. Открытый ключ из `alert_state`, за который не говорит никто, лечится — если в этом тике ни одна проверка не упала. | `bot/services/alert_manager.py` · `AlertManager._judged`; `bot/services/alert_manager.py` · `AlertManager._heal_orphans` |
+| B5 | «Не смог посмотреть» не значит «починилось»: ни тихого тика, ни восстановления, ни огня. | `bot/services/alert_manager.py` · `AlertManager.run_once` |
+| B6 | Серия сбрасывается; открытый ключ закрывается после 5 тихих тиков подряд. | `bot/services/alert_manager.py` · `AlertManager._mark_healthy` |
+| B7 | У protocol_down, inbound_drop, healthcheck и reach пауза и ACK обнуляются, «✅ Восстановилось: …» уходит в топик форума, если о тревоге объявляли; запасной лички нет — критичная тревога, ушедшая админу в личку, восстановления там не получит. Прочие семейства закрываются молча, пауза остаётся. | `bot/services/alert_manager.py` · `AlertManager._mark_healthy`; `bot/services/alert_manager.py` · `RECOVERY_PREFIXES` |
+| B8 | Серия не меньше `min_cycles` тревоги; ACK не действует; у тревоги с `repeat=False` ключ ещё не открыт; с прошлого огня прошло 2 ч. | `bot/services/alert_manager.py` · `AlertManager._process_alert` |
+| B9 | В этот тик ничего не шлём. | `bot/services/alert_manager.py` · `AlertManager._process_alert` |
+| B10 | Тревога всегда пишется в `alert_history`; ключ помечается открытым, время открытия — в `alert_state`. | `bot/services/alert_manager.py` · `AlertManager._fire`; `bot/services/alert_manager.py` · `AlertManager._persist_alert`; `bot/services/alert_manager.py` · `AlertManager._save_state` |
+| B11 | В Telegram — только critical (порог `ALERT_TG_MIN_SEVERITY`, по умолчанию critical) и не префиксы dpi_short, dpi_hsfail, dpi_hsfail_users, dpi_rst. | `bot/services/alert_manager.py` · `AlertManager._fire`; `bot/services/alert_manager.py` · `DASHBOARD_ONLY_PREFIXES` |
+| B12 | Видна во вкладке «Алерты» дашборда, ACK — кнопкой там же (тот же `ack`). | `bot/core/web_server.py` · `WebAppServer.handle_admin_alerts_get`; `bot/core/web_server.py` · `WebAppServer.handle_admin_alerts_ack` |
+| B13 | В `FORUM_GROUP_ID` / `TOPIC_AI` с подписью «Цикл N; ack заглушит на 6 ч»; ЛС супер-админа — только для critical и только если форум не принял сообщение. | `bot/services/alert_manager.py` · `AlertManager._deliver_to_admin` |
+| B14 | Кнопка `alert_ack:<key>`, только админ: ACK на 6 ч, серия сброшена, строки `alert_history` отмечены; к сообщению дописывается «Подтверждено · тише на 6 ч». Из Telegram `alert_history` пишет `acked_by = system`, не id админа. | `bot/handlers/callbacks/admin.py` · `AlertAckHandler.handle`; `bot/services/alert_manager.py` · `AlertManager.ack` |
+| B15 | Семейство ключа и флаг тревоги `agent`. | `bot/services/alert_manager.py` · `AlertManager._fire` |
+| B16 | Все тревоги protocol_down и inbound_drop этого тика (кроме `inbound_drop:no_reports` и `inbound_drop:empty_reports`) — одним ходом в конце тика, в фоновом потоке; не больше 2 ходов одновременно, один на ключ, 300 с. | `bot/services/alert_manager.py` · `AlertManager._kick_protocol_batch`; `bot/services/alert_manager.py` · `AlertManager._spawn_agent_worker`; `bot/services/alert_manager.py` · `PROTOCOL_AGENT_MAX_CONCURRENT` |
+| B17 | dpi_hsfail, dpi_rst (и dpi_short, которая не срабатывает, F16): только если в ASN есть наши юзеры (`users.last_asn`, или `sub_fetches` / `hy2_auth_log` за 7 дней); не больше 2 ходов одновременно, лишние пропускаются; 600 с. Ответ — в `alert_history.kimi_analysis`, в чат не идёт. | `bot/services/alert_manager.py` · `AlertManager._kick_dpi_agent`; `bot/services/alert_manager.py` · `AlertManager._asn_has_our_users` |
+| B18 | Тревоги с `agent=False` (DPI во время затора туннеля, dpi_hsfail_users) и остальные семейства: lockdown, healthcheck, reach, хост, бэкап. | `bot/services/alert_manager.py` · `AlertManager._fire` |
+| B19 | Клиент по `AGENT_BACKEND` (Hermes на entry или прежний OpenCode), новая сессия `proto-alert:<key>:<время>`. Промпт: первой командой `python3 /opt/vpn-bot/scripts/protocol_healthcheck.py`, ответ ИТОГ / ПОДОЗРЕВАЕМЫЙ / СЛЕДУЮЩАЯ КОМАНДА / ДЕЙСТВИЕ, самому ничего не менять. | `bot/services/alert_manager.py` · `AlertManager._kick_agent`; `bot/services/alert_manager.py` · `_protocol_agent_prompt`; `bot/services/agent_factory.py` · `build_agent_client`; `bot/services/hermes_client.py` · `HermesAgentClient.ask` |
+| B20 | Пришёл непустой ответ; квота, тайм-аут, ошибка или пустой ответ — «нет». | `bot/services/alert_manager.py` · `AlertManager._kick_agent` |
+| B21 | «🤖 Агент не ответил по ‹key›: ‹почему›. Сводка без агента — /protocols» туда, куда ушла тревога; у тревоги только в дашборде — лишь лог. | `bot/services/alert_manager.py` · `AlertManager._post_agent_silence` |
+| B22 | Ответ (до 8000 знаков) — в `kimi_analysis` каждой строки хода; в топик — «🤖 Диагностика по алерту …», до 3500 знаков. | `bot/services/alert_manager.py` · `AlertManager._kick_agent`; `bot/services/alert_manager.py` · `AlertManager._post_agent_followup` |
+| B23 | Строка «ДЕЙСТВИЕ:» ровно `restart_xray` или `demote <протокол>` даёт кнопку `agent_act:<действие>:<арг>:<время>`; иначе кнопки нет. | `bot/services/agent_actions.py` · `parse`; `bot/services/agent_actions.py` · `keyboard` |
+| B24 | Только админ; кнопка старше 2 ч отклоняется; одна кнопка — один запуск (память процесса и аудит). `restart_xray` — перезапуск xray через API панели exit, `demote` — ручное понижение на 6 ч (`cascade_manual`). Аудит `agent_action_<действие>`; результат дописывается в сообщение, иначе — в тот же топик. | `bot/handlers/callbacks/admin.py` · `AgentActionHandler.handle`; `bot/services/agent_actions.py` · `parse_callback`; `bot/services/agent_actions.py` · `execute`; `bot/services/agent_actions.py` · `already_done` |
+| B25 | Карточка без модели: пробы, bulk, сессии hy2, путь к exit, сверка панели, тревоги за 6 ч. | `bot/handlers/admin/ops.py` · `AdminOpsMixin.show_protocols`; `bot/handlers/admin/ops.py` · `AdminOpsMixin._build_protocols_report` |
+| C1 | Таймер `protocol-healthcheck` (systemd, раз в 15 мин, root на entry; ставит `scripts/install_protocol_healthcheck.sh`) запускает копию скрипта с `--post http://127.0.0.1:8080/api/healthcheck/report` (§50). | `scripts/protocol_healthcheck.py` · `main` |
+| C2 | Три слоя параллельно; у A и C свой тайм-аут, B — цепочка команд по 10 с без общего предела (`TIMEOUT_B` объявлен, но не используется): A — `bot.db` (строки проб, тревоги, `/health`, сверка полей клиентов панели); B — entry (сервисы, сайдкары, правила UDP для hy2, ретранслятор SSH, туннели); C — exit одним ssh (xray, hysteria, сертификат Reality-dest, порт-хоп, что видно туннельному юзеру, ssh-exit и xhr-exit). Несобранный слой — FAILED, а не OK. | `scripts/protocol_healthcheck.py` · `collect_all`; `scripts/protocol_healthcheck.py` · `collect_layer_a`; `scripts/protocol_healthcheck.py` · `collect_layer_b`; `scripts/protocol_healthcheck.py` · `collect_layer_c` |
+| C3 | Слой B: sshd-сессии со слушателями на 127.0.0.1 — открытые файлы против лимита и очереди accept, прочитанные дважды с паузой 2 с (§64). | `scripts/protocol_healthcheck.py` · `collect_entry_tunnels`; `scripts/protocol_healthcheck.py` · `entry_tunnels` |
+| C4 | Состояние каждого протокола OK, DEGRADED, DOWN, UNKNOWN или OFF и код выхода 0/1/2 (2 — «не смог посмотреть»). Находки: сертификат dest (больше 7000 Б — warn, больше 8000 — critical), юниты hysteria и shadow-tls, путь UDP с entry до exit, порт-хоп, сверка панели, что видно туннельному юзеру на exit, ssh-exit и xhr-exit, `entry_tunnel:fd` (половина лимита файлов и больше) и `entry_tunnel:queue` (очередь в обоих чтениях) — оба critical. Плюс список ключей, которые этот прогон не смог посмотреть. | `scripts/protocol_healthcheck.py` · `assess`; `scripts/protocol_healthcheck.py` · `findings_for`; `scripts/protocol_healthcheck.py` · `unjudged_for`; `scripts/protocol_healthcheck.py` · `exit_code_for` |
+| C5 | Отчёт без сырых слоёв, заголовок `X-DPI-Token` из `DPI_REPORT_TOKEN` в `/opt/vpn-bot/.env`. | `scripts/protocol_healthcheck.py` · `post_report`; `bot/core/web_server.py` · `WebAppServer.handle_healthcheck_report` |
+| C6 | Тот же токен, что у отчёта exit (сравнение в постоянное время); тело до 256 КБ — по длине и по прочитанному; JSON-объект. | `bot/core/web_server.py` · `WebAppServer.handle_healthcheck_report`; `bot/core/web_server.py` · `WebAppServer._dpi_token_ok` |
+| C7 | 403, 413 или 400; не записалось — 500. | `bot/core/web_server.py` · `WebAppServer.handle_healthcheck_report` |
+| C8 | Строка с кодом, вердиктом и отчётом; хранится 7 дней, новейшая — всегда. | `bot/core/web_server.py` · `WebAppServer._store_healthcheck` |
+| C9 | Проверка в тике тревог (B2) читает 3 новейших отчёта; ошибка чтения — ни одного вердикта. | `bot/services/alert_manager.py` · `check_healthcheck` |
+| C10 | Таблица пуста — таймер не установлен. | `bot/services/alert_manager.py` · `check_healthcheck` |
+| C11 | Нечего сказать, тревог нет. | `bot/services/alert_manager.py` · `check_healthcheck` |
+| C12 | Новейшему отчёту больше 45 мин. | `bot/services/alert_manager.py` · `check_healthcheck` |
+| C13 | «Скрипт проверки не присылал отчёт …», critical, после 2 тиков; находки не проверяются и остаются как были. | `bot/services/alert_manager.py` · `check_healthcheck` |
+| C14 | Слой не был `ok` ни в одном из 3 последних отчётов, какой бы ни был код выхода. | `bot/services/alert_manager.py` · `check_healthcheck` |
+| C15 | «Скрипт проверки 3 раза подряд не смог посмотреть слой …», critical. | `bot/services/alert_manager.py` · `check_healthcheck` |
+| C16 | Каждая находка — тревога `healthcheck:<key>` (critical или warn, с первого тика, в деталях — следующая команда), без хода агента. Находки слоя, который в этот раз не смотрел, и ключи из списка «не смог посмотреть» остаются как были. | `bot/services/alert_manager.py` · `check_healthcheck`; `bot/services/alert_manager.py` · `_finding_layer` |
+| C17 | Открытая `healthcheck:entry_tunnel:*` (или закрытая внутри окна читателя) — затор нашего туннеля: DPI-тревоги по рукопожатиям становятся warn без агента (F15), R3 DPIMonitor замирает (D9). `reach:exit` затором не считается. | `bot/services/tunnel_jam.py` · `jams` |
+| C18 | Проверка в том же 60-секундном тике (§61): цели — `EXIT_NODE_IP:443` и каждый транзит из `EXIT_TRANSITS` (`имя=ip:порт`, только IP-адреса). | `bot/services/alert_manager.py` · `check_exit_reach`; `bot/services/exit_reach.py` · `targets`; `bot/services/exit_reach.py` · `parse_transits` |
+| C19 | Нет ни `EXIT_NODE_IP`, ни транзитов. | `bot/services/alert_manager.py` · `check_exit_reach` |
+| C20 | Пустой ответ: открытые `reach:*` лечатся. | `bot/services/alert_manager.py` · `check_exit_reach` |
+| C21 | Все цели разом: TCP (4 с), заголовок PROXY v2 с источником-меткой 192.0.2.44, TLS с `SNI_VALUE` (4 с) — как соединение haproxy за пользователя. Тик ждёт самую медленную цель, до ~12 с. | `bot/services/exit_reach.py` · `probe_all`; `bot/services/exit_reach.py` · `probe`; `bot/services/exit_reach.py` · `proxy_header` |
+| C22 | Результат — для строки «🛣 Пути к exit» в /protocols; смена состояния пути — в лог. | `bot/services/exit_reach.py` · `record`; `bot/services/exit_reach.py` · `reach_line` |
+| C23 | Прямой путь не прошёл — `reach:exit`, critical: транзит проходит — «Адрес exit … не принимает соединения из России»; не проходит, но отчёт exit моложе 15 мин — «…, exit жив»; иначе «exit … не отвечает». Транзит не прошёл — `reach:via:<имя>`: critical, если прямой тоже закрыт, иначе warn. | `bot/services/exit_reach.py` · `verdict`; `bot/services/exit_reach.py` · `report_is_fresh`; `bot/services/alert_manager.py` · `_exit_report_age_min` |
+| C24 | После 2 неудачных минут; `repeat=False` — одно сообщение на инцидент, без повтора раз в 2 ч; восстановление публикуется, следующий инцидент снова пейджит. | `bot/services/alert_manager.py` · `check_exit_reach`; `bot/services/exit_reach.py` · `MIN_CYCLES` |
+| D1 | Джоба `dpi_monitor` раз в `DPI_MONITOR_INTERVAL_MIN` (10 мин); ошибка внутри — строка в логе, джоба жива (§29). | `bot/services/notifications.py` · `NotificationService._dpi_monitor_sync`; `bot/services/dpi_monitor.py` · `DPIMonitor.run_once` |
+| D2 | `app_settings.dpi_monitor_enabled` (его переключает `/cascade on` / `off`), без записи — настройка `DPI_MONITOR_ENABLED`. | `bot/services/dpi_monitor.py` · `DPIMonitor.is_enabled` |
+| D3 | Ни понижений, ни возвратов, ни детектора lockdown; состояние не трогается. Так же, когда `app_settings` не читается: пустое состояние стёрло бы все понижения. | `bot/services/dpi_monitor.py` · `DPIMonitor.run_once` |
+| D4 | Окно проб как у пейджера (A11), только включённые протоколы каскада (de и ssh — никогда): dark — R1, degraded — R2. bulk: 3 новейшие загрузки протокола partial или timeout, его окно HEAD оценено, а новейшая загрузка другого протокола прошла (§55). | `bot/services/dpi_monitor.py` · `DPIMonitor._collect_probe`; `bot/services/dpi_monitor.py` · `DPIMonitor._collect_bulk` |
+| D5 | Только degraded: подключения юзеров на exit за окно проб (45 мин) — от половины до двух медиан тех же 45 мин за 7 дней (не меньше 4 дней с отчётами, медиана от 20). Для reality, ws, stls; hy2 и dark не ветируются. | `bot/services/dpi_monitor.py` · `DPIMonitor._users_connect_normally` |
+| D6 | Деградация снимается с сигналов, вето — в лог и в `vetoed`. | `bot/services/dpi_monitor.py` · `DPIMonitor._collect_probe` |
+| D7 | По строкам `client_probe` за 2 ч (часть 7): client_dark (R6) по сети, client_dark_global (R6g) по сетям, и кто прошёл — для возврата. | `bot/services/dpi_monitor.py` · `DPIMonitor._collect_client_dark`; `bot/services/dpi_monitor.py` · `DPIMonitor._collect_client_dark_global`; `bot/services/dpi_monitor.py` · `DPIMonitor._collect_client_alive` |
+| D8 | R3 `reality_asn`: строки `dpi_metrics` reality за 2 ч по ASN, сбоев от 30 и не меньше 2 × подключений (корзины `*…*` не в счёт). R4 `udp_storm_asn`: юзер с 30+ allow в `hy2_auth_log` за 2 ч → hy2 и hy2t его `users.last_asn`. R5 `user_reports_asn`: 2+ разных юзера с жалобой «не работает» (кнопка или /sos) из одного ASN за 6 ч → голова действующего каскада этого ASN, не больше 2 на ASN. | `bot/services/dpi_monitor.py` · `DPIMonitor._collect_reality_asn`; `bot/services/dpi_monitor.py` · `DPIMonitor._collect_udp_storm`; `bot/services/dpi_monitor.py` · `DPIMonitor._collect_reports`; `bot/services/dpi_monitor.py` · `DPIMonitor._collect_asn_heads`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler._handle_target_selection`; `bot/services/sos.py` · `SosService._record` |
+| D9 | Сборщик бросил исключение; новейшая строка проб старше 45 мин (правила проб); `healthcheck:entry_tunnel:*` открыта или закрылась за 2 ч, или `alert_state` не читается (R3, §66). | `bot/services/dpi_monitor.py` · `DPIMonitor.collect_signals`; `bot/services/dpi_monitor.py` · `DPIMonitor._freeze_for_tunnel_jam`; `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate` |
+| D10 | Правило без вердикта: его понижения и недостроенные серии не двигаются ни в какую сторону; остальные правила работают. | `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate` |
+| D11 | `cascade_auto` и `dpi_monitor_state` читаются напрямую из sqlite; ошибка чтения — пропуск прогона. | `bot/services/dpi_monitor.py` · `DPIMonitor.load_state`; `bot/services/dpi_monitor.py` · `DPIMonitor._read_setting` |
+| D12 | Измерено от 2 включённых протоколов, и все dark: авария выше по течению, DPIMonitor ничего не двигает. Пейджер шлёт `protocol_down:all`, только если и выключенные протоколы не отвечают; если выключенный (например, hy2t) ещё отвечает, уходят отдельные критичные тревоги по каждому протоколу. | `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate`; `bot/services/alert_manager.py` · `check_protocol_probe_down` |
+| D13 | Изменений нет, серии не растут и не сбрасываются. | `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate` |
+| D14 | Цель — `global:<p>` или `asn:<ASN>:<p>`. Горит правило — bad +1; цель понижена и её правило молчит — good +1; у правила нет вердикта (нет окна, нет данных клиентов) — ждём. Два правила на одну цель: понижает старшее — probe_dark, probe_degraded, probe_bulk, client_dark_global, client_dark, reality_asn, udp_storm_asn, user_reports_asn. Понижённой целью дальше владеет правило, записанное в состоянии: старшее, загоревшееся позже, не в счёт, и цель вернётся, когда замолчит её правило (потом её может понизить старшее). | `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate`; `bot/services/dpi_monitor.py` · `RULE_RANK` |
+| D15 | bad не меньше 2 (~20 мин) и с прошлого изменения цели 30 мин. | `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate`; `bot/services/dpi_monitor.py` · `DEMOTE_AFTER_BAD`; `bot/services/dpi_monitor.py` · `MIN_CHANGE_GAP_MIN` |
+| D16 | Запись в `cascade_auto` с правилом и уликой; не больше 2 понижений за прогон, по старшинству правил. | `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate`; `bot/services/dpi_monitor.py` · `MAX_CHANGES_PER_RUN` |
+| D17 | good не меньше 6, вдвое больше за каждое повторное понижение за сутки (6, 12, 24, 48), и 30 мин с прошлого изменения. | `bot/services/dpi_monitor.py` · `restore_after`; `bot/services/dpi_monitor.py` · `RESTORE_AFTER_GOOD` |
+| D18 | Удаление из `cascade_auto`; не больше 2 возвратов за прогон. | `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate`; `bot/services/dpi_monitor.py` · `MAX_RESTORES_PER_RUN` |
+| D19 | Сначала `cascade_auto` (не записался — прогон прерван до аудита и сообщения), потом серии в `dpi_monitor_state` — каждый прогон. | `bot/services/dpi_monitor.py` · `DPIMonitor.apply_changes`; `bot/services/dpi_monitor.py` · `DPIMonitor.save_state` |
+| D20 | Строка `admin_actions` (dpi_monitor, cascade_auto_demote или cascade_auto_restore) на каждое изменение и одно сообщение за прогон в `FORUM_GROUP_ID` / `TOPIC_AI`: «🔁 Каскад: ws → в конец … Отменить: /cascade reset». В ЛС — никогда. | `bot/services/dpi_monitor.py` · `DPIMonitor._notify`; `bot/services/dpi_monitor.py` · `DPIMonitor._send_topic`; `bot/services/dpi_monitor.py` · `format_changes_html` |
+| D21 | Порядок для юзера: база оператора → lockdown → понижённые (`cascade_auto` глобально и своего ASN, ручные `cascade_manual`) в конец → фильтр тарифа. Что это меняет в профиле — [06](06-subscription-serving.md). | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_cascade_order`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_auto_demotions` |
+| D22 | Пишут юзерам только применённые понижения client_dark (G13). | `bot/services/dpi_monitor.py` · `DPIMonitor._reverse_sos` |
+| D23 | После каскада, на тех же сигналах проб (часть 5); ошибка детектора не отменяет прогон. | `bot/services/dpi_monitor.py` · `DPIMonitor._run_lockdown` |
+| D24 | `/cascade` — порядок, авто- и ручные понижения, последний прогон; `/cascade reset` — снять все авто- и ручные понижения и серии; `/cascade off` / `on` — пауза монитора (действующие понижения остаются); `/cascade demote <p> [ASN] [ttl]` и `restore` — ручные понижения (6 ч по умолчанию, до 7 дней), монитор их не трогает. | `bot/handlers/admin/ops.py` · `AdminOpsMixin.show_cascade`; `bot/handlers/admin/ops.py` · `AdminOpsMixin._cascade_reset`; `bot/handlers/admin/ops.py` · `AdminOpsMixin._cascade_toggle`; `bot/handlers/admin/ops.py` · `AdminOpsMixin._cascade_demote`; `bot/services/dpi_monitor.py` · `DPIMonitor.reset`; `bot/services/cascade_manual.py` · `demote` |
+| E1 | В конце прогона DPIMonitor, после каскада, на тех же сигналах проб (только включённые протоколы); упавший сборщик проб считается «пробы устарели». Пока монитор выключен (`/cascade off`), детектор не работает (§30). | `bot/services/dpi_monitor.py` · `DPIMonitor._run_lockdown` |
+| E2 | `app_settings.lockdown_mode` читается строго: ошибка sqlite не считается «записи нет». | `bot/services/dpi_monitor.py` · `DPIMonitor._run_lockdown`; `bot/services/dpi_monitor.py` · `DPIMonitor._read_setting` |
+| E3 | Предупреждение в лог, ничего не пишется. | `bot/services/dpi_monitor.py` · `DPIMonitor._run_lockdown` |
+| E4 | Новейшая строка проб не старше 45 мин, и сборщик проб не упал. | `bot/services/lockdown.py` · `evaluate_lockdown` |
+| E5 | Нет вердикта: из точки entry обрыв канала (сайдкар, entry→exit, exit) и белый список неотличимы, а пейджер уже шлёт тревогу. Так же — при неоднозначной картине. | `bot/services/lockdown.py` · `evaluate_lockdown` |
+| E6 | ws (фронт через Cloudflare) измерен и dark. | `bot/services/lockdown.py` · `evaluate_lockdown`; `bot/services/lockdown.py` · `FRONTED_PROTOCOLS` |
+| E7 | Сигнатура белого списка: из прямых (reality, hy2, hy2t, stls, xhr) измерены хотя бы 2 и все dark, ws измерен и жив. | `bot/services/lockdown.py` · `evaluate_lockdown`; `bot/services/lockdown.py` · `DIRECT_PROTOCOLS`; `bot/services/lockdown.py` · `MIN_DIRECT_MEASURED` |
+| E8 | Серия «сигнатура» растёт, серия «здоров» обнуляется. | `bot/services/lockdown.py` · `evaluate_lockdown` |
+| E9 | Живы хотя бы 2 прямых протокола. | `bot/services/lockdown.py` · `evaluate_lockdown`; `bot/services/lockdown.py` · `MIN_DIRECT_ALIVE` |
+| E10 | Серия «здоров» растёт, серия «сигнатура» обнуляется. | `bot/services/lockdown.py` · `evaluate_lockdown` |
+| E11 | Режим auto, `streak_on` не меньше 2 (~20 мин), lockdown ещё не активен. | `bot/services/lockdown.py` · `evaluate_lockdown`; `bot/services/lockdown.py` · `ON_AFTER` |
+| E12 | Режимы on и off закрепляют состояние: детектор только считает серии (их показывает `/lockdown`). Изменившиеся серии записываются в `lockdown_mode`. | `bot/services/lockdown.py` · `evaluate_lockdown`; `bot/services/lockdown.py` · `save_lockdown` |
+| E13 | Активен с этого момента, `by` = `auto:probe_signature`, причина — улика. | `bot/services/lockdown.py` · `evaluate_lockdown` |
+| E14 | Режим auto, `streak_off` не меньше 12 (~2 ч), и `by` начинается с `auto:` — детектор снимает только то, что включил сам. | `bot/services/lockdown.py` · `evaluate_lockdown`; `bot/services/lockdown.py` · `OFF_AFTER` |
+| E15 | Не активен. | `bot/services/lockdown.py` · `evaluate_lockdown` |
+| E16 | Сначала `lockdown_mode` (не записалось — события нет), потом `admin_actions` (dpi_monitor, lockdown_auto_on или lockdown_auto_off) и одно сообщение в `TOPIC_AI`: «🔒 LOCKDOWN включён автоматически … Снять: /lockdown off». | `bot/services/dpi_monitor.py` · `DPIMonitor._run_lockdown`; `bot/services/lockdown.py` · `save_lockdown`; `bot/services/lockdown.py` · `format_lockdown_html`; `bot/services/dpi_monitor.py` · `DPIMonitor._send_topic` |
+| E17 | Пока активен: каскад проецируется на `LOCKDOWN_ORDER` (ws, stls, xhr, reality, hy2, hy2t) или на `cascade_lockdown` оператора — до понижений DPIMonitor; при `lockdown_front_evidence` = 1 ws ведёт только в сети, где его видно (G24); sing-box-профиль шлёт DNS через туннель. Подробно — [06](06-subscription-serving.md). | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_cascade_order`; `bot/services/lockdown.py` · `is_lockdown_active`; `bot/services/lockdown.py` · `apply_lockdown_order` |
+| E18 | Пока активен: «LOCKDOWN активен (by, с …)», critical, с первого тика, повтор раз в 2 ч; без агента и без «Восстановилось». | `bot/services/alert_manager.py` · `check_lockdown_active` |
+| E19 | `/lockdown` — режим, серии, порядки для demo и paid; `on` — активен сейчас, детектор не снимет; `off` — не активен, детектор не включит; `auto` — решение детектору, активность не меняется. Аудит `lockdown_set`. | `bot/handlers/admin/ops.py` · `AdminOpsMixin.show_lockdown`; `bot/handlers/admin/ops.py` · `AdminOpsMixin._lockdown_set`; `bot/handlers/admin/ops.py` · `set_lockdown_mode`; `bot/services/lockdown.py` · `set_mode` |
+| F1 | Таймер `exit-dpi-reporter` на exit (systemd, раз в 5 мин; скрипт копируется в `/usr/local/bin` вручную). | `scripts/exit_dpi_reporter.py` · `run_once` |
+| F2 | Только новые байты `access.log` и `error.log` xray (смещения в state-файле; после copytruncate — с нуля; бэклог больше 20 МБ — к хвосту): принятые подключения по инбаундам с адресами, присутствие и использование протоколов юзерами; из журнала hysteria — пары connect/disconnect в сессии hy2 (пробный клиент не в счёт). | `scripts/exit_dpi_reporter.py` · `read_new_lines`; `scripts/exit_dpi_reporter.py` · `parse_access`; `scripts/exit_dpi_reporter.py` · `parse_presence`; `scripts/exit_dpi_reporter.py` · `parse_usage`; `scripts/exit_dpi_reporter.py` · `read_hysteria_events`; `scripts/exit_dpi_reporter.py` · `pair_sessions` |
+| F3 | Адреса, с которых входили наши юзеры, помнятся 24 ч (IPv6 — по /64, до 50 000). Отказ REALITY с такого адреса — `origin: user`, прочие — `unknown`; отказы ss2022 и ws всегда `unknown` (§66). | `scripts/exit_dpi_reporter.py` · `remember_user_addresses`; `scripts/exit_dpi_reporter.py` · `parse_rejects`; `scripts/exit_dpi_reporter.py` · `addr_key` |
+| F4 | Отчёт уходит каждый раз, и пустой; по https на хоп entry :8448 с пином сертификата. Смещения, курсор журнала и память адресов сдвигаются, только если бот ответил ok. | `scripts/exit_dpi_reporter.py` · `post_report`; `scripts/exit_dpi_reporter.py` · `bot_problem` |
+| F5 | Неверный токен — 403, и exit пошлёт то же окно через 5 мин. | `bot/core/web_server.py` · `WebAppServer.handle_dpi_exit_report`; `bot/core/web_server.py` · `WebAppServer._dpi_token_ok` |
+| F6 | `user_presence` (последний инбаунд юзера, для /onlines), `hy2_sessions` (причина конца, без дублей), после строк DPI — `protocol_usage` по дням (для /usage и G24). | `bot/core/web_server.py` · `WebAppServer._store_presence`; `bot/core/web_server.py` · `WebAppServer._store_hy2_sessions`; `bot/core/web_server.py` · `WebAppServer._store_protocol_usage_from` |
+| F7 | Корзина — (страна, ASN, инбаунд) по geoip; наши адреса уходят в `*TUNNEL*` и никогда не считаются юзерскими; метка проверки пути 192.0.2.44 выбрасывается. В строке: подключения, сбои, `hsfail_users` (NULL — не разделено), топ-10 незнакомых адресов и адресов юзеров. Не вставилось — 500, окно придёт снова. | `bot/core/web_server.py` · `WebAppServer._dpi_exit_rows`; `bot/core/web_server.py` · `WebAppServer._is_own_address` |
+| F8 | Строка на каждый отчёт, даже пустой: «exit не прислал» отличается от «никто не подключился». | `bot/core/web_server.py` · `WebAppServer._store_exit_heartbeat` |
+| F9 | Джоба `dpi_collect`: allow и deny из `hy2_auth_log` за 5 мин (его пишет колбэк авторизации hy2) → строки `hy2-8400` по стране и ASN; дельта TCP-обрывов хоста → строка `*GLOBAL*`. | `bot/services/notifications.py` · `NotificationService._dpi_collect_sync`; `bot/services/notifications.py` · `NotificationService._dpi_hy2_rows`; `bot/core/web_server.py` · `WebAppServer.handle_hy2_auth` |
+| F10 | По стране и ASN: сбои за час против среднего за 7 дней; тревога от 5 в час и от 5 × нормы (без нормы — от 20 в час). Корзины без страны и `*GLOBAL*` не в счёт. | `bot/services/alert_manager.py` · `_read_dpi_buckets`; `bot/services/alert_manager.py` · `_hsfail_ratio`; `bot/services/alert_manager.py` · `_read_dpi_addresses` |
+| F11 | Сбои с адресов юзеров (`hsfail_users`) и остальные считаются двумя проверками отдельно; неразделённые строки идут к незнакомым. | `bot/services/alert_manager.py` · `check_dpi_handshake_users`; `bot/services/alert_manager.py` · `check_dpi_handshake_spike` |
+| F12 | «Users' handshakes fail, not probing …», после 2 тиков; только дашборд, без агента; корзины `*TUNNEL*` и без страны не в счёт. | `bot/services/alert_manager.py` · `check_dpi_handshake_users` |
+| F13 | «Probing? RU/AS… hsfail N/h from K unknown addresses …» (или «…, users not told apart»), после 2 тиков; дашборд; агент — если в ASN есть наши (B17). При нуле подключений нужно от 30 в час. | `bot/services/alert_manager.py` · `check_dpi_handshake_spike` |
+| F14 | `healthcheck:entry_tunnel:*` открыта или закрылась в этом часе (C17). | `bot/services/alert_manager.py` · `_jam_window`; `bot/services/alert_manager.py` · `_tunnel_jams`; `bot/services/tunnel_jam.py` · `jams` |
+| F15 | Заголовок «— during an entry tunnel jam», деталь с ключом и временем затора, warn, `agent=False`. Без затора — warn или critical (больше 20 × нормы), всё равно только дашборд. | `bot/services/alert_manager.py` · `_jam_note`; `bot/services/alert_manager.py` · `check_dpi_handshake_spike` |
+| F16 | dpi_rst: обрывы TCP хоста от 200 в час и на 200 % выше нормы, только дашборд. dpi_short (доля коротких сессий от 40 % при 50+ подключениях) не срабатывает никогда: оба писателя `dpi_metrics` кладут `short_session_count = 0` — ни access.log, ни hy2 не дают длину сессии. | `bot/services/alert_manager.py` · `check_dpi_short_sessions`; `bot/services/alert_manager.py` · `check_dpi_rst_spike`; `bot/core/web_server.py` · `WebAppServer._dpi_exit_rows`; `bot/services/notifications.py` · `NotificationService._dpi_hy2_rows` |
+| F17 | Инбаунды reality, cf-ws, ss2022, xhttp, xhr и `hy2-8400`: подключения за 8 ч в 4 блоках по 2 ч против медианы того же блока за 7 пригодных дней (ищутся до 21 дня назад); пересчёт раз в 10 мин, заодно пишется журнал понижений `cascade_demotion_spans` (§48). | `bot/services/alert_manager.py` · `check_inbound_drop`; `bot/services/demotion_spans.py` · `update`; `bot/services/demotion_spans.py` · `save` |
+| F18 | В каждом блоке 12+ отчётов exit из 24 (у hy2 — бот всё это время работал), 4+ пригодных дня истории, протокол не понижен для всех (`cascade_auto` или `cascade_manual` глобально) и не в хвосте после понижения (до 24 ч). | `bot/services/alert_manager.py` · `check_inbound_drop`; `bot/services/demotion_spans.py` · `covers`; `bot/services/demotion_spans.py` · `global_demotions` |
+| F19 | Ключ не проверен: открытая тревога остаётся как была, в том числе после рестарта. | `bot/services/alert_manager.py` · `check_inbound_drop` |
+| F20 | Все 4 блока ниже пятой части медианы, медиана от 50. | `bot/services/alert_manager.py` · `check_inbound_drop` |
+| F21 | «Подключения ws на exit упали: N за 8 ч при обычных ~M» (у hy2 — «Авторизации hy2 упали»), critical, с первого тика, ход агента протокола (B16). | `bot/services/alert_manager.py` · `check_inbound_drop` |
+| F22 | Проверен и тих — тихий тик (B6). | `bot/services/alert_manager.py` · `check_inbound_drop` |
+| F23 | `inbound_drop:no_reports` — отчётов exit нет 30 мин (если они когда-то были); `inbound_drop:empty_reports` — 8 ч отчётов без единой строки. Оба warn, без агента. | `bot/services/alert_manager.py` · `check_inbound_drop` |
+| F24 | Джоба `dpi_daily_summary` в 09:00 UTC: сутки `dpi_metrics` → строка в `dpi_reports` (хранится 365 дней) и «📊 DPI сводка за 24ч» (conn, short, hsfail, у наших юзеров, топ-3) в `TOPIC_AI`. short всегда 0 (F16), поэтому «топ-3» — просто первые три корзины с 50+ подключениями, каждая «=0% short». | `bot/services/notifications.py` · `NotificationService._dpi_daily_summary_sync` |
+| F25 | Если агент настроен: ход `dpi-daily:<время>` (240 с) по суткам «сегодня» и «вчера»; ответ — в `dpi_reports.kimi_analysis` (вкладка дашборда), в чат не идёт. | `bot/services/notifications.py` · `NotificationService._dpi_daily_summary_sync` |
+| G1 | В Clash-профиле (FlClash, NekoVPN) у каждого протокола профиля свой провайдер `p-<proto>` (и `p-de` для резерва): проверка раз в 600 с через сам протокол, ни одна группа его не использует (§34). Профиль строит /sub — [06](06-subscription-serving.md). | `bot/services/subscription.py` · `SubscriptionService._clash_telemetry_providers`; `bot/services/subscription.py` · `SubscriptionService.telemetry_protocols` |
+| G2 | 204 без тела до любых проверок: ответ не зависит ни от токена, ни от базы. | `bot/core/web_server.py` · `WebAppServer.handle_probe` |
+| G3 | Токен — 32 hex-символа, группа — из выдаваемых этим развёртыванием (`p-<proto>`, emergency, `mirror-<n>`); токен переводится в chat_id по кэшу. | `bot/core/web_server.py` · `WebAppServer.handle_probe`; `bot/core/web_server.py` · `WebAppServer._probe_chat_id`; `bot/services/subscription.py` · `SubscriptionService.probe_groups` |
+| G4 | Чужой токен или группа: 204, и всё. | `bot/core/web_server.py` · `WebAppServer._record_probe` |
+| G5 | Фоновая задача: строка (chat_id, группа, адрес), не чаще раза в 60 с на пару (chat_id, группа). | `bot/core/web_server.py` · `WebAppServer._record_probe`; `bot/core/web_server.py` · `WebAppServer._insert_client_probe` |
+| G6 | Раз в прогон монитора (D7): клиенты с живой строкой через протокол каскада за 2 ч (строки только через de — не в счёт), сеть — `users.last_asn`. Мёртв на протоколе — протокол в его профиле (активный статус, тариф, включён оператором), проходил за неделю, в окне — нет. | `bot/services/dpi_monitor.py` · `DPIMonitor._client_telemetry`; `bot/services/dpi_monitor.py` · `DPIMonitor._dead_on`; `bot/services/dpi_monitor.py` · `DPIMonitor._client_dark_offer` |
+| G7 | R6 по каждой сети и протоколу. | `bot/services/dpi_monitor.py` · `DPIMonitor._collect_client_dark` |
+| G8 | Цель `asn:<ASN>:<p>`; дальше гистерезис и старшинство D14–D16. | `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate` |
+| G9 | R6g: мёртвые клиенты из разных известных сетей, протокол не прошёл никто (§49). | `bot/services/dpi_monitor.py` · `DPIMonitor._collect_client_dark_global` |
+| G10 | Цель `global:<p>`. | `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate` |
+| G11 | Нет строк — закрыто приложение, спит телефон или лежит exit: ни «мёртв», ни «жив». | `bot/services/dpi_monitor.py` · `DPIMonitor._client_telemetry` |
+| G12 | Понижение client_dark возвращается, только когда кто-то в той же сети (у R6g — где угодно) снова прошёл протокол; без данных клиентов — ждём. | `bot/services/dpi_monitor.py` · `DPIMonitor._collect_client_alive`; `bot/services/dpi_monitor.py` · `DPIMonitor.evaluate` |
+| G13 | После записи изменений; без бота и в dry_run — нет. Пишут только понижения client_dark по сети: R3, R4, R5 и глобальные двигают каскад молча. | `bot/services/reverse_sos.py` · `start`; `bot/services/reverse_sos.py` · `triggering` |
+| G14 | `app_settings.reverse_sos_sent` читается строго. | `bot/services/reverse_sos.py` · `load_sent` |
+| G15 | Лимит не прочитан или не записан — событие пропущено: лучше никому, чем дважды. | `bot/services/reverse_sos.py` · `start` |
+| G16 | Юзеры с `last_asn` этой сети, статусом demo, paid или support_topic и uuid, со строкой `p-<proto>` за 24 ч. Несколько протоколов одной сети за прогон — одно сообщение. | `bot/services/reverse_sos.py` · `select_users`; `bot/services/reverse_sos.py` · `plan` |
+| G17 | Отметка этого chat_id моложе 24 ч. | `bot/services/reverse_sos.py` · `on_cooldown` |
+| G18 | Учитывается в аудите как cooldown. | `bot/services/reverse_sos.py` · `plan` |
+| G19 | Получатели записываются до отправки: сбой отправки стоит одного сообщения, а не дубля. | `bot/services/reverse_sos.py` · `claim` |
+| G20 | Фоновый поток, 50 мс между сообщениями: Telegram со ссылкой на аварийную подписку и /sos, ru или en; `ext_*` — письмо на `contact_email` без слов-триггеров SOS. | `bot/services/reverse_sos.py` · `start`; `bot/services/reverse_sos.py` · `telegram_text`; `bot/services/reverse_sos.py` · `mail_letter` |
+| G21 | Строка `admin_actions` (dpi_monitor, reverse_sos, `asn:<ASN>:<p>`) на понижение и одна строка в `TOPIC_AI`. | `bot/services/reverse_sos.py` · `audit_details`; `bot/services/reverse_sos.py` · `topic_line` |
+| G22 | `GET /api/admin/client_health?hours=1/6/24/168`: по сети и протоколу — живые, мёртвые, доля, с тем же правилом «протокол есть в профиле» (§35). | `bot/services/client_health.py` · `collect`; `bot/services/client_health.py` · `summarize`; `bot/core/web_server.py` · `WebAppServer.handle_admin_client_health` |
+| G23 | Протокол, который клиент юзера проходил за последние 7 дней, но не прошёл ни разу за 3 ч при 12+ десятиминутных слотах через другие, уходит в конец только у него, на /sub — [06](06-subscription-serving.md). | `bot/services/personal_demotion.py` · `personal_dark` |
+| G24 | При `lockdown_front_evidence` = 1 ws ведёт под lockdown только в сети, где за сутки есть строка `p-ws` или cf-ws в `protocol_usage` (E17). | `bot/services/lockdown.py` · `fronted_passes` |
+| H1 | Приложение с «Помогать искать блокировки» шлёт `drop`, когда канал не работает, и `ok` раз в час при включённом VPN; этап 1 — у всех, если подписанные настройки не говорят `flags.netstat: false`, этап 2 (сота, geohash) — по выключателю юзера (§67). | `bot/services/netstat.py` · `KINDS` |
+| H2 | `Authorization: NekoToken <токен /sub>`, только в таком виде; любой метод доходит до обработчика. | `bot/core/web_server.py` · `WebAppServer.handle_neko_netstat`; `bot/services/netstat.py` · `token_of` |
+| H3 | Обработчик первым делом метит свой запрос: фильтр журналов aiohttp выбрасывает его записи; адрес и заголовки пересылки не читаются; в своей строке ошибки токен заменён на `[token]`. | `bot/utils/unlogged.py` · `unlogged`; `bot/core/web_server.py` · `WebAppServer.handle_neko_netstat` |
+| H4 | Метод не POST. | `bot/core/web_server.py` · `WebAppServer.handle_neko_netstat` |
+| H5 | 405 — не POST; 401 с `WWW-Authenticate: NekoToken` — нет токена или ключ не активен; 429 с `Retry-After`; 413 — больше 64 КБ; 400 — текст называет поле. | `bot/core/web_server.py` · `WebAppServer.handle_neko_netstat` |
+| H6 | Токен ищется как у /sub, статус — demo, paid или support_topic; после проверки токен забывается. | `bot/services/subscription.py` · `SubscriptionService.find_user_by_token`; `bot/services/netstat.py` · `ACTIVE_STATUSES` |
+| H7 | 30 запросов в час на токен, в памяти по HMAC токена; запрос, получивший 400, тоже считается, отказ 401 — нет. | `bot/services/netstat.py` · `RateLimiter.check`; `bot/services/netstat.py` · `key_of` |
+| H8 | Тело дочитывается целиком, длина проверяется до и после; строгий разбор: неизвестное поле, NaN или повтор поля — 400; 1–100 событий; время округляется вниз до 10 мин; события старше 14 дней или на час впереди валидны, но не хранятся. | `bot/utils/request_body.py` · `read_body`; `bot/services/netstat.py` · `parse`; `bot/services/netstat.py` · `validate` |
+| H9 | Строка на событие под случайным id: время, вид, сеть, оператор, сигнал, протоколы, сота и geohash (этап 2), версия приложения; ни токена, ни chat_id, ни адреса. Таблица создаётся при первой записи и в бэкап не идёт. В боте её пока никто не читает. | `bot/services/netstat.py` · `store` |
+| H10 | Сохранено. | `bot/core/web_server.py` · `WebAppServer.handle_neko_netstat` |
+| H11 | Джоба `netstat_cleanup`: раз в сутки, первый раз через 15 мин после старта. | `bot/services/notifications.py` · `NotificationService._cleanup_netstat_sync`; `bot/services/netstat.py` · `cleanup` |
+
+## Как проверено
+
+| Шаг | Тесты |
+|---|---|
+| A1 | `tests/unit/test_health_checker.py::TestRowsWritten` |
+| A2 | `tests/unit/test_health_checker.py::TestProbeSetByConfig`; `tests/integration/test_probe_signals.py::TestProber::test_reserve_joins_where_configured`; `tests/integration/test_ssh_probe.py::TestProbeSet` |
+| A3 | `tests/integration/test_protocols_fingerprints.py::TestOptionalSidecar`; `tests/integration/test_probe_signals.py::TestProber::test_reserve_without_a_sidecar_inbound_writes_nothing` |
+| A4 | `tests/integration/test_protocols_fingerprints.py::TestOptionalSidecar::test_a_sidecar_that_does_not_answer_writes_nothing` |
+| A5 | `tests/integration/test_probe_signals.py::TestProber::test_a_slow_path_is_not_read_as_degraded`; `tests/integration/test_probe_signals.py::TestProber::test_a_hanging_target_costs_its_own_budget_only`; `tests/integration/test_probe_signals.py::TestSharedRules::test_the_targets_all_pass_through_a_foreign_exit` |
+| A6 | `tests/unit/test_health_checker.py::TestRowsWritten` |
+| A7 | `tests/integration/test_probe_signals.py::TestProber::test_bulk_probe_is_written_apart`; `tests/integration/test_probe_signals.py::TestProber::test_a_short_body_is_partial`; `tests/integration/test_probe_signals.py::TestProber::test_a_freeze_after_the_first_kilobytes_is_partial` |
+| A8 | `tests/integration/test_alert_protocol_down.py::TestProtocolDownCheck::test_unreadable_db_is_silent_not_crashing`; `tests/integration/test_alert_no_verdict.py::TestProbesWithoutAVerdict::test_a_failed_read_is_not_a_recovery` |
+| A9 | `tests/integration/test_alert_protocol_down.py::TestProtocolDownCheck::test_stale_rows_report_a_dead_probe_pipeline`; `tests/integration/test_alert_protocol_down.py::TestProtocolDownCheck::test_empty_table_reports_a_dead_probe_pipeline` |
+| A10 | `tests/integration/test_alert_protocol_down.py::TestProtocolDownCheck::test_stale_rows_report_a_dead_probe_pipeline`; `tests/integration/test_alert_no_verdict.py::TestProbesWithoutAVerdict::test_stale_probes_are_not_a_recovery` |
+| A11 | `tests/integration/test_probe_signals.py::TestSharedRules` |
+| A12 | `tests/integration/test_probe_signals.py::TestSharedRules::test_operator_disabled`; `tests/integration/test_probe_signals.py::TestSharedRules::test_off_is_what_the_cascade_editor_shows` |
+| A13 | `tests/integration/test_probe_signals.py::TestPager::test_a_disabled_protocol_is_not_paged`; `tests/integration/test_probe_signals.py::TestPager::test_an_opt_in_protocol_nobody_switched_on_is_not_paged`; `tests/integration/test_alert_no_verdict.py::TestProbesWithoutAVerdict::test_a_switched_off_protocol_heals` |
+| A14 | `tests/integration/test_probe_signals.py::TestPager::test_a_switched_off_protocol_that_answers_rules_out_all_dark`; `tests/integration/test_probe_signals.py::TestPager::test_switched_off_and_dark_too_is_all_dark`; `tests/integration/test_probe_signals.py::TestPager::test_exit_down_is_all_dark_even_with_the_reserve_alive`; `tests/integration/test_ssh_probe.py::TestPager::test_exit_down_is_one_incident_even_with_ssh_alive` |
+| A15 | `tests/integration/test_alert_protocol_down.py::TestProtocolDownCheck::test_sidecar_outage_pages_once_not_four_times`; `tests/integration/test_alert_no_verdict.py::TestProbesWithoutAVerdict::test_every_protocol_dark_is_not_a_recovery` |
+| A16 | `tests/integration/test_alert_protocol_down.py::TestProtocolDownCheck` |
+| A17 | `tests/integration/test_alert_protocol_down.py::TestProtocolDownCheck::test_fires_on_three_consecutive_zero_ok_runs`; `tests/integration/test_alert_protocol_down.py::TestProtocolDownCheck::test_multiple_dead_protocols_each_get_a_key`; `tests/integration/test_probe_signals.py::TestPager::test_the_reserve_pages_as_the_reserve`; `tests/integration/test_probe_signals.py::TestPager::test_every_alert_carries_every_protocol`; `tests/integration/test_ssh_probe.py::TestPager::test_a_dark_ssh_path_pages_as_itself` |
+| A18 | `tests/integration/test_alert_protocol_down.py::TestProtocolDegraded`; `tests/integration/test_ssh_probe.py::TestPager::test_a_degraded_ssh_path_warns_as_itself` |
+| A19 | `tests/integration/test_alert_no_verdict.py::TestProbesWithoutAVerdict::test_a_thin_window_is_not_a_recovery`; `tests/integration/test_ssh_probe.py::TestPager::test_a_thin_ssh_window_has_no_verdict` |
+| A20 | `tests/integration/test_alert_no_verdict.py::TestProbesWithoutAVerdict::test_a_real_recovery_is_still_posted`; `tests/integration/test_ssh_probe.py::TestPager::test_an_answering_ssh_path_heals` |
+| A21 | `tests/integration/test_alert_protocol_down.py::TestProtocolDownReachesTelegram::test_fires_to_the_forum_topic_after_min_cycles` |
+| B1 | `tests/integration/test_alert_state.py::TestStateSurvivesARestart`; `tests/integration/test_alert_state.py::TestAlertStateRetention` |
+| B2 | `tests/integration/test_alert_state.py::TestSingleCheckStreak::test_a_crashing_check_says_nothing`; `tests/integration/test_backup_alert.py::TestCheck` |
+| B3 | `tests/integration/test_alert_state.py::TestSingleCheckStreak` |
+| B4 | `tests/integration/test_alert_no_verdict.py::TestProbesWithoutAVerdict`; `tests/integration/test_alert_no_verdict.py::TestOrphans` |
+| B5 | `tests/integration/test_alert_no_verdict.py::TestProbesWithoutAVerdict::test_stale_probes_are_not_a_recovery`; `tests/integration/test_alert_no_verdict.py::TestOrphans::test_not_while_a_check_raises` |
+| B6 | `tests/integration/test_alert_state.py::TestRecovery::test_posted_after_the_quiet_ticks_only`; `tests/integration/test_alert_state.py::TestRecovery::test_a_blip_restarts_the_quiet_count` |
+| B7 | `tests/integration/test_alert_state.py::TestRecovery`; `tests/integration/test_alert_no_verdict.py::TestCooldownScope` |
+| B8 | `tests/integration/test_alert_state.py::TestSingleCheckStreak::test_two_failures_hours_apart_are_not_two_in_a_row`; `tests/integration/test_alert_state.py::TestStateSurvivesARestart::test_no_second_page_after_a_restart`; `tests/integration/test_exit_reach.py::TestRepeat` |
+| B9 | `tests/integration/test_alert_protocol_down.py::TestProtocolDownReachesTelegram::test_fires_to_the_forum_topic_after_min_cycles` |
+| B10 | `tests/integration/test_alert_no_verdict.py::TestCooldownScope::test_a_flapping_dpi_bucket_does_not_page_on_every_flap` |
+| B11 | `tests/integration/test_ssh_probe.py::TestWhereTheAlertGoes`; `tests/integration/test_hsfail_users.py::TestTheManager::test_users_failures_stay_on_the_dashboard_with_no_agent` |
+| B12 | `tests/e2e/test_dashboard_playwright.py::TestAlertAck` |
+| B13 | `tests/integration/test_alert_protocol_down.py::TestProtocolDownReachesTelegram::test_fires_to_the_forum_topic_after_min_cycles`; `tests/unit/test_alert_protocol_agent_hook.py::TestFollowUpGoesWhereTheAlertWent::test_forum_send_returning_none_falls_back_to_pm_for_criticals` |
+| B14 | `tests/integration/test_alert_state.py::TestStateSurvivesARestart::test_an_ack_survives_a_restart`; `tests/integration/test_alert_no_verdict.py::TestCooldownScope::test_an_ack_ends_with_the_recovery` |
+| B15 | `tests/unit/test_alert_protocol_agent_hook.py::TestProtocolDownKicksAgent::test_every_protocol_down_key_kicks_the_agent`; `tests/unit/test_alert_protocol_agent_hook.py::TestDpiFollowUpUnchanged` |
+| B16 | `tests/integration/test_alert_state.py::TestOneAgentTurnPerTick`; `tests/unit/test_alert_protocol_agent_hook.py::TestProtocolKickIsOffThread`; `tests/integration/test_alert_no_verdict.py::TestReporterKeys::test_the_reporter_keys_start_no_agent_turn` |
+| B17 | `tests/unit/test_alert_dpi_agent_async.py::TestAsnUserGate`; `tests/unit/test_alert_dpi_agent_async.py::TestDpiSlotPool`; `tests/unit/test_alert_dpi_agent_async.py::TestDpiPerKeyDedupe`; `tests/unit/test_alert_protocol_agent_hook.py::TestDpiFollowUpUnchanged::test_dpi_stays_dashboard_only` |
+| B18 | `tests/integration/test_hsfail_users.py::TestTheManager::test_users_failures_stay_on_the_dashboard_with_no_agent`; `tests/integration/test_hsfail_users.py::TestTheManager::test_probing_kicks_the_agent_but_not_during_a_jam` |
+| B19 | `tests/unit/test_alert_protocol_agent_hook.py::TestProtocolDownKicksAgent::test_prompt_pins_the_healthcheck_script`; `tests/unit/test_alert_protocol_agent_hook.py::TestProtocolDownKicksAgent::test_budget_is_capped_at_five_minutes`; `tests/unit/test_hermes_client.py::TestAsk`; `tests/unit/test_agent_factory.py::TestBackendSelection` |
+| B20 | `tests/unit/test_alert_protocol_agent_hook.py::TestAgentFailureIsContained` |
+| B21 | `tests/integration/test_alert_state.py::TestOneAgentTurnPerTick::test_silence_is_posted_where_the_alert_went`; `tests/integration/test_alert_state.py::TestOneAgentTurnPerTick::test_no_silence_note_for_a_dashboard_only_alert` |
+| B22 | `tests/unit/test_alert_protocol_agent_hook.py::TestProtocolDownKicksAgent::test_reply_is_posted_to_the_alert_topic`; `tests/unit/test_alert_protocol_agent_hook.py::TestProtocolDownKicksAgent::test_reply_is_stored_for_the_dashboard`; `tests/unit/test_alert_protocol_agent_hook.py::TestProtocolDownKicksAgent::test_long_reply_is_cut_without_a_broken_entity` |
+| B23 | `tests/integration/test_adviser.py::TestActionParsing`; `tests/integration/test_adviser.py::TestActionButtonUnderTheDiagnosis` |
+| B24 | `tests/integration/test_adviser.py::TestActionHandler`; `tests/integration/test_adviser.py::TestActionExecution` |
+| B25 | `tests/unit/test_admin_protocols_cmd.py::TestProtocolLines`; `tests/unit/test_admin_protocols_cmd.py::TestDelivery`; `tests/integration/test_exit_reach.py::TestThroughTheTick::test_the_protocols_card_carries_it` |
+| C1 | `tests/integration/test_adviser.py::TestInstaller`; `tests/unit/test_protocol_healthcheck.py::TestRendering::test_main_json_mode_prints_report_and_returns_exit_code` |
+| C2 | `tests/unit/test_protocol_healthcheck.py::TestFailedLayers`; `tests/unit/test_protocol_healthcheck.py::TestLayerBFailed`; `tests/unit/test_protocol_healthcheck.py::TestExitJsonParser` |
+| C3 | `tests/integration/test_entry_tunnel_watch.py::TestReaders`; `tests/integration/test_entry_tunnel_watch.py::TestCollector`; `tests/integration/test_entry_tunnel_watch.py::TestFindings` |
+| C4 | `tests/unit/test_protocol_healthcheck.py::TestExitCodes`; `tests/unit/test_protocol_healthcheck.py::TestRealityDark`; `tests/unit/test_protocol_healthcheck.py::TestSwitchedOff`; `tests/integration/test_adviser.py::TestFindings`; `tests/integration/test_entry_tunnel_watch.py::TestReport`; `tests/integration/test_entry_udp_relay.py::TestGaps`; `tests/unit/test_healthcheck_exit_guard.py::TestFindings` |
+| C5 | `tests/integration/test_adviser.py::TestFindings::test_post_sends_the_report_without_the_raw_layers`; `tests/integration/test_adviser.py::TestReportEndpoint::test_stores_the_report` |
+| C6 | `tests/integration/test_adviser.py::TestReportEndpoint::test_gates`; `tests/integration/test_adviser.py::TestReportEndpoint::test_a_big_body_without_a_length_is_refused_after_the_read` |
+| C7 | `tests/integration/test_adviser.py::TestReportEndpoint::test_gates` |
+| C8 | `tests/integration/test_adviser.py::TestReportEndpoint::test_stores_the_report`; `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_retention_keeps_the_newest_report` |
+| C9 | `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_a_failed_read_judges_nothing` |
+| C10 | `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_no_timer_no_alerts` |
+| C11 | `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_no_timer_no_alerts` |
+| C12 | `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_a_stale_report_is_not_trusted` |
+| C13 | `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_a_stale_report_is_not_trusted`; `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_a_stale_report_is_no_recovery` |
+| C14 | `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_one_blind_run_is_not_a_pattern` |
+| C15 | `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_three_blind_runs_page_whatever_the_exit_code` |
+| C16 | `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_findings_become_alerts`; `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_a_layer_that_could_not_look_keeps_its_findings`; `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_a_key_the_run_could_not_look_at_keeps_its_alert`; `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_a_cleared_finding_is_posted_as_recovered`; `tests/integration/test_entry_tunnel_watch.py::TestTheBot`; `tests/integration/test_entry_udp_relay.py::TestTheBot` |
+| C17 | `tests/integration/test_hsfail_users.py::TestTheJam`; `tests/integration/test_dpi_monitor.py::TestTunnelJam::test_the_watchdogs_own_alert_freezes_it` |
+| C18 | `tests/integration/test_exit_reach.py::TestTargets`; `tests/integration/test_exit_reach.py::TestParseTransits`; `tests/integration/test_exit_reach.py::TestThroughTheTick::test_the_check` |
+| C19 | `tests/integration/test_exit_reach.py::TestThroughTheTick::test_nothing_to_watch_opens_no_socket` |
+| C20 | `tests/integration/test_exit_reach.py::TestThroughTheTick::test_nothing_to_watch_opens_no_socket` |
+| C21 | `tests/integration/test_exit_reach.py::TestProbe`; `tests/integration/test_exit_reach.py::TestProxyHeader` |
+| C22 | `tests/integration/test_exit_reach.py::TestReachLine`; `tests/integration/test_exit_reach.py::TestRecordLogsChanges` |
+| C23 | `tests/integration/test_exit_reach.py::TestVerdict`; `tests/integration/test_exit_reach.py::TestThroughTheTick::test_no_report_and_a_dead_transit_reads_as_exit_down` |
+| C24 | `tests/integration/test_exit_reach.py::TestThroughTheTick::test_pages_once_then_posts_the_recovery`; `tests/integration/test_exit_reach.py::TestThroughTheTick::test_a_restart_does_not_page_again`; `tests/integration/test_exit_reach.py::TestRepeat` |
+| D1 | `tests/integration/test_dpi_monitor.py::TestSettingsAndScheduling` |
+| D2 | `tests/integration/test_dpi_monitor.py::TestGuards::test_disabled_flag_skips_evaluation_and_leaves_state_untouched`; `tests/integration/test_dpi_monitor.py::TestGuards::test_env_default_applies_only_when_the_setting_is_unset` |
+| D3 | `tests/integration/test_dpi_monitor.py::TestGuards::test_disabled_flag_skips_evaluation_and_leaves_state_untouched`; `tests/integration/test_dpi_monitor.py::TestPersistenceSafety::test_unreadable_settings_skip_the_run_and_keep_every_demotion` |
+| D4 | `tests/integration/test_dpi_monitor.py::TestProbeDark`; `tests/integration/test_dpi_monitor.py::TestProbeDegraded`; `tests/integration/test_dpi_monitor.py::TestProbeBulk`; `tests/integration/test_probe_signals.py::TestMonitor` |
+| D5 | `tests/integration/test_demotion_acts.py::TestSlowProbesNormalUsers`; `tests/integration/test_demotion_acts.py::TestVetoReview` |
+| D6 | `tests/integration/test_demotion_acts.py::TestSlowProbesNormalUsers` |
+| D7 | `tests/integration/test_client_dark.py::TestR6Collector`; `tests/integration/test_demotion_acts.py::TestClientsAcrossNetworks` |
+| D8 | `tests/integration/test_dpi_monitor.py::TestRealityAsn`; `tests/integration/test_dpi_monitor.py::TestUdpStorm`; `tests/integration/test_dpi_monitor.py::TestUserReports` |
+| D9 | `tests/integration/test_dpi_monitor.py::TestCollectorFailure`; `tests/integration/test_dpi_monitor.py::TestTunnelJam`; `tests/integration/test_dpi_monitor.py::TestProbeDark::test_stale_probes_skip_probe_rules_but_reality_asn_still_works` |
+| D10 | `tests/integration/test_dpi_monitor.py::TestCollectorFailure::test_evaluate_freezes_unknown_rules_both_ways`; `tests/integration/test_dpi_monitor.py::TestProbeDark::test_stale_probes_freeze_an_existing_probe_demotion` |
+| D11 | `tests/integration/test_dpi_monitor.py::TestPersistenceSafety::test_unreadable_settings_skip_the_run_and_keep_every_demotion` |
+| D12 | `tests/integration/test_dpi_monitor.py::TestProbeDark::test_all_dark_is_an_upstream_outage_nothing_moves`; `tests/integration/test_dpi_monitor.py::TestProbeDark::test_all_dark_with_a_single_measured_protocol_is_a_real_outage` |
+| D13 | `tests/integration/test_dpi_monitor.py::TestHysteresis::test_all_dark_freezes_streaks_instead_of_resetting_them` |
+| D14 | `tests/integration/test_dpi_monitor.py::TestHysteresis`; `tests/integration/test_probe_signals.py::TestMonitor::test_no_window_means_no_good_evaluation` |
+| D15 | `tests/integration/test_dpi_monitor.py::TestHysteresis::test_two_bad_then_six_good_end_to_end`; `tests/integration/test_dpi_monitor.py::TestHysteresis::test_min_gap_between_changes_of_one_target` |
+| D16 | `tests/integration/test_dpi_monitor.py::TestProbeDark::test_two_dark_protocols_are_demoted_in_one_run_third_waits`; `tests/integration/test_dpi_monitor.py::TestProbeDegraded::test_dark_outranks_degraded_outranks_reality_asn_under_the_cap` |
+| D17 | `tests/integration/test_demotion_acts.py::TestBackoff`; `tests/integration/test_dpi_monitor.py::TestHysteresis::test_a_probe_demotion_is_not_restored_by_quiet_asn_rules` |
+| D18 | `tests/integration/test_dpi_monitor.py::TestHysteresis::test_restores_have_a_cap_of_their_own`; `tests/integration/test_dpi_monitor.py::TestHysteresis::test_two_bad_then_six_good_end_to_end` |
+| D19 | `tests/integration/test_dpi_monitor.py::TestPersistenceSafety::test_a_failed_cascade_auto_write_aborts_before_audit_and_message`; `tests/integration/test_dpi_monitor.py::TestPersistenceSafety::test_a_failed_streak_write_after_a_saved_cascade_auto_still_announces`; `tests/integration/test_dpi_monitor.py::TestGuards::test_persisted_json_shapes_are_pinned` |
+| D20 | `tests/integration/test_dpi_monitor.py::TestGuards::test_apply_writes_audit_rows_and_one_batched_topic_message`; `tests/integration/test_dpi_monitor.py::TestGuards::test_single_change_message_shape`; `tests/integration/test_dpi_monitor.py::TestGuards::test_without_a_forum_group_the_admin_is_never_pmd`; `tests/integration/test_dpi_monitor.py::TestGuards::test_a_failing_send_does_not_lose_the_change` |
+| D21 | `tests/unit/test_cascade_auto_merge.py::TestGetAutoDemotions`; `tests/unit/test_cascade_auto_merge.py::TestMerge`; `tests/integration/test_dpi_monitor.py::TestProbeDark::test_dark_ws_moves_behind_everything_the_operator_ordered` |
+| D22 | `tests/integration/test_client_dark.py::TestReverseSos::test_only_client_dark_writes_to_users`; `tests/integration/test_client_dark.py::TestReverseSos::test_a_crashing_planner_never_costs_the_cascade` |
+| D23 | — |
+| D24 | `tests/unit/test_admin_cascade_cmd.py::TestOverview`; `tests/unit/test_admin_cascade_cmd.py::TestReset`; `tests/unit/test_admin_cascade_cmd.py::TestToggle`; `tests/integration/test_demotion_acts.py::TestHandDemotions`; `tests/integration/test_demotion_acts.py::TestCascadeDemoteArguments`; `tests/integration/test_dpi_monitor.py::TestGuards::test_reset_clears_both_keys_logs_and_restores_the_operator_order` |
+| E1 | — |
+| E2 | — |
+| E3 | — |
+| E4 | — |
+| E5 | — |
+| E6 | — |
+| E7 | — |
+| E8 | — |
+| E9 | — |
+| E10 | — |
+| E11 | — |
+| E12 | — |
+| E13 | — |
+| E14 | — |
+| E15 | — |
+| E16 | — |
+| E17 | `tests/integration/test_protocols_fingerprints.py::TestLockdownFront`; `tests/integration/test_clash_channels.py::TestLockdownProfile` |
+| E18 | `tests/integration/test_alert_state.py::TestRecovery::test_other_families_get_no_recovery_post` |
+| E19 | `tests/unit/test_admin_lockdown_cmd.py::TestOverview`; `tests/unit/test_admin_lockdown_cmd.py::TestTransitions`; `tests/unit/test_admin_lockdown_cmd.py::TestWithoutModule` |
+| F1 | `tests/unit/test_exit_dpi_reporter.py::TestHeartbeat::test_an_empty_window_is_posted_and_advances_the_offsets` |
+| F2 | `tests/unit/test_exit_dpi_reporter.py::TestReadNewLines`; `tests/unit/test_exit_dpi_reporter.py::TestParseAccess`; `tests/unit/test_exit_dpi_reporter.py::TestParsePresence`; `tests/unit/test_exit_dpi_reporter.py::TestUsageBlock`; `tests/unit/test_exit_dpi_reporter.py::TestHy2Sessions`; `tests/unit/test_exit_dpi_reporter.py::TestJournalRead` |
+| F3 | `tests/unit/test_exit_dpi_reporter.py::TestUsersAddresses`; `tests/unit/test_exit_dpi_reporter.py::TestParseRejects` |
+| F4 | `tests/unit/test_exit_dpi_reporter.py::TestHopTls`; `tests/unit/test_exit_dpi_reporter.py::TestHeartbeat::test_a_failed_post_keeps_the_offsets`; `tests/unit/test_exit_dpi_reporter.py::TestUsersAddressesInARun` |
+| F5 | `tests/integration/test_inbound_drop.py::TestHeartbeat::test_every_report_leaves_a_row_even_an_empty_one` |
+| F6 | `tests/unit/test_onlines_protocol.py::TestStorePresence`; `tests/integration/test_adviser.py::TestHy2Sessions`; `tests/integration/test_adviser.py::TestUsage` |
+| F7 | `tests/integration/test_hsfail_users.py::TestIngest`; `tests/integration/test_exit_reach.py::TestTheMarkerNeverReachesTheDpiRows`; `tests/integration/test_sub_own_address.py::TestTransitHostsOnTheOtherPaths::test_exit_report_files_a_transit_host_under_the_tunnel` |
+| F8 | `tests/integration/test_inbound_drop.py::TestHeartbeat` |
+| F9 | — |
+| F10 | `tests/integration/test_hsfail_users.py::TestBaselines` |
+| F11 | `tests/integration/test_hsfail_users.py::TestTheNovember20Shape` |
+| F12 | `tests/integration/test_hsfail_users.py::TestTheManager::test_users_failures_stay_on_the_dashboard_with_no_agent`; `tests/integration/test_hsfail_users.py::TestTitles::test_the_tunnel_bucket_is_never_users` |
+| F13 | `tests/integration/test_hsfail_users.py::TestTitles`; `tests/integration/test_hsfail_users.py::TestTheNovember20Shape::test_the_old_reporter_still_pages_and_says_so` |
+| F14 | `tests/integration/test_hsfail_users.py::TestTheJam` |
+| F15 | `tests/integration/test_hsfail_users.py::TestTheNovember20Shape::test_during_the_tunnel_jam_both_say_so`; `tests/integration/test_hsfail_users.py::TestTheManager::test_probing_kicks_the_agent_but_not_during_a_jam`; `tests/integration/test_hsfail_users.py::TestTheManager::test_a_jam_found_this_tick_is_seen_this_tick` |
+| F16 | — |
+| F17 | `tests/integration/test_inbound_drop.py::TestDrop`; `tests/integration/test_alert_no_verdict.py::TestInboundDropWhileDemoted::test_the_journal_follows_the_stores`; `tests/unit/test_demotion_spans.py::TestUpdate` |
+| F18 | `tests/integration/test_inbound_drop.py::TestDrop::test_no_reports_is_not_zero_connections`; `tests/integration/test_alert_no_verdict.py::TestInboundDropBaseline`; `tests/integration/test_alert_no_verdict.py::TestInboundDropWhileDemoted`; `tests/integration/test_inbound_drop.py::TestHy2Rollup`; `tests/unit/test_demotion_spans.py::TestCovers` |
+| F19 | `tests/integration/test_inbound_drop.py::TestDrop::test_an_open_alert_stays_while_reports_are_missing`; `tests/integration/test_alert_no_verdict.py::TestInboundDropAcrossARestart` |
+| F20 | `tests/integration/test_inbound_drop.py::TestDrop::test_eight_quiet_hours_page`; `tests/integration/test_inbound_drop.py::TestDrop::test_six_quiet_hours_are_not_enough`; `tests/integration/test_inbound_drop.py::TestDrop::test_a_quiet_inbound_proves_nothing` |
+| F21 | `tests/integration/test_inbound_drop.py::TestDrop::test_eight_quiet_hours_page`; `tests/integration/test_alert_state.py::TestOneAgentTurnPerTick::test_the_inbound_drop_alert_joins_the_same_turn` |
+| F22 | `tests/integration/test_inbound_drop.py::TestDrop::test_traffic_back_clears_it`; `tests/integration/test_alert_state.py::TestRecovery::test_inbound_drop_recovers_like_protocol_down` |
+| F23 | `tests/integration/test_alert_no_verdict.py::TestReporterKeys` |
+| F24 | `tests/integration/test_hsfail_users.py::TestReaders::test_the_daily_summary_names_the_users_part` |
+| F25 | — |
+| G1 | `tests/integration/test_client_telemetry.py::TestTelemetryProviders`; `tests/integration/test_client_telemetry.py::TestTelemetryProtocols`; `tests/integration/test_client_telemetry.py::TestMihomo` |
+| G2 | `tests/integration/test_clash_channels.py::TestProbeEndpoint::test_204_and_a_heartbeat` |
+| G3 | `tests/integration/test_clash_channels.py::TestProbeEndpoint::test_malformed_never_reaches_the_lookup`; `tests/integration/test_client_telemetry.py::TestProbeEndpoint` |
+| G4 | `tests/integration/test_clash_channels.py::TestProbeEndpoint::test_unknown_is_204_without_a_row` |
+| G5 | `tests/integration/test_clash_channels.py::TestProbeEndpoint::test_one_row_per_group_per_minute`; `tests/integration/test_clash_channels.py::TestProbeEndpoint::test_window_is_sixty_seconds`; `tests/integration/test_clash_channels.py::TestClientProbeSchema` |
+| G6 | `tests/integration/test_client_dark.py::TestR6Collector::test_rows_through_the_reserve_alone_are_not_up`; `tests/integration/test_client_dark.py::TestR6Collector::test_demo_clients_are_not_dead_on_paid_protocols`; `tests/integration/test_client_dark.py::TestR6Collector::test_a_protocol_the_operator_switched_off_is_not_judged`; `tests/integration/test_demotion_acts.py::TestANewProtocolIsNotDead` |
+| G7 | `tests/integration/test_client_dark.py::TestR6Collector::test_three_clients_up_without_hy2_and_none_with_it`; `tests/integration/test_client_dark.py::TestR6Collector::test_two_dead_clients_are_not_enough`; `tests/integration/test_client_dark.py::TestR6Collector::test_one_client_getting_through_vetoes` |
+| G8 | `tests/integration/test_client_dark.py::TestR6Monitor::test_demoted_for_that_network_on_the_second_evaluation` |
+| G9 | `tests/integration/test_demotion_acts.py::TestClientsAcrossNetworks` |
+| G10 | `tests/integration/test_demotion_acts.py::TestClientsAcrossNetworks` |
+| G11 | `tests/integration/test_client_dark.py::TestR6Collector::test_silence_is_not_a_signal` |
+| G12 | `tests/integration/test_client_dark.py::TestR6Monitor::test_restored_once_a_client_gets_through_again`; `tests/integration/test_client_dark.py::TestR6Monitor::test_no_client_evidence_is_no_verdict` |
+| G13 | `tests/integration/test_client_dark.py::TestReverseSos::test_only_client_dark_writes_to_users`; `tests/integration/test_client_dark.py::TestReverseSos::test_triggering_filter`; `tests/integration/test_client_dark.py::TestReverseSos::test_without_a_bot_nobody_is_messaged` |
+| G14 | `tests/integration/test_client_dark.py::TestReverseSos::test_an_unreadable_limit_skips_the_event` |
+| G15 | `tests/integration/test_client_dark.py::TestReverseSos::test_an_unreadable_limit_skips_the_event`; `tests/integration/test_client_dark.py::TestReverseSos::test_a_failed_claim_sends_nothing` |
+| G16 | `tests/integration/test_client_dark.py::TestReverseSos::test_writes_to_the_networks_users_who_used_the_protocol`; `tests/integration/test_client_dark.py::TestReverseSos::test_the_recipient_window_is_a_day`; `tests/integration/test_client_dark.py::TestReverseSos::test_two_protocols_in_one_run_make_one_message` |
+| G17 | `tests/integration/test_client_dark.py::TestReverseSos::test_once_a_day_per_user`; `tests/integration/test_client_dark.py::TestReverseSos::test_limit_survives_a_restart_and_prunes_old_entries` |
+| G18 | `tests/integration/test_client_dark.py::TestReverseSos::test_once_a_day_per_user` |
+| G19 | `tests/integration/test_client_dark.py::TestReverseSos::test_a_failed_send_still_counts_against_the_day` |
+| G20 | `tests/integration/test_client_dark.py::TestReverseSos::test_texts`; `tests/integration/test_client_dark.py::TestReverseSos::test_ext_users_get_a_letter`; `tests/integration/test_client_dark.py::TestReverseSos::test_without_a_mailer_ext_users_are_unreachable` |
+| G21 | `tests/integration/test_client_dark.py::TestReverseSos::test_one_line_in_the_ai_topic` |
+| G22 | `tests/integration/test_client_health.py::TestDead`; `tests/integration/test_client_health.py::TestEndpoint`; `tests/e2e/test_dashboard_playwright.py::TestSignalsClientHealth` |
+| G23 | `tests/integration/test_demotion_acts.py::TestPersonalDemotion`; `tests/integration/test_demotion_acts.py::TestPersonalCountsChecksNotRows` |
+| G24 | `tests/integration/test_protocols_fingerprints.py::TestLockdownFront` |
+| H1 | `tests/integration/test_neko_netstat.py::TestAccepted::test_a_stage_one_event_and_nulls` |
+| H2 | `tests/integration/test_neko_netstat.py::TestRefused::test_the_scheme_in_any_case_and_spacing`; `tests/integration/test_neko_netstat.py::TestNothingNamesTheUser::test_route` |
+| H3 | `tests/integration/test_neko_netstat.py::TestNothingNamesTheUser::test_no_log_line_has_the_token_or_the_address`; `tests/integration/test_neko_netstat.py::TestNothingNamesTheUser::test_the_next_request_on_the_connection_is_logged`; `tests/integration/test_neko_netstat.py::TestNothingNamesTheUser::test_installed_once` |
+| H4 | `tests/integration/test_neko_netstat.py::TestRefused::test_405_for_any_other_method` |
+| H5 | `tests/integration/test_neko_netstat.py::TestRefused` |
+| H6 | `tests/integration/test_neko_netstat.py::TestRefused::test_401_without_an_active_token`; `tests/integration/test_neko_netstat.py::TestRefused::test_401_before_the_body_is_read`; `tests/integration/test_neko_netstat.py::TestAccepted::test_every_active_status` |
+| H7 | `tests/integration/test_neko_netstat.py::TestRefused::test_429_after_30_an_hour_per_token`; `tests/integration/test_neko_netstat.py::TestRefused::test_the_limiter_forgets_idle_keys`; `tests/integration/test_neko_netstat.py::TestNothingNamesTheUser::test_the_limiter_keeps_no_token` |
+| H8 | `tests/integration/test_neko_netstat.py::TestStrictBody`; `tests/integration/test_neko_netstat.py::TestRefused::test_413_over_64_kb`; `tests/integration/test_neko_netstat.py::TestRefused::test_413_by_the_length_alone`; `tests/integration/test_neko_netstat.py::TestAccepted::test_a_body_that_arrives_in_pieces_is_read_whole`; `tests/integration/test_neko_netstat.py::TestAccepted::test_events_outside_the_14_days_are_valid_but_not_kept`; `tests/integration/test_neko_netstat.py::TestAccepted::test_ts_is_floored_to_ten_minutes` |
+| H9 | `tests/integration/test_neko_netstat.py::TestAccepted::test_a_valid_batch_is_stored`; `tests/integration/test_neko_netstat.py::TestAccepted::test_ids_are_random_not_a_sequence`; `tests/integration/test_neko_netstat.py::TestNothingNamesTheUser::test_the_table_has_no_token_chat_id_or_address` |
+| H10 | `tests/integration/test_neko_netstat.py::TestAccepted::test_a_valid_batch_is_stored` |
+| H11 | `tests/integration/test_neko_netstat.py::TestCleanup`; `tests/integration/test_neko_netstat.py::TestJob` |
+
+## Пробелы в тестах
+
+- A1 — джоба `health_check` и её обёртка `_health_check_sync` не тестируются: тесты зовут `HealthChecker` напрямую.
+- B2 — проверки CPU, RAM, диска, Telegram API, агента, sidecar перезагрузки xray и inbound'ов локальной панели (`check_cpu` … `check_xui_inbounds`) без тестов; `run_once` проверяют на поддельных проверках.
+- B14 — кнопка «✅ Понятно» в Telegram (`AlertAckHandler.handle`: только админ, правка сообщения) без теста; покрыты `AlertManager.ack` и ACK из дашборда.
+- D23, E1–E16 — детектор lockdown целиком: `DPIMonitor._run_lockdown`, `evaluate_lockdown` (сигнатура, серии 2 и 12, заморозки, режимы on и off, снимает только своё), запись `lockdown_mode`, аудит `lockdown_auto_on` / `lockdown_auto_off`, `format_lockdown_html`. §30 описывает такие тесты, в репозитории их нет.
+- E18 — `check_lockdown_active` (тревога `lockdown:active`) без своего теста; есть только тест, что у этого ключа нет «Восстановилось».
+- F9 — `_dpi_collect_sync` и `_dpi_hy2_rows` (строки `hy2-8400` из `hy2_auth_log`, строка `*GLOBAL*` с обрывами TCP) без теста; тесты инбаундов кладут строки `hy2-8400` сами.
+- F16 — `check_dpi_short_sessions` и `check_dpi_rst_spike` без тестов, есть только поддельные тревоги с их ключами. Что dpi_short никогда не срабатывает, тоже никто не проверяет.
+- C20 — что при пустом ответе открытые `reach:*` лечатся: тест проверяет только сам ответ (`'reach:'`, пустой список).
+- F25 — разбор агента в ежедневной сводке (запись в `dpi_reports.kimi_analysis`) без теста; тест сводки идёт с выключенным агентом.

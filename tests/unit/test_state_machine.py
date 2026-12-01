@@ -59,9 +59,13 @@ class TestStateMachine:
         # NEW cannot go directly to DEMO
         assert sm.can_transition(UserState.NEW, UserState.DEMO) == False
         
-        # NEW cannot go to BANNED
-        assert sm.can_transition(UserState.NEW, UserState.BANNED) == False
-        
+        # An admin's ban holds from any status (2026-12-01: anyone can write
+        # to support, a user who never pressed /start too)
+        for state in UserState:
+            if state != UserState.BANNED:
+                assert sm.can_transition(state, UserState.BANNED) == True, state
+        assert sm.can_transition(UserState.BANNED, UserState.BANNED) == True  # same state
+
         # BANNED can only go to NEW (unban)
         assert sm.can_transition(UserState.BANNED, UserState.NEW) == True
         assert sm.can_transition(UserState.BANNED, UserState.DEMO) == False

@@ -298,7 +298,9 @@ class TestFlow:
         flow.say('new@x.io')
         reply = flow.say(flow.mailer.last_code())
         assert 'подписки на неё у нас нет' in reply['text']
-        assert reply['reply_markup']['inline_keyboard'][0][0]['callback_data'] == 'request_demo'
+        # the welcome's device row: the tap is the demo request (§72)
+        assert [b['callback_data'] for b in reply['reply_markup']['inline_keyboard'][0]] == [
+            'request_demo:android', 'request_demo:ios', 'request_demo:windows']
         assert row(db, '555')['contact_email'] == 'new@x.io'
 
     def test_a_conflict_reaches_the_admin_and_changes_nothing(self, db, flow):
@@ -311,6 +313,46 @@ class TestFlow:
         assert 'администратору' in flow.say(flow.mailer.last_code())['text']
         assert any('Свяжите вручную' in m['text'] for m in flow.bot.sent if m.get('chat_id') == '900')
         assert row(db, '555')['uuid'] == 'uuid-own'
+
+    def test_the_key_button_mails_the_key_after_the_code(self, db, flow, monkeypatch):
+        """«✉️ Ключ на почту» without an address (§72): the address, the code,
+        then the key letter, never before the code."""
+        from bot.handlers.callbacks.user import EmailKeyHandler
+        seed(db, '555', status='demo', uuid='uuid-own', email='user_555@nekovo.ru')
+        letters = []
+        monkeypatch.setattr(EmailKeyHandler, 'send_letter',
+                            lambda self, user, say, rate_key: letters.append(
+                                (user.chat_id, user.contact_email, rate_key)))
+        monkeypatch.setattr('bot.services.email_service.EmailService.is_configured',
+                            lambda self: True)
+        h = EmailKeyHandler.__new__(EmailKeyHandler)
+        h.db, h.bot, h.config = db, flow.bot, CONFIG
+        h.handle({}, '555', '555', data='email_key')
+        assert 'На какую почту прислать ключ' in flow.bot.sent[-1]['text']
+        flow.say('me@x.io')
+        assert letters == []
+        assert 'сохранена' in flow.say(flow.mailer.last_code())['text']
+        assert letters == [('555', 'me@x.io', '555')]
+
+    def test_the_key_letter_survives_a_spent_code(self, db, flow, monkeypatch):
+        """Five wrong codes spend the code; «🔁 Отправить ещё раз» mails a new
+        one, and the right one still ends in the key letter: the purpose
+        stays (§72)."""
+        from bot.handlers.callbacks.user import EmailKeyHandler, arm_email_prompt
+        seed(db, '555', status='demo', uuid='uuid-own', email='user_555@nekovo.ru')
+        letters = []
+        monkeypatch.setattr(EmailKeyHandler, 'send_letter',
+                            lambda self, user, say, rate_key: letters.append(user.chat_id))
+        arm_email_prompt('555', 'key')
+        flow.say('me@x.io')
+        wrong = '000000' if flow.mailer.last_code() != '000000' else '999999'
+        for _ in range(5):
+            reply = flow.say(wrong)
+        assert 'больше не действует' in reply['text']
+        flow.press('email_resend')
+        assert len(flow.mailer.letters) == 2
+        assert 'сохранена' in flow.say(flow.mailer.last_code())['text']
+        assert letters == ['555']
 
     def test_the_add_button_saves_after_the_code(self, db, flow):
         from bot.handlers.callbacks.user import arm_email_prompt

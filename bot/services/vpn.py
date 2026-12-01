@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 from urllib.parse import quote
 
-from bot.config import Settings, Platform, PLATFORM_INSTRUCTIONS
+from bot.config import Settings
 from bot.config.constants import BYTES_PER_GB
 from bot.utils.exceptions import (
     ConfigurationError,
@@ -425,50 +425,6 @@ class VPNService:
             f"?plugin={_quote(plugin_args, safe='')}#{name}"
         )
 
-    def generate_vmess_xhttp_link(
-        self,
-        client_uuid: str,
-        email: str,
-    ) -> Optional[str]:
-        """Build the Cloudflare-fronted VMess+xhttp URL for this user.
-
-        Phase G1: parallel transport variant alongside httpupgrade. Both
-        share the cdn.nekoweather.xyz hostname; a CF Origin Rule routes
-        the /api/v2/observations path to exit:2054 (xhttp) and keeps
-        /api/v1/forecast on exit:2053 (httpupgrade). Different transport
-        fingerprints — when RKN profiles one, the other should still pass.
-        """
-        import base64
-        import json as _json
-        host = getattr(self.config, 'WS2_HOST', '') or ''
-        if not host:
-            return None
-        port = int(getattr(self.config, 'WS2_PORT', 443) or 443)
-        sni = getattr(self.config, 'WS2_SNI', host) or host
-        path = getattr(self.config, 'WS2_PATH', '/api/v2/observations') or '/'
-        vmess_config = {
-            "v": "2",
-            "ps": f"{email.split('@')[0]}-xhttp",
-            "add": host,
-            "port": str(port),
-            "id": client_uuid,
-            "aid": "0",
-            "scy": "auto",
-            "net": "xhttp",
-            "type": "none",
-            "host": host,
-            "path": path,
-            "tls": "tls",
-            "sni": sni,
-            "alpn": "h2,http/1.1",
-            "fp": tls_fingerprint.for_user(self.config, client_uuid),
-            "mode": "auto",
-        }
-        encoded = base64.b64encode(
-            _json.dumps(vmess_config, separators=(',', ':')).encode()
-        ).decode()
-        return f"vmess://{encoded}"
-
     def generate_xhr_link(self, client_uuid: str, email: str) -> Optional[str]:
         """``vless://`` share link for VLESS + XHTTP + Reality
         (IMPROVEMENT_PLAN F, E3); None while XHR_SNI is empty."""
@@ -578,27 +534,6 @@ class VPNService:
         }
     
     # ===== Common Methods =====
-    
-    def get_instructions(self, platform: Platform, lang: str = 'ru') -> str:
-        """Get platform-specific setup instructions.
-        
-        Args:
-            platform: Target platform enum
-            lang: Language code ('ru' or 'en')
-            
-        Returns:
-            Instructions text
-        """
-        if lang not in PLATFORM_INSTRUCTIONS:
-            lang = 'ru'  # Fallback to Russian
-        
-        instructions = PLATFORM_INSTRUCTIONS[lang].get(platform)
-        
-        if not instructions:
-            # Fallback to generic instructions
-            instructions = PLATFORM_INSTRUCTIONS[lang][Platform.OTHER]
-        
-        return instructions
     
     def create_client_config(
         self,

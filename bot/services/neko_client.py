@@ -202,59 +202,50 @@ def platform_of(user_agent: Optional[str]) -> str:
     return 'desktop'
 
 
-def open_button_row(db, config, user) -> Optional[list]:
-    """The «📲 Открыть в NekoVPN» row: a key holder on Android, or a tester
-    with a key on any platform but iOS (NekoVPN has no iOS build). Never
-    raises."""
-    try:
-        if not user or not getattr(user, 'uuid', None):
-            return None
-        if (getattr(user, 'status', '') or '') not in KEY_STATUSES:
-            return None
-        platform = getattr(user, 'platform', '') or ''
-        if platform == 'ios':
-            return None
-        if platform != 'android' and not is_tester(db, user):
-            return None
-        url = open_page_url(config, user)
-    except Exception as e:
-        logger.warning(f"neko_client: open button skipped: {e}")
-        return None
-    if not url:
-        return None
-    return [{'text': open_button_label(getattr(user, 'lang', None)), 'url': url}]
-
-
 def open_button_label(lang: Optional[str]) -> str:
-    """The text of the button that opens ``/open/<token>``."""
+    """The text of the button that opens ``/open/<token>`` (/start app, the
+    release message)."""
     return '📲 Open in NekoVPN' if lang == 'en' else '📲 Открыть в NekoVPN'
 
 
 def clash_mi_button_label(lang: Optional[str]) -> str:
-    """The iPhone card's button; the card's steps name it the same way."""
+    """The iPhone message's button (scripts/ios_clash_mi_notify.py, §69)."""
     return '📲 Add to Clash Mi' if lang == 'en' else '📲 Добавить в Clash Mi'
 
 
-def clash_mi_button_row(config, user) -> Optional[list]:
-    """The «📲 Добавить в Clash Mi» row for an iPhone key holder:
-    ``/app/<token>``, whose iPhone section (opened by the phone's
-    User-Agent) has Clash Mi's import link. Telegram buttons take only
-    http(s) links. None without a key or while the bot knows no public
-    address. Never raises."""
+def connect_button_label(lang: Optional[str]) -> str:
+    """The key card's one button; its steps name it the same way (§72)."""
+    return '📲 Connect' if lang == 'en' else '📲 Подключить'
+
+
+def connect_url(config, user) -> Optional[str]:
+    """Where «📲 Подключить» leads (AGENTS.md §72): Android — ``/open/<token>``,
+    NekoVPN adds the subscription itself and, without the app, the page
+    offers the download; any other device — ``/app/<token>``, the section
+    for the visitor's device with that app's own «Добавить подписку» link
+    (FlClash, Clash Mi). Telegram buttons take only http(s) links. None
+    while the bot knows no public address."""
+    if (getattr(user, 'platform', '') or '') == 'android':
+        return open_page_url(config, user)
+    page = download_page_url(config, user)
+    return page if '/app/' in page else None
+
+
+def connect_button_row(config, user) -> Optional[list]:
+    """The «📲 Подключить» row for a key holder; None without a key or a
+    public address. Never raises."""
     try:
         if not user or not getattr(user, 'uuid', None):
             return None
         if (getattr(user, 'status', '') or '') not in KEY_STATUSES:
             return None
-        if (getattr(user, 'platform', '') or '') != 'ios':
-            return None
-        url = download_page_url(config, user)
+        url = connect_url(config, user)
     except Exception as e:
-        logger.warning(f"neko_client: Clash Mi button skipped: {e}")
+        logger.warning(f"neko_client: connect button skipped: {e}")
         return None
-    if not url or url == RELEASES_URL:
+    if not url:
         return None
-    return [{'text': clash_mi_button_label(getattr(user, 'lang', None)), 'url': url}]
+    return [{'text': connect_button_label(getattr(user, 'lang', None)), 'url': url}]
 
 
 _TEXTS = {
@@ -334,14 +325,7 @@ button{{padding:10px 14px;font-size:14px}}
 
 # ---------- The app chooser: /app and /app/<token> ----------
 
-HIDDIFY_URL = 'https://hiddify.com/'
 PROFILE_NAME = 'NekoVPN'
-
-
-def hiddify_link(url: str) -> str:
-    """Hiddify's import link (``hiddify://import/<url>#<name>``, its
-    LinkParser); it reads the plain sing-box subscription."""
-    return f'hiddify://import/{url}#{PROFILE_NAME}'
 
 
 def flclash_link(url: str) -> str:
@@ -371,8 +355,6 @@ _CHOOSER_TEXTS = {
         'recommended': 'рекомендуем',
         'neko': 'Наше приложение: в демо 10 ГБ в месяц вместо 5, карточка '
                 'трафика, шлюз для соседа, кнопка «Не подключается».',
-        'hiddify': 'Проще всего: обычное приложение. Наши правила '
-                   'маршрутизации не применяет.',
         'flclash': 'Применяет наши правила полностью: звонки, YouTube через '
                    'VPN, российские сайты напрямую. С официального сайта, в '
                    'Google Play его нет.',
@@ -394,7 +376,6 @@ _CHOOSER_TEXTS = {
         'no_token': 'Подписку добавьте из бота {bot}: /sub. Там же кнопка, '
                     'которая открывает эту страницу с вашей подпиской.',
         'manual': 'Ссылки подписки вручную',
-        'manual_plain': 'Hiddify:',
         'manual_clash': 'NekoVPN, FlClash и Clash Mi:',
         'demo': 'Демо в NekoVPN — {app} ГБ в месяц, в других приложениях — '
                 '{other} ГБ.',
@@ -407,8 +388,6 @@ _CHOOSER_TEXTS = {
         'recommended': 'recommended',
         'neko': 'Our app: 10 GB a month on demo instead of 5, a traffic card, '
                 'a gateway for a neighbour, a “Cannot connect” button.',
-        'hiddify': 'The simplest: a regular app. Does not apply our routing '
-                   'rules.',
         'flclash': 'Applies our rules in full: calls, YouTube through the VPN, '
                    'Russian sites directly. From the official site; it is not '
                    'on Google Play.',
@@ -428,7 +407,6 @@ _CHOOSER_TEXTS = {
         'no_token': 'Add your subscription from the bot {bot}: /sub. It has a '
                     'button that opens this page with your subscription.',
         'manual': 'Subscription links by hand',
-        'manual_plain': 'Hiddify:',
         'manual_clash': 'NekoVPN, FlClash and Clash Mi:',
         'demo': 'Demo in NekoVPN: {app} GB a month; {other} GB in other apps.',
     },
@@ -440,14 +418,13 @@ BOT_NAME = '@neko_vpnbot'
 def render_download_page(*, platform: str, lang: Optional[str],
                          release: Optional[dict], apk_url: str,
                          demo_gb: Optional[tuple],
-                         plain_url: Optional[str] = None,
                          profile_url: Optional[str] = None,
                          self_url: Optional[str] = None) -> str:
     """The app chooser: Android, iPhone and computer, the visitor's own
-    platform opened. Every app has its download and, with the user's
-    subscription (``plain_url`` for Hiddify, ``profile_url``, the Clash
-    form, for NekoVPN, FlClash and Clash Mi), an «Add subscription» link
-    in the form that app reads. NekoVPN's intent falls back to
+    platform opened: NekoVPN and FlClash on Android, Clash Mi on iPhone,
+    FlClash on a computer — Clash apps only (AGENTS.md §72). Every app has
+    its download and, with the user's subscription (``profile_url``, the
+    Clash form), an «Add subscription» link in the form that app reads. NekoVPN's intent falls back to
     ``self_url`` (this page). ``apk_url`` is our ``/apk``, a stable link
     that follows new releases. ``demo_gb`` (app, other) prints the demo
     allowances; None for a payer."""
@@ -482,10 +459,9 @@ def render_download_page(*, platform: str, lang: Optional[str],
     else:
         neko = app('NekoVPN', t['neko'], RELEASES_URL, rec=True,
                    extra=f'<p class="small">{e(t["unavailable"])} GitHub</p>')
+    # One subscription form for every app: the Clash profile (AGENTS.md §72).
     android = [
         neko,
-        app('Hiddify', t['hiddify'], HIDDIFY_URL,
-            hiddify_link(plain_url) if plain_url else None),
         app('FlClash', t['flclash'], FLCLASH_URL,
             flclash_link(profile_url) if profile_url else None),
     ]
@@ -495,8 +471,6 @@ def render_download_page(*, platform: str, lang: Optional[str],
     desktop = [
         app('FlClash', t['flclash_pc'], FLCLASH_URL,
             flclash_link(profile_url) if profile_url else None, rec=True),
-        app('Hiddify', t['hiddify'], HIDDIFY_URL,
-            hiddify_link(plain_url) if plain_url else None),
     ]
 
     def section(key, apps):
@@ -507,11 +481,9 @@ def render_download_page(*, platform: str, lang: Optional[str],
     parts = ['<h1>🐱 NekoVPN</h1>', f'<p class="lead">{e(t["lead"])}</p>',
              section('android', android), section('ios', ios),
              section('desktop', desktop)]
-    if plain_url and profile_url:
+    if profile_url:
         parts.append(
             f'<details><summary>{e(t["manual"])}</summary>'
-            f'<p class="small">{e(t["manual_plain"])}</p>'
-            f'<input readonly value="{e(plain_url)}">'
             f'<p class="small">{e(t["manual_clash"])}</p>'
             f'<input readonly value="{e(profile_url)}"></details>')
     else:

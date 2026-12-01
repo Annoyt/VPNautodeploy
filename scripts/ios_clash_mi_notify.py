@@ -84,7 +84,8 @@ def build_message(config, user):
             "now have one app, Clash Mi: it is on the App Store and runs the "
             "same core as our NekoVPN for Android. It takes a new link to your "
             "subscription, below.\n\n"
-            + clash_mi_text(url, 'en', with_button=True)
+            + clash_mi_text(url, 'en', with_button=True,
+                            button=neko_client.clash_mi_button_label('en'))
             + "\n\nYou can delete the old app once Clash Mi connects."
         )
         store = '⬇️ Clash Mi on the App Store'
@@ -95,7 +96,8 @@ def build_message(config, user):
             "теперь одно приложение — Clash Mi: оно есть в App Store и "
             "работает на том же движке, что наш NekoVPN для Android. Подписка "
             "для него — новая ссылка, она ниже.\n\n"
-            + clash_mi_text(url, 'ru', with_button=True)
+            + clash_mi_text(url, 'ru', with_button=True,
+                            button=neko_client.clash_mi_button_label('ru'))
             + "\n\nСтарое приложение можно удалить, когда Clash Mi подключится."
         )
         store = '⬇️ Clash Mi в App Store'

@@ -277,7 +277,7 @@ class TestStatsCallbackRealTraffic:
         # Verify the bot sent a message with actual traffic data
         stats_handler.bot.send_message.assert_called_once()
         call_args = stats_handler.bot.send_message.call_args[1]
-        assert 'Upload' in call_args['text']
+        assert 'Отправлено: 1 ГБ' in call_args['text']
         assert call_args.get('parse_mode') == 'HTML'
 
     def test_send_stats_no_data_available(self, stats_handler):
@@ -295,7 +295,7 @@ class TestStatsCallbackRealTraffic:
         stats_handler._send_stats('12345')
 
         call_args = stats_handler.bot.send_message.call_args[1]
-        assert 'Could not retrieve traffic' in call_args['text']
+        assert 'Не удалось получить трафик' in call_args['text']
 
     def test_send_stats_user_without_email(self, stats_handler):
         """Test message when user has no email."""
@@ -308,4 +308,4 @@ class TestStatsCallbackRealTraffic:
         stats_handler._send_stats('12345')
 
         call_args = stats_handler.bot.send_message.call_args[1]
-        assert 'incomplete' in call_args['text']
+        assert '/start' in call_args['text']
