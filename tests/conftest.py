@@ -87,6 +87,18 @@ def _fresh_fallback_membership_cache():
     FallbackNodeService._panel_skip_until = 0.0
 
 
+@pytest.fixture(autouse=True)
+def _fresh_user_status_skip_window():
+    """bot/services/user_status.py skips the panel for a minute after a
+    timeout, once per process, as in prod. A panel found slow by one test
+    must not hide the traffic from the next."""
+    from bot.services import user_status
+
+    user_status._skip_until = 0.0
+    yield
+    user_status._skip_until = 0.0
+
+
 @pytest.fixture
 def mock_xui_db():
     """Create temporary X-UI database with test inbound"""

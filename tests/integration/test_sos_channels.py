@@ -848,8 +848,10 @@ class TestShareAndRouting:
                 {'message': {'chat': {'id': 77}, 'from': {'id': 77}}}, '77')
             text = sent(bot, '77')[0]['text']
             assert '/sos' in text and '/kit' in text and '/share' in text
+        # the "/" menu keeps five commands (§72): /kit and /share are in
+        # /help and under the /sos answer
         menu = {c['command'] for c in Bot.USER_COMMANDS}
-        assert {'sos', 'kit', 'share'} <= menu
+        assert menu == {'start', 'mykey', 'buy', 'sos', 'help'}
 
     def test_buttons_under_the_sos_answer(self, bot, db, config):
         from bot.handlers.callbacks.dispatcher import CallbackDispatcher

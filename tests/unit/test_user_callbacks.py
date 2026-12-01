@@ -2,7 +2,6 @@
 
 Focus areas:
 1. GetKeyHandler - retry logic, UUID validation, IDOR protection, inflight handling
-2. TryAltProtocolHandler - fallback logic, protocol cascade
 3. StatsRequestHandler - stats formatting, admin vs regular user
 4. LanguageSetHandler - language switching and confirmation
 """
@@ -15,7 +14,6 @@ from unittest.mock import Mock, patch, AsyncMock
 from bot.config.constants import BYTES_PER_GB
 from bot.handlers.callbacks.user import (
     GetKeyHandler,
-    TryAltProtocolHandler,
     StatsRequestHandler,
     LanguageSetHandler,
 )
@@ -571,158 +569,8 @@ class TestGetKeyHandler:
 
         text = mock_bot.send_message.call_args.kwargs.get('text', '')
         assert 'Your VPN is ready' in text
-        assert 'Hiddify' in text
-
-
-# ===== TryAltProtocolHandler Tests =====
-
-class TestTryAltProtocolHandler:
-    """Tests for TryAltProtocolHandler fallback logic and protocol cascade."""
-
-    def test_can_handle_pattern(self, mock_bot, mock_db, mock_config):
-        """Test can_handle recognizes try_alt callbacks."""
-        handler = TryAltProtocolHandler(mock_bot, mock_db, mock_config)
-        assert handler.can_handle('try_alt:hy2') is True
-        assert handler.can_handle('try_alt:ws') is True
-        assert handler.can_handle('try_alt:stls') is True
-        assert handler.can_handle('other:protocol') is False
-
-    def test_rejects_invalid_protocol(self, mock_bot, mock_db, mock_config):
-        """Test that invalid protocols are rejected."""
-        handler = TryAltProtocolHandler(mock_bot, mock_db, mock_config)
-        update = {'callback_query': {'message': {'chat': {'id': '111'}}}}
-
-        # Should not crash on invalid protocol
-        handler.handle(update, chat_id='111', user_id='111', data='try_alt:invalid')
-        # Should not send message for invalid protocol
-        mock_bot.send_message.assert_not_called()
-
-    def test_sends_hy2_link_with_ws_fallback(self, mock_bot, mock_db, mock_config, sample_user):
-        """Test sending Hy2 link with WS as next fallback."""
-        handler = TryAltProtocolHandler(mock_bot, mock_db, mock_config)
-        mock_db.get_user = Mock(return_value=sample_user)
-        update = {'callback_query': {'message': {'chat': {'id': sample_user.chat_id}}}}
-
-        with patch('bot.handlers.callbacks.user.VPNService') as MockVPN, \
-             patch('bot.handlers.callbacks.user.NotificationService') as MockNotif:
-            mock_vpn = Mock()
-            mock_vpn.generate_hy2_link.return_value = 'https://hy2-link'
-            mock_vpn.generate_vless_ws_link.return_value = 'vless://ws-link'
-            MockVPN.return_value = mock_vpn
-
-            handler.handle(update, chat_id=sample_user.chat_id, user_id=sample_user.chat_id, data='try_alt:hy2')
-
-        # Should call notify_alt_protocol with hy2 and ws as next
-        MockNotif.return_value.notify_alt_protocol.assert_called_once()
-        call_args = MockNotif.return_value.notify_alt_protocol.call_args
-        assert call_args[0][2] == 'hy2'  # protocol
-        assert call_args[1]['next_protocol'] == 'ws'
-
-    def test_sends_ws_link_with_stls_fallback(self, mock_bot, mock_db, mock_config, sample_user):
-        """Test sending WS link with ShadowTLS as next fallback."""
-        handler = TryAltProtocolHandler(mock_bot, mock_db, mock_config)
-        mock_db.get_user = Mock(return_value=sample_user)
-        update = {'callback_query': {'message': {'chat': {'id': sample_user.chat_id}}}}
-
-        with patch('bot.handlers.callbacks.user.VPNService') as MockVPN, \
-             patch('bot.handlers.callbacks.user.NotificationService') as MockNotif:
-            mock_vpn = Mock()
-            mock_vpn.generate_vless_ws_link.return_value = 'vless://ws-link'
-            mock_vpn.generate_stls_link.return_value = 'stls://link'
-            MockVPN.return_value = mock_vpn
-
-            handler.handle(update, chat_id=sample_user.chat_id, user_id=sample_user.chat_id, data='try_alt:ws')
-
-        call_args = MockNotif.return_value.notify_alt_protocol.call_args
-        assert call_args[0][2] == 'ws'
-        assert call_args[1]['next_protocol'] == 'stls'
-
-    def test_sends_stls_link_with_no_fallback(self, mock_bot, mock_db, mock_config, sample_user):
-        """Test sending ShadowTLS link with no further fallback."""
-        handler = TryAltProtocolHandler(mock_bot, mock_db, mock_config)
-        mock_db.get_user = Mock(return_value=sample_user)
-        update = {'callback_query': {'message': {'chat': {'id': sample_user.chat_id}}}}
-
-        with patch('bot.handlers.callbacks.user.VPNService') as MockVPN, \
-             patch('bot.handlers.callbacks.user.NotificationService') as MockNotif:
-            mock_vpn = Mock()
-            mock_vpn.generate_stls_link.return_value = 'stls://link'
-            mock_vpn.generate_vless_ws_link.return_value = None
-            MockVPN.return_value = mock_vpn
-
-            handler.handle(update, chat_id=sample_user.chat_id, user_id=sample_user.chat_id, data='try_alt:stls')
-
-        call_args = MockNotif.return_value.notify_alt_protocol.call_args
-        assert call_args[0][2] == 'stls'
-        assert call_args[1]['next_protocol'] is None
-
-    def test_handles_missing_user(self, mock_bot, mock_db, mock_config):
-        """Test handling when user is not found."""
-        handler = TryAltProtocolHandler(mock_bot, mock_db, mock_config)
-        mock_db.get_user = Mock(return_value=None)
-        update = {'callback_query': {'message': {'chat': {'id': '111'}}}}
-
-        handler.handle(update, chat_id='111', user_id='111', data='try_alt:hy2')
-
-        mock_bot.send_message.assert_called_once()
-        text = mock_bot.send_message.call_args.kwargs.get('text', '')
-        assert 'Сначала получите' in text or 'Get a key' in text
-
-    def test_handles_user_without_uuid(self, mock_bot, mock_db, mock_config):
-        """Test handling when user exists but has no UUID."""
-        handler = TryAltProtocolHandler(mock_bot, mock_db, mock_config)
-
-        user_no_uuid = User(
-            chat_id='111111111',
-            username='incomplete',
-            uuid=None,
-            email=None,
-            status='demo',
-        )
-        mock_db.get_user = Mock(return_value=user_no_uuid)
-        update = {'callback_query': {'message': {'chat': {'id': '111111111'}}}}
-
-        handler.handle(update, chat_id='111111111', user_id='111111111', data='try_alt:hy2')
-
-        mock_bot.send_message.assert_called_once()
-        text = mock_bot.send_message.call_args.kwargs.get('text', '')
-        assert 'Сначала получите' in text or 'Get a key' in text
-
-    def test_handles_link_generation_failure(self, mock_bot, mock_db, mock_config, sample_user):
-        """Test handling when VPN link generation fails."""
-        handler = TryAltProtocolHandler(mock_bot, mock_db, mock_config)
-        mock_db.get_user = Mock(return_value=sample_user)
-        update = {'callback_query': {'message': {'chat': {'id': sample_user.chat_id}}}}
-
-        with patch('bot.handlers.callbacks.user.VPNService') as MockVPN:
-            mock_vpn = Mock()
-            mock_vpn.generate_hy2_link.return_value = None  # Failure
-            MockVPN.return_value = mock_vpn
-
-            handler.handle(update, chat_id=sample_user.chat_id, user_id=sample_user.chat_id, data='try_alt:hy2')
-
-        mock_bot.send_message.assert_called_once()
-        text = mock_bot.send_message.call_args.kwargs.get('text', '')
-        assert 'недоступен' in text or 'unavailable' in text.lower()
-
-    def test_passes_language_to_notification(self, mock_bot, mock_db, mock_config, sample_user):
-        """Test that user's language preference is passed to notification."""
-        sample_user.lang = 'en'
-        handler = TryAltProtocolHandler(mock_bot, mock_db, mock_config)
-        mock_db.get_user = Mock(return_value=sample_user)
-        update = {'callback_query': {'message': {'chat': {'id': sample_user.chat_id}}}}
-
-        with patch('bot.handlers.callbacks.user.VPNService') as MockVPN, \
-             patch('bot.handlers.callbacks.user.NotificationService') as MockNotif:
-            mock_vpn = Mock()
-            mock_vpn.generate_hy2_link.return_value = 'https://hy2-link'
-            mock_vpn.generate_vless_ws_link.return_value = None
-            MockVPN.return_value = mock_vpn
-
-            handler.handle(update, chat_id=sample_user.chat_id, user_id=sample_user.chat_id, data='try_alt:hy2')
-
-        call_args = MockNotif.return_value.notify_alt_protocol.call_args
-        assert call_args[1]['lang'] == 'en'
+        # no platform: the computer card, FlClash only (AGENTS.md §72)
+        assert 'FlClash' in text and 'Hiddify' not in text
 
 
 # ===== StatsRequestHandler Tests =====
@@ -779,7 +627,7 @@ class TestStatsRequestHandler:
 
         mock_bot.send_message.assert_called_once()
         text = mock_bot.send_message.call_args.kwargs.get('text', '')
-        assert 'incomplete' in text.lower() or 'not found' in text.lower()
+        assert '/start' in text
 
     def test_handles_user_without_email(self, mock_bot, mock_db, mock_config):
         """Test handling when user has no email for stats lookup."""
@@ -797,7 +645,7 @@ class TestStatsRequestHandler:
 
         mock_bot.send_message.assert_called_once()
         text = mock_bot.send_message.call_args.kwargs.get('text', '')
-        assert 'incomplete' in text.lower() or 'not found' in text.lower()
+        assert '/start' in text
 
     def test_formats_traffic_stats_correctly(self, mock_bot, mock_db, mock_config, sample_user):
         """Test that traffic stats are formatted correctly."""
@@ -815,9 +663,9 @@ class TestStatsRequestHandler:
 
         mock_bot.send_message.assert_called_once()
         text = mock_bot.send_message.call_args.kwargs.get('text', '')
-        assert '1.00 GB' in text or '1073741824' in text  # Upload
-        assert '2.00 GB' in text or '2147483648' in text  # Download
-        assert '3.00 GB' in text or '3221225472' in text  # Total
+        assert '⬆️ Отправлено: 1 ГБ' in text      # upload
+        assert '⬇️ Получено: 2 ГБ' in text        # download
+        assert 'Использовано: 3 ГБ' in text       # total
         assert '%' in text  # Percentage shown
 
     def test_calculates_percentage_correctly(self, mock_bot, mock_db, mock_config, sample_user):
@@ -838,7 +686,7 @@ class TestStatsRequestHandler:
 
         text = mock_bot.send_message.call_args.kwargs.get('text', '')
         # Should be 50% of 10 GB
-        assert '50.00%' in text
+        assert 'Использовано: 5 ГБ из 10 ГБ (50%)' in text
 
     def test_handles_missing_traffic_data(self, mock_bot, mock_db, mock_config, sample_user):
         """Test handling when traffic data is not available."""
@@ -868,7 +716,8 @@ class TestStatsRequestHandler:
 
         mock_bot.send_message.assert_called_once()
         text = mock_bot.send_message.call_args.kwargs.get('text', '')
-        assert 'error' in text.lower() or 'ошибка' in text.lower()
+        # a panel error reads like no answer: try again in a minute
+        assert 'получить' in text.lower()
 
 
 # ===== LanguageSetHandler Tests =====

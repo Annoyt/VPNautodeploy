@@ -84,6 +84,21 @@ class TestCommittedFile:
         assert endpoints[0] != users
         assert endpoints.index(users) < endpoints.index(mirror)
 
+    def test_every_preinstall_app_stays_out_of_the_vpn(self):
+        # The owner, 2026-11-25: every app of Russia's smartphone preinstall
+        # lists (a government decree each year) never goes through the
+        # tunnel. docs/data/preinstall_ru_apps.json keeps the lists by year,
+        # so a new decree is added there first and this test names the
+        # packages bypass_apps still lacks.
+        path = os.path.join(ROOT, 'docs', 'data', 'preinstall_ru_apps.json')
+        with open(path, encoding='utf-8') as f:
+            preinstall = json.load(f)
+        wanted = {p['package'] for app in preinstall['smartphone_apps'] for p in app['packages']}
+        doc, _, _ = ns.decode(json.loads(ns.SIGNED.read_text(encoding='utf-8')))
+        missing = sorted(wanted - set(doc['bypass_apps']))
+        assert len(wanted) >= 31
+        assert not missing, missing
+
 
 class TestSigning:
 

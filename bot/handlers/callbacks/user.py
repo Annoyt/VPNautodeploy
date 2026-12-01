@@ -21,6 +21,7 @@ from bot.services.notifications import NotificationService
 from bot.services.vpn import VPNService
 from bot.services.account_verification import AccountVerificationService
 from bot.utils.exceptions import VPNBotError
+from bot.utils.keyboards import KNOWN_PLATFORMS, device_row
 
 if TYPE_CHECKING:
     from bot.core.bot import Bot
@@ -75,60 +76,79 @@ def _db_ts(when: Optional[datetime]) -> Optional[str]:
 
 
 class DemoRequestHandler(BaseCallbackHandler):
-    """Handle demo request callback."""
-    
+    """The demo request. At /start the user presses their device
+    (``request_demo:<platform>``, AGENTS.md §72): the platform is stored
+    with the request, and an approval, automatic or the admin's, sends the
+    key right away (``proceed_after_approval``). A plain ``request_demo``
+    (old messages, «🔄 Повторить заявку») asks for the device after the
+    approval."""
+
     CALLBACK_DATA = 'request_demo'
-    
+    CALLBACK_PATTERN = 'request_demo:'
+
     # Rate limiting storage: chat_id -> last_request_timestamp
     _demo_request_times: dict = {}
     DEMO_RATE_LIMIT_SECONDS = 60  # 1 minute between demo requests
-    
+
     def can_handle(self, callback_data: str) -> bool:
-        return callback_data == self.CALLBACK_DATA
-    
+        return (callback_data == self.CALLBACK_DATA
+                or callback_data.startswith(self.CALLBACK_PATTERN))
+
     def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
         """Process demo request."""
-        if not self._check_rate_limit(chat_id):
-            return
-        
+        data = kwargs.get('data', '') or ''
+        platform = (data.split(':', 1)[1]
+                    if data.startswith(self.CALLBACK_PATTERN) else None)
+        if platform is not None and platform not in KNOWN_PLATFORMS:
+            logger.warning(f"request_demo: unknown platform {platform!r}")
+            platform = None
+
         user = self.db.get_user(chat_id)
-        
+        if not self._check_rate_limit(chat_id, getattr(user, 'lang', None)):
+            return
+
         if not user:
             user = self._get_or_create_user(update)
-        
+
         if not self._can_request_demo(user):
-            self._notify_already_requested(chat_id)
+            self._notify_already_requested(chat_id, user)
             return
+
+        if platform:
+            user.platform = platform
+            self.db.save_user(user)
 
         from_user = (update.get('callback_query') or {}).get('from') or {}
         self._process_demo_request(chat_id, user, from_user)
-    
-    def _check_rate_limit(self, chat_id: str) -> bool:
+
+    def _check_rate_limit(self, chat_id: str, lang=None) -> bool:
         """Check and update rate limit for demo requests."""
         import time
         current_time = time.time()
-        
+
         # Cleanup old entries to prevent memory leak (H-04 fix)
         cleanup_threshold = self.DEMO_RATE_LIMIT_SECONDS * 2
         DemoRequestHandler._demo_request_times = {
             k: v for k, v in DemoRequestHandler._demo_request_times.items()
             if current_time - v < cleanup_threshold
         }
-        
+
         last_request = DemoRequestHandler._demo_request_times.get(chat_id, 0)
         time_since_last = current_time - last_request
-        
+
         if time_since_last < self.DEMO_RATE_LIMIT_SECONDS:
             remaining = int(self.DEMO_RATE_LIMIT_SECONDS - time_since_last)
             self.bot.send_message(
                 chat_id=chat_id,
-                text=f"⏳ Please wait {remaining} seconds before requesting demo again."
+                text=(f"⏳ Please wait {remaining} seconds before requesting demo again."
+                      if lang == 'en' else
+                      f"⏳ Заявка уже принята. Повторить можно через {remaining} с.")
             )
             return False
-        
+
         DemoRequestHandler._demo_request_times[chat_id] = current_time
         return True
-    
+
     def _can_request_demo(self, user) -> bool:
         """Check if user can request demo."""
         if not user:
@@ -138,14 +158,32 @@ class DemoRequestHandler(BaseCallbackHandler):
                 return False  # Rate limited
             return True
         return user.status in [UserState.NEW.value]
-    
-    def _notify_already_requested(self, chat_id: str) -> None:
-        """Notify user they already have a request."""
+
+    def _notify_already_requested(self, chat_id: str, user=None) -> None:
+        """A demo button that cannot start a request: a key holder gets the
+        menu, an approved user the device row, a banned or a rejected user
+        with no retries left their status, a waiting one that it waits."""
+        lang = getattr(user, 'lang', None) or 'ru'
+        status = getattr(user, 'status', None)
+        notifier = NotificationService(self.bot, self.db, self.config)
+        if status in KEY_STATUSES:
+            notifier.notify_main_menu(chat_id, lang, user=user)
+            return
+        if status == UserState.PLATFORM_SELECT.value:
+            notifier.notify_approved(chat_id, lang)
+            return
+        if status == UserState.BANNED.value:
+            notifier.notify_banned(chat_id, lang)
+            return
+        if status == UserState.REJECTED.value:
+            notifier.notify_rejected_can_retry(chat_id, user)
+            return
         self.bot.send_message(
             chat_id=chat_id,
-            text="⏳ You already have a pending request or active access."
+            text=("⏳ You already have a pending request." if lang == 'en' else
+                  "⏳ Заявка уже отправлена — ждём одобрения.")
         )
-    
+
     def _process_demo_request(self, chat_id: str, user,
                               from_user: dict = None) -> None:
         """Process the demo request with account verification.
@@ -173,7 +211,7 @@ class DemoRequestHandler(BaseCallbackHandler):
         if verification.is_realistic:
             # Auto-approve: account looks real
             sm.transition(chat_id, UserState.PLATFORM_SELECT)
-            notifier.notify_approved(chat_id, user.lang)
+            proceed_after_approval(self.bot, self.db, self.config, chat_id, user.lang)
 
             # Log the auto-approval with signals
             try:
@@ -199,98 +237,83 @@ class DemoRequestHandler(BaseCallbackHandler):
         )
 
 
+# Statuses that hold a key (the key card, the menu).
+KEY_STATUSES = (UserState.DEMO.value, UserState.PAID.value, UserState.SUPPORT_TOPIC.value)
+
+
+def issue_key(bot, db, config, chat_id) -> None:
+    """Create (or restore) the key and send the key card: what «🔑 Получить
+    ключ» did, now right after the device is known."""
+    handler = GetKeyHandler(bot, db, config)
+    handler._run_async(handler._async_handle_get_key, str(chat_id))
+
+
+def proceed_after_approval(bot, db, config, chat_id, lang=None) -> None:
+    """After a demo approval (automatic, the admin's button or /approve):
+    a user who named the device with the request gets the key now; anyone
+    else is asked for it, and the key follows the tap (PlatformSelectHandler).
+    The caller has moved the user to PLATFORM_SELECT."""
+    user = db.get_user(chat_id)
+    lang = (getattr(user, 'lang', None) if user else None) or lang or 'ru'
+    if user is not None and getattr(user, 'platform', None) in KNOWN_PLATFORMS:
+        if getattr(user, 'status', None) == UserState.PLATFORM_SELECT.value:
+            StateMachine(db).transition(chat_id, UserState.DEMO)
+        issue_key(bot, db, config, chat_id)
+        return
+    NotificationService(bot, db, config).notify_approved(chat_id, lang)
+
+
 class PlatformSelectHandler(BaseCallbackHandler):
-    """Handle platform selection callback."""
-    
+    """``platform:<p>``: the device row after an approval that came without
+    a device (``notify_approved``), the reminder, and old messages. The
+    platform is stored and the key comes right away (AGENTS.md §72): there
+    is no «🔑 Получить ключ» step any more. A key holder gets the card in
+    the new device's form."""
+
     CALLBACK_PATTERN = 'platform:'
-    
+
     def can_handle(self, callback_data: str) -> bool:
         return callback_data.startswith(self.CALLBACK_PATTERN)
-    
+
     def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
         """Process platform selection."""
         data = kwargs.get('data', '')
         parts = data.split(':')
-        
+
         if len(parts) < 2 or not parts[1]:
             logger.warning(f"Invalid platform callback data: {data}")
             return
-        
-        platform = parts[1]
-        target_id = chat_id
-        
-        self._process_platform_selection(target_id, platform)
-    
+
+        self._process_platform_selection(chat_id, parts[1])
+
     def _process_platform_selection(self, chat_id: str, platform: str) -> None:
-        """Process platform selection for user."""
+        """Store the platform, finish the approval, issue the key."""
         user = self.db.get_user(chat_id)
         if not user:
             return
-        
-        user.platform = platform
+
+        user.platform = platform if platform in KNOWN_PLATFORMS else Platform.OTHER.value
         self.db.save_user(user)
-        
-        sm = StateMachine(self.db)
-        sm.transition(chat_id, UserState.DEMO)
-        
-        platform_enum = self._parse_platform(platform)
-        
-        notifier = NotificationService(self.bot, self.db, self.config)
-        notifier.notify_platform_selected(chat_id, platform_enum, user.lang)
-        
-        logger.info(f"User {chat_id} selected platform {platform}")
-    
-    def _parse_platform(self, platform: str) -> Platform:
-        """Parse platform string to enum."""
-        try:
-            return Platform(platform)
-        except ValueError:
-            return Platform.OTHER
+
+        if user.status == UserState.PLATFORM_SELECT.value:
+            StateMachine(self.db).transition(chat_id, UserState.DEMO)
+        issue_key(self.bot, self.db, self.config, chat_id)
+
+        logger.info(f"User {chat_id} selected platform {user.platform}")
 
 
-def client_choice_text(url: str, lang: str) -> str:
-    """The two-client choice for Android / PC: Hiddify (simpler) or
-    FlClash (applies our routing — Hiddify keeps only the servers of a
-    profile and drops its rules, see SubscriptionService.
-    build_clash_config). Same subscription; FlClash gets the Clash form.
-    Shared by the key card and /sub."""
-    clash = html.escape(f'{url}?format=clash')
-    url = html.escape(url)
-    if lang == 'en':
-        return (
-            "<b>1. Hiddify</b> — simpler: a regular app, works right away.\n"
-            f"<code>{url}</code>\n"
-            "Hiddify: <b>+ → Add from URL → paste</b> → Connect.\n\n"
-            "<b>2. FlClash</b> — works better: our routing applies in full — "
-            "Telegram calls get the right protocol, YouTube and Instagram "
-            "always go through the VPN, Russian sites go direct. Installed "
-            "from the official site (it is not on Google Play).\n"
-            f"<code>{clash}</code>\n"
-            "FlClash: <b>Profiles → + → URL → paste</b> → turn on."
-        )
-    return (
-        "<b>1. Hiddify</b> — проще: обычное приложение, работает сразу.\n"
-        f"<code>{url}</code>\n"
-        "В Hiddify: <b>+ → Добавить из ссылки → вставить</b> → «Подключить».\n\n"
-        "<b>2. FlClash</b> — работает лучше: наши правила действуют "
-        "полностью — звонки в Telegram идут через подходящий протокол, "
-        "YouTube и Instagram всегда через VPN, российские сайты напрямую. "
-        "Ставится с официального сайта (в Google Play его нет).\n"
-        f"<code>{clash}</code>\n"
-        "В FlClash: <b>Профили → + → URL → вставить</b> → включить."
-    )
-
-
-def clash_mi_text(url: str, lang: str, with_button: bool = True) -> str:
+def clash_mi_text(url: str, lang: str, with_button: bool = True,
+                  button: Optional[str] = None) -> str:
     """The iPhone steps: Clash Mi, the one iPhone app we name (AGENTS.md
-    §69). It reads only the Clash profile. ``with_button``: the card
-    carries «📲 Добавить в Clash Mi» (``neko_client.clash_mi_button_row``),
-    whose page adds the profile with the app's own patch switched off; the
-    hand-pasted link keeps the app's default. Labels are Clash Mi's own
-    (its ru / en translations). Shared by the key card and /sub."""
-    from bot.services.neko_client import CLASH_MI_URL, clash_mi_button_label
+    §69). It reads only the Clash profile. ``with_button``: the message
+    carries a button (``button``, the key card's «📲 Подключить» by
+    default) whose page adds the profile with the app's own patch switched
+    off; the hand-pasted link keeps the app's default. Labels are Clash Mi's
+    own (its ru / en translations). Shared by the key card and the iPhone
+    message (scripts/ios_clash_mi_notify.py)."""
+    from bot.services.neko_client import CLASH_MI_URL, connect_button_label
     clash = html.escape(f'{url}?format=clash')
-    button = clash_mi_button_label(lang)
+    button = button or connect_button_label(lang)
     if lang == 'en':
         add = (f"2. Tap «{button}» below, then «Add subscription» on the page: "
                "Clash Mi opens with our profile — tap «Save».\n"
@@ -322,99 +345,103 @@ def clash_mi_text(url: str, lang: str, with_button: bool = True) -> str:
     )
 
 
-def client_download_row() -> list:
-    """Official download pages of both clients (never a Play link for
-    FlClash — there is no official one)."""
-    from bot.config.constants import FLCLASH_DOWNLOAD_URL, HIDDIFY_DOWNLOAD_URL
-    return [{'text': '⬇️ Hiddify', 'url': HIDDIFY_DOWNLOAD_URL},
-            {'text': '⬇️ FlClash', 'url': FLCLASH_DOWNLOAD_URL}]
+def connect_steps(url: str, lang: str, platform: str, with_button: bool = True) -> str:
+    """How to connect, for the user's device (AGENTS.md §72): Android —
+    NekoVPN, which adds the subscription itself; iPhone — Clash Mi
+    (``clash_mi_text``); anything else is a computer — FlClash, until
+    NekoVPN has a computer build. Every device takes the one Clash profile
+    (``?format=clash``); the steps name the card's «📲 Подключить».
+    NekoVPN's own screens are not named: its simple view has no «Профили»."""
+    if platform == 'ios':
+        return clash_mi_text(url, lang, with_button)
+    from bot.config.constants import FLCLASH_DOWNLOAD_URL
+    from bot.services.neko_client import connect_button_label
+    clash = html.escape(f'{url}?format=clash')
+    button = connect_button_label(lang)
+    en = lang == 'en'
+    if platform == 'android':
+        if with_button:
+            return ((f"1. Tap «{button}» below: NekoVPN opens and adds the "
+                     "subscription itself. No app yet? The page offers the download.\n"
+                     "2. Turn the VPN on in NekoVPN.\n\n"
+                     "By hand: copy the link and add it in the app as a subscription "
+                     f"(NekoVPN or FlClash):\n<code>{clash}</code>") if en else
+                    (f"1. Нажми «{button}» ниже: NekoVPN откроется и сам добавит "
+                     "подписку. Приложения ещё нет — страница предложит его скачать.\n"
+                     "2. Включи VPN в NekoVPN.\n\n"
+                     "Вручную: скопируй ссылку и добавь её в приложении как подписку "
+                     f"(NekoVPN или FlClash):\n<code>{clash}</code>"))
+        return (("1. Copy the link below and add it in NekoVPN as a subscription.\n"
+                 f"2. Turn the VPN on.\n\n<code>{clash}</code>") if en else
+                ("1. Скопируй ссылку ниже и добавь её в NekoVPN как подписку.\n"
+                 f"2. Включи VPN.\n\n<code>{clash}</code>"))
+    paste = ('<b>Profiles → + → URL</b> → paste the link' if en else
+             '<b>Профили → + → URL</b> → вставь ссылку')
+    if with_button:
+        return ((f"1. Tap «{button}» below: download FlClash on the page, then tap "
+                 "«Add subscription».\n"
+                 "2. Turn the VPN on in FlClash.\n\n"
+                 f"By hand: FlClash from its official site {FLCLASH_DOWNLOAD_URL}, "
+                 f"then {paste}:\n<code>{clash}</code>") if en else
+                (f"1. Нажми «{button}» ниже: на странице скачай FlClash и нажми "
+                 "«Добавить подписку».\n"
+                 "2. Включи VPN в FlClash.\n\n"
+                 f"Вручную: FlClash с официального сайта {FLCLASH_DOWNLOAD_URL}, "
+                 f"затем {paste}:\n<code>{clash}</code>"))
+    return ((f"1. Install FlClash from its official site: {FLCLASH_DOWNLOAD_URL}\n"
+             f"2. In FlClash: {paste}:\n<code>{clash}</code>\n"
+             "3. Turn the VPN on in FlClash.") if en else
+            (f"1. Установи FlClash с официального сайта: {FLCLASH_DOWNLOAD_URL}\n"
+             f"2. В FlClash: {paste}:\n<code>{clash}</code>\n"
+             "3. Включи VPN в FlClash."))
 
 
 def build_key_delivery_message(user, config, db=None) -> tuple:
-    """    (text, keyboard) for the platform/lang-aware key delivery message.
+    """(text, keyboard) of the key card: one card for «🔑 Мой ключ», /mykey,
+    /sub, the first issuance and a device switch (AGENTS.md §72).
 
-    Returns ``(None, None)`` when the subscription URL can't be built
-    (no public URL) so the caller can degrade to a raw key. Shared by
-    GetKeyHandler (first-time issuance) and SetPlatformHandler
-    (re-selection from the /sub message — users switch devices). iOS gets
-    Clash Mi only (``clash_mi_text``, AGENTS.md §69: the RU App Store
-    pulled Hiddify and Happ) with the Clash profile and its «📲 Добавить в
-    Clash Mi» button; no raw keys. With ``db`` a paid user also gets the
-    "🇷🇺 RU-зона" button (bot/services/ru_exit.py).
+    The steps follow the device (``connect_steps``): NekoVPN on Android,
+    Clash Mi on iPhone (§69), FlClash on anything else, all on the Clash
+    profile. Buttons: «📲 Подключить» (``neko_client.connect_button_row``:
+    NekoVPN's /open on Android, the app page elsewhere), «✉️ Ключ на почту
+    · 📱 Другое устройство», and with ``db`` a payer's «🇷🇺 RU-зона» last.
+    No «🆘 Не работает» (the owner, 2026-12-01): that report is the NekoVPN
+    app's SOS button (§41), and /sos for everyone else; the old cards'
+    buttons still answer (``MyKeyAnswerHandler``). ``(None, None)`` when
+    the bot knows no public address, so the caller can degrade.
     """
+    from bot.services.neko_client import connect_button_row
     from bot.services.subscription import SubscriptionService
-    sub = SubscriptionService(config)
-    url = sub.build_subscription_url(user)
+    url = SubscriptionService(config).build_subscription_url(user)
     if not url:
         return None, None
-    lang = (getattr(user, 'lang', None) or 'ru')
-    is_ios = (getattr(user, 'platform', None) or '') == 'ios'
-    from bot.services.neko_client import clash_mi_button_row
-    clash_mi_row = clash_mi_button_row(config, user) if is_ios else None
-    if is_ios and lang != 'en':
-        text = (
-            "✅ <b>Твой VPN готов</b>\n\n"
-            + clash_mi_text(url, 'ru', with_button=bool(clash_mi_row)) +
-            "\n\n💡 Подписка сама обновляется — если мы меняем сервера, "
-            "ничего переимпортировать не надо."
-        )
-    elif is_ios:
-        text = (
-            "✅ <b>Your VPN is ready</b>\n\n"
-            + clash_mi_text(url, 'en', with_button=bool(clash_mi_row)) +
-            "\n\n💡 The subscription refreshes itself — server changes "
-            "arrive automatically."
-        )
-    elif lang == 'en':
-        text = (
-            "✅ <b>Your VPN is ready</b>\n\n"
-            "Pick an app — one subscription works in both:\n\n"
-        ) + client_choice_text(url, 'en') + (
-            "\n\n💡 The subscription refreshes itself — nothing to re-import.\n\n"
-            "Need a raw single-protocol key (legacy client)? Send /raw."
-        )
-    else:
-        text = (
-            "✅ <b>Твой VPN готов</b>\n\n"
-            "Выбери приложение — подписка одна, подходит к обоим:\n\n"
-        ) + client_choice_text(url, 'ru') + (
-            "\n\n💡 Подписка сама обновляется — переимпортировать ничего не надо.\n\n"
-            "Нужен сырой ключ одного протокола для legacy-клиента? /raw"
-        )
+    en = getattr(user, 'lang', None) == 'en'
+    lang = 'en' if en else 'ru'
+    platform = getattr(user, 'platform', None) or ''
+    connect_row = connect_button_row(config, user)
+
+    text = (("✅ <b>Your VPN is ready</b>\n\n" if en else "✅ <b>Твой VPN готов</b>\n\n")
+            + connect_steps(url, lang, platform, with_button=bool(connect_row)) + "\n\n"
+            + ("💡 The subscription refreshes itself: nothing to re-import." if en else
+               "💡 Подписка сама обновляется — переимпортировать ничего не надо."))
     if (getattr(user, 'status', '') or '') == 'demo':
         from bot.services.demo_tiers import demo_terms
-        text += "\n\n" + demo_terms(
-            config, 'en' if lang == 'en' else 'ru', ios=is_ios)
-    btn_label = ("🆘 Не подключается? Сообщить" if lang == 'ru'
-                 else "🆘 Not connecting? Report it")
-    email_btn_label = ("📧 Указать email" if lang == 'ru'
-                       else "📧 Add email")
-    email_key_label = ("✉️ Ключ на почту" if lang == 'ru'
-                       else "✉️ Email me the key")
-    keyboard = {'inline_keyboard': [
-        [{'text': email_btn_label, 'callback_data': 'add_email_prompt'},
-         {'text': email_key_label, 'callback_data': 'email_key'}],
-        [{'text': '🍎 iPhone', 'callback_data': 'setplat:ios'},
-         {'text': '📱 Android', 'callback_data': 'setplat:android'},
-         {'text': '💻 ПК', 'callback_data': 'setplat:windows'}],
-        [{'text': btn_label, 'callback_data': 'report_failure'}]
-    ]}
-    if clash_mi_row:
-        keyboard['inline_keyboard'].insert(0, clash_mi_row)
-    elif not is_ios:
-        keyboard['inline_keyboard'].insert(0, client_download_row())
+        text += "\n\n" + demo_terms(config, lang, ios=platform == 'ios',
+                                     android=platform == 'android')
+
+    rows = [connect_row] if connect_row else []
+    rows.append([
+        {'text': '✉️ Email me the key' if en else '✉️ Ключ на почту',
+         'callback_data': 'email_key'},
+        {'text': '📱 Another device' if en else '📱 Другое устройство',
+         'callback_data': 'setplat'},
+    ])
     if db is not None:
-        # NekoVPN testers: add the subscription to the app in one tap.
-        from bot.services.neko_client import open_button_row
-        neko_row = open_button_row(db, config, user)
-        if neko_row:
-            keyboard['inline_keyboard'].insert(0, neko_row)
         from bot.services.ru_exit import ru_zone_button_row
         ru_row = ru_zone_button_row(db, user)
         if ru_row:
-            # right above the failure-report row, which stays last
-            keyboard['inline_keyboard'].insert(-1, ru_row)
-    return text, keyboard
+            rows.append(ru_row)
+    return text, {'inline_keyboard': rows}
 
 
 class GetKeyHandler(BaseCallbackHandler):
@@ -727,30 +754,29 @@ class GetKeyHandler(BaseCallbackHandler):
 
 
 class SetPlatformHandler(BaseCallbackHandler):
-    """Re-select platform from the key card (user switched devices).
+    """«📱 Другое устройство» on the key card (the user switched devices).
 
-    Callback data: ``setplat:<platform>``. Unlike the onboarding
-    PlatformSelectHandler this must NOT touch the state machine — a paid
-    user re-picking a platform is not a demo transition. It just stores
-    the new platform and re-renders the key card in the right format
-    (iOS → Clash Mi and the Clash profile, everything else → the
-    Hiddify / FlClash choice).
+    ``setplat`` asks for the device (the device row, AGENTS.md §72);
+    ``setplat:<platform>`` stores it and re-renders the key card for that
+    device (iPhone → Clash Mi, Android → NekoVPN, anything else → FlClash).
+    Unlike the onboarding PlatformSelectHandler this must NOT touch the
+    state machine — a paid user re-picking a platform is not a demo
+    transition.
     """
 
+    CALLBACK_DATA = 'setplat'
     CALLBACK_PATTERN = 'setplat:'
-    ALLOWED = ('android', 'ios', 'windows', 'macos', 'linux', 'other')
+    ALLOWED = KNOWN_PLATFORMS
     KEY_STATUSES = ('demo', 'paid', 'support_topic')
 
     def can_handle(self, callback_data: str) -> bool:
-        return callback_data.startswith(self.CALLBACK_PATTERN)
+        return (callback_data == self.CALLBACK_DATA
+                or callback_data.startswith(self.CALLBACK_PATTERN))
 
     def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
         data = kwargs.get('data', '')
-        try:
-            platform = data.split(':', 1)[1]
-        except IndexError:
-            return
-        if platform not in self.ALLOWED:
+        platform = data.split(':', 1)[1] if ':' in data else None
+        if platform is not None and platform not in self.ALLOWED:
             logger.warning(f'setplat: unknown platform {platform!r}')
             return
 
@@ -764,6 +790,19 @@ class SetPlatformHandler(BaseCallbackHandler):
                 chat_id=chat_id,
                 text="⚠️ Сначала получите ключ — /start" if lang == 'ru'
                      else "⚠️ Get a key first — /start",
+            )
+            return
+
+        if platform is None:
+            self.bot.send_message(
+                chat_id=chat_id,
+                text=("📱 <b>Which device will you connect?</b>\n"
+                      "The subscription stays the same: I'll send the steps for that device."
+                      if lang == 'en' else
+                      "📱 <b>Где будешь подключаться?</b>\n"
+                      "Подписка та же — пришлю инструкцию под устройство."),
+                parse_mode='HTML',
+                reply_markup={'inline_keyboard': [device_row('setplat', lang)]},
             )
             return
 
@@ -1313,24 +1352,31 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
 
     def _show_category_picker(self, chat_id: str, lang: str,
                               thread_id=None) -> None:
-        """Show inline keyboard with failure category options."""
+        """«🆘 Не работает» (AGENTS.md §72): four ways out, one per row.
+        «🚫 Ничего не грузится» answers with the /sos text (the emergency
+        profile, what works now) and reports; «🌐 Не открывается сайт» asks
+        for the address (the rule-list queue, IMPROVEMENT_PLAN E2);
+        «🏦 Банк, Госуслуги, VK» explains the direct route and reports.
+        Anything else is a message to the bot: it reaches support (the
+        owner, 2026-12-01: no support button)."""
+        en = lang == 'en'
         prompt = (
-            "🆘 <b>Что именно не работает?</b>\n\n"
-            "Выбери вариант — это поможет нам быстрее найти проблему."
-            if lang == 'ru' else
-            "🆘 <b>What exactly isn't working?</b>\n\n"
-            "Choose an option — this helps us diagnose faster."
+            "🆘 <b>What happened?</b>\n\n"
+            "Pick one: I'll tell you what to do and pass it on to us. "
+            "Or just describe it in a message."
+            if en else
+            "🆘 <b>Что случилось?</b>\n\n"
+            "Выбери — подскажу, что делать, и передам нам. "
+            "Или просто опиши сообщением."
         )
-        buttons = []
-        for key, labels in self.FAILURE_CATEGORIES.items():
-            label = labels.get(lang, labels['ru'])
-            buttons.append({'text': label, 'callback_data': f'report_target:{key}'})
-        # Two columns for cleaner layout
-        keyboard = {'inline_keyboard': [buttons[i:i+2] for i in range(0, len(buttons), 2)]}
-        # «📝 Другой сайт» — a named site goes to the rule-list queue
-        # (IMPROVEMENT_PLAN E2), not into the failure-report heatmap.
         from bot.handlers.callbacks.rule_lists import site_button
-        keyboard['inline_keyboard'].append([site_button(lang)])
+        keyboard = {'inline_keyboard': [
+            [{'text': '🚫 Nothing loads' if en else '🚫 Ничего не грузится',
+              'callback_data': 'report_target:nothing_loads'}],
+            [site_button(lang)],
+            [{'text': '🏦 Bank, Gosuslugi, VK' if en else '🏦 Банк, Госуслуги, VK',
+              'callback_data': 'report_target:ru_services'}],
+        ]}
         self.bot.send_message(
             chat_id=chat_id, text=prompt, parse_mode='HTML', reply_markup=keyboard,
             message_thread_id=thread_id,
@@ -1498,6 +1544,41 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
             lines.append('Protocols: ' + ' · '.join(seen))
         return lines
 
+    @staticmethod
+    def _self_help(category: str, lang: str) -> str:
+        """What the user can try while we look, after a report. Russian
+        services and banks: our profile sends them past the VPN (NekoVPN
+        and FlClash; Clash Mi's routing is not checked yet, §69)."""
+        en = lang == 'en'
+        if category in ('ru_services', 'banks'):
+            if en:
+                return ("🏦 <b>Got your signal.</b>\n\n"
+                        "In NekoVPN and FlClash, Russian sites and apps go directly, "
+                        "past the VPN, so the VPN does not get in their way. If one "
+                        "still does not open:\n"
+                        "1. Refresh the subscription in the app: Profiles → ⟳.\n"
+                        "2. Check that the NekoVPN profile is the one turned on.\n"
+                        "3. Didn't help? Write here what is wrong.")
+            return ("🏦 <b>Сигнал получили.</b>\n\n"
+                    "В NekoVPN и FlClash российские сайты и приложения идут напрямую, "
+                    "мимо VPN, — VPN им не мешает. Если что-то не открывается:\n"
+                    "1. Обнови подписку в приложении: «Профили» → ⟳.\n"
+                    "2. Проверь, что включён профиль NekoVPN.\n"
+                    "3. Не помогло — напиши сюда, что не так.")
+        if en:
+            return ("🆘 <b>Got your signal.</b>\n\n"
+                    "While we look, try:\n"
+                    "1. Refresh the subscription in the app: Profiles → ⟳.\n"
+                    "2. Mobile data instead of Wi-Fi, or the other way round: "
+                    "another provider blocks differently.\n"
+                    "3. Didn't help? Write here what is wrong.")
+        return ("🆘 <b>Сигнал получили.</b>\n\n"
+                "Пока мы смотрим, попробуй:\n"
+                "1. Обнови подписку в приложении: «Профили» → ⟳.\n"
+                "2. Мобильный интернет вместо Wi-Fi или наоборот — у другого "
+                "оператора другая блокировка.\n"
+                "3. Не помогло — напиши сюда, что не так.")
+
     def _handle_target_selection(self, data: str, chat_id: str, user_id: str,
                                  user, lang: str, thread_id=None) -> None:
         """Process the user's category selection and log the failure report."""
@@ -1508,6 +1589,13 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
         if category not in self.FAILURE_CATEGORIES:
             logger.warning(f"Invalid failure category: {category}")
             return
+
+        # «🚫 Ничего не грузится» in a private chat is answered with the /sos
+        # text (the emergency profile, what works now) under this report;
+        # in a group, and for the other categories, the self-help text.
+        sos_answer = (category == 'nothing_loads' and thread_id is None
+                      and user is not None
+                      and str(getattr(user, 'chat_id', '')) == str(chat_id))
 
         # Rate-limit check (same as before)
         import time
@@ -1521,6 +1609,11 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
         # shared by everyone.
         rl_key = user_id or chat_id
         last_t = type(self)._last_report_times.get(rl_key, 0)
+        if now - last_t < self.REPORT_RATE_LIMIT_SECONDS and sos_answer:
+            # A repeat inside the window: the emergency links again, nothing
+            # new logged or posted.
+            self._answer_with_sos(chat_id, user)
+            return
         if now - last_t < self.REPORT_RATE_LIMIT_SECONDS:
             remaining = int(self.REPORT_RATE_LIMIT_SECONDS - (now - last_t))
             text = (
@@ -1568,27 +1661,12 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
             logger.error(f"report_failure: insert failed for {user_id or chat_id}: {e}")
             report_id = None
 
-        # User-facing confirmation
-        if lang == 'ru':
-            self_help = (
-                "🆘 <b>Сигнал получили.</b>\n\n"
-                "Пока мы смотрим — попробуй:\n"
-                "1. В Hiddify обнови подписку (⟳ или потяни вниз)\n"
-                "2. Переключи режим: ⚙️ → Configuration → ECH = ON\n"
-                "3. Если есть — попробуй мобильный интернет вместо Wi-Fi (другой оператор = другая блокировка)\n\n"
-                "Если не помогло — напиши /support, заведём диалог."
-            )
+        # User-facing answer
+        if sos_answer:
+            self._answer_with_sos(chat_id, user)
         else:
-            self_help = (
-                "🆘 <b>Got your signal.</b>\n\n"
-                "While we look, try:\n"
-                "1. In Hiddify pull-to-refresh the subscription\n"
-                "2. Toggle: ⚙️ → Configuration → ECH = ON\n"
-                "3. Try mobile data instead of Wi-Fi (different ISP = different blocking)\n\n"
-                "Didn't help? Send /support to open a ticket."
-            )
-        self.bot.send_message(chat_id=chat_id, text=self_help, parse_mode='HTML',
-                              message_thread_id=thread_id)
+            self.bot.send_message(chat_id=chat_id, text=self._self_help(category, lang),
+                                  parse_mode='HTML', message_thread_id=thread_id)
 
         # Operator-side ping with category
         try:
@@ -1618,77 +1696,27 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
             f"category={category} report_id={report_id}"
         )
 
-
-class TryAltProtocolHandler(BaseCallbackHandler):
-    """Sends an alt-protocol VPN link when the user reports the previous
-    one didn't connect. Cascade order: Reality → Hy2 → WS → support.
-
-    Callback data shape: ``try_alt:<protocol>`` where protocol is
-    ``hy2`` or ``ws``. Look-up is stateless: we regenerate the link
-    from the user's stored UUID/email each time, so a stale callback
-    button from yesterday still produces a valid current key.
-    """
-
-    CALLBACK_PATTERN = 'try_alt:'
-
-    def can_handle(self, callback_data: str) -> bool:
-        return callback_data.startswith(self.CALLBACK_PATTERN)
-
-    def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
-        data = kwargs.get('data', '')
+    def _answer_with_sos(self, chat_id: str, user) -> None:
+        """The /sos answer to the user, without a second report: «Ничего не
+        грузится» already reports with its facts (AGENTS.md §72). If the
+        answer cannot be built, the self-help text instead."""
+        from bot.services.sos import SosService, has_active_key, no_key_text, user_lang
+        if not has_active_key(user):
+            self.bot.send_message(chat_id=chat_id, text=no_key_text(user_lang(user)))
+            return
         try:
-            protocol = data.split(':', 1)[1]
-        except IndexError:
-            return
-        if protocol not in {'hy2', 'ws', 'stls'}:
-            return
-
-        user = self.db.get_user(chat_id)
-        if not user or not user.uuid or not user.email:
-            self.bot.send_message(
-                chat_id=chat_id,
-                text="⚠️ Сначала получите основной ключ — /start"
-            )
-            return
-
-        vpn = VPNService(self.config)
-        if protocol == 'hy2':
-            link = vpn.generate_hy2_link(user.uuid, user.email)
-            # Next step preference: WS if configured, else ShadowTLS, else support
-            if vpn.generate_vless_ws_link(user.uuid, user.email):
-                next_protocol = 'ws'
-            elif vpn.generate_stls_link(user.uuid, user.email):
-                next_protocol = 'stls'
-            else:
-                next_protocol = None
-        elif protocol == 'ws':
-            link = vpn.generate_vless_ws_link(user.uuid, user.email)
-            next_protocol = 'stls' if vpn.generate_stls_link(user.uuid, user.email) else None
-        else:  # stls — last rung of the cascade
-            link = vpn.generate_stls_link(user.uuid, user.email)
-            next_protocol = None
-
-        if not link:
-            self.bot.send_message(
-                chat_id=chat_id,
-                text=("⚠️ Этот резервный способ временно недоступен. "
-                      "Напишите в /support — поможем подключиться.")
-                if (user.lang or 'ru') == 'ru' else
-                ("⚠️ This backup is temporarily unavailable. "
-                 "Please contact /support.")
-            )
-            return
-
-        notifier = NotificationService(self.bot, self.db, self.config)
-        notifier.notify_alt_protocol(
-            chat_id, link, protocol,
-            next_protocol=next_protocol, lang=user.lang or 'ru',
-        )
-        logger.info(f"Sent alt-protocol {protocol} link to user {chat_id}")
+            SosService(self.bot, self.db, self.config).send_answer(chat_id, user)
+        except Exception as e:
+            logger.warning(f"report_failure: the emergency answer failed: {e}")
+            self.bot.send_message(chat_id=chat_id,
+                                  text=self._self_help('nothing_loads', user_lang(user)),
+                                  parse_mode='HTML')
 
 
 class SupportRequestHandler(BaseCallbackHandler):
-    """Handle support request callback."""
+    """The old «💬 Поддержка» button, on messages sent before 2026-12-01.
+    Any message to the bot reaches support now (bot/handlers/messages.py),
+    so the button only says so: the status stays, a payer stays a payer."""
 
     CALLBACK_DATA = 'support'
     CALLBACK_PATTERN = 'support:'
@@ -1720,75 +1748,26 @@ class SupportRequestHandler(BaseCallbackHandler):
         self._open_support_ticket(target_id)
     
     def _open_support_ticket(self, chat_id: str) -> None:
-        """Open support ticket for user."""
-        sm = StateMachine(self.db)
-        success = sm.transition(chat_id, UserState.SUPPORT_TOPIC)
-        
-        if not success:
-            self.bot.send_message(
-                chat_id=chat_id,
-                text="❌ Unable to create support ticket."
-            )
-            return
-        
+        """The ticket opens with the user's next message."""
+        user = self.db.get_user(chat_id)
+        en = getattr(user, 'lang', None) == 'en'
         self.bot.send_message(
             chat_id=chat_id,
-            text="🆘 Please describe your issue. I'll forward it to support."
+            text=("💬 Just write your question here: we answer in this chat."
+                  if en else
+                  "💬 Просто напиши сюда свой вопрос — ответим в этом чате."),
         )
-        
-        logger.info(f"User {chat_id} opened support ticket")
-
-
-class EmailPromptHandler(BaseCallbackHandler):
-    """Handle email prompt callback - user clicked 'Add email' button."""
-
-    CALLBACK_DATA = 'add_email_prompt'
-
-    def can_handle(self, callback_data: str) -> bool:
-        return callback_data == self.CALLBACK_DATA
-
-    def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
-        """Prompt user to enter their email.
-
-        Arms the pending-email flag: the user's NEXT plain-text message
-        is consumed as the address (see MessageHandler.PENDING_EMAIL).
-        Asking for a /setemail command didn't work — users just replied
-        with the address and it was lost in the "I don't understand"
-        fallback.
-        """
-        import time as _time
-        from bot.handlers.messages import PENDING_EMAIL
-
-        user = self.db.get_user(chat_id)
-        lang = user.lang if user else 'ru'
-        PENDING_EMAIL[chat_id] = _time.time()
-
-        if lang == 'en':
-            text = (
-                "📧 <b>Add your email</b>\n\n"
-                "We'll use it to send you a backup key if your VPN gets blocked.\n\n"
-                "👉 Just <b>reply to this message</b> with your email "
-                "(e.g. john@gmail.com) — or send /setemail your@email.com"
-            )
-        else:
-            text = (
-                "📧 <b>Укажи свой email</b>\n\n"
-                "Используем его для отправки резервного ключа если VPN заблокируют.\n\n"
-                "👉 Просто <b>отправь email ответным сообщением</b> "
-                "(например ivan@gmail.com) — или командой /setemail твой@email.com"
-            )
-
-        self.bot.send_message(chat_id=chat_id, text=text, parse_mode='HTML')
-        logger.info(f"User {chat_id} requested email prompt (pending armed)")
 
 
 class EmailKeyHandler(BaseCallbackHandler):
-    """Handle 'email_key' — send the user's subscription URL to their
-    contact_email as a backup delivery channel.
+    """«✉️ Ключ на почту»: mail the user's subscription to their address.
 
-    The SMTP handshake takes seconds, so the actual send runs on a
-    worker thread — the polling loop must never wait on network I/O
-    (same rule as the /ai agent turns).
+    Without an address the button asks for it (``arm_email_prompt``, purpose
+    'key', AGENTS.md §72): a code goes to the address, and once it is
+    confirmed the letter follows (``send_letter``, called from
+    bot/handlers/messages.py). The SMTP handshake takes seconds, so the send
+    runs on a worker thread — the polling loop must never wait on network
+    I/O (same rule as the /ai agent turns).
     """
 
     CALLBACK_DATA = 'email_key'
@@ -1799,7 +1778,6 @@ class EmailKeyHandler(BaseCallbackHandler):
         return callback_data == self.CALLBACK_DATA
 
     def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
-        import time
         cb_msg = (update.get('callback_query') or {}).get('message') or {}
         thread_id = cb_msg.get('message_thread_id')
         user = self.db.get_user(user_id) or self.db.get_user(chat_id)
@@ -1815,28 +1793,48 @@ class EmailKeyHandler(BaseCallbackHandler):
             return
 
         from bot.services.email_service import EmailService
-        mailer = EmailService(self.config)
-        if not mailer.is_configured():
+        if not EmailService(self.config).is_configured():
             say("📧 Отправка на почту пока не подключена — ключ доступен здесь, в чате."
                 if lang == 'ru' else
                 "📧 Email delivery isn't set up yet — your key is available here in the chat.")
             return
 
+        if not (getattr(user, 'contact_email', None) or '').strip():
+            arm_email_prompt(str(chat_id), 'key')
+            en = lang == 'en'
+            self.bot.send_message(
+                chat_id=chat_id,
+                text=("📧 <b>Which email should the key go to?</b>\n\n"
+                      "Send the address in reply: a code goes to it first, then the key."
+                      if en else
+                      "📧 <b>На какую почту прислать ключ?</b>\n\n"
+                      "Отправь адрес ответным сообщением: сначала придёт код, потом ключ."),
+                parse_mode='HTML', message_thread_id=thread_id,
+                reply_markup={'inline_keyboard': [[{
+                    'text': '✖️ Cancel' if en else '✖️ Отмена',
+                    'callback_data': 'email_cancel'}]]},
+            )
+            return
+
+        self.send_letter(user, say, rate_key=str(user_id or chat_id))
+
+    def send_letter(self, user, say, rate_key: str) -> None:
+        """Queue the key letter to ``user.contact_email``; ``say`` answers in
+        the chat. One letter per ``rate_key`` per RATE_LIMIT_SECONDS."""
+        import time
+        lang = (getattr(user, 'lang', None) or 'ru')
         to_addr = (getattr(user, 'contact_email', None) or '').strip()
         if not to_addr:
-            say("📧 Сначала укажи почту:\n<code>/setemail твой@email.com</code>"
-                if lang == 'ru' else
-                "📧 Set your email first:\n<code>/setemail your@email.com</code>")
             return
 
         now = time.time()
-        last_t = type(self)._last_sent_times.get(user_id or chat_id, 0)
+        last_t = type(self)._last_sent_times.get(rate_key, 0)
         if now - last_t < self.RATE_LIMIT_SECONDS:
             say("⏳ Письмо уже отправлено. Проверь почту (и «Спам»), повторить можно через 10 минут."
                 if lang == 'ru' else
                 "⏳ Already sent. Check your inbox (and Spam); retry in 10 minutes.")
             return
-        type(self)._last_sent_times[user_id or chat_id] = now
+        type(self)._last_sent_times[rate_key] = now
 
         from bot.services.subscription import SubscriptionService
         sub_url = SubscriptionService(self.config).build_subscription_url(user)
@@ -1845,6 +1843,9 @@ class EmailKeyHandler(BaseCallbackHandler):
                 if lang == 'ru' else
                 "⚠️ Couldn't build the URL — contact support.")
             return
+
+        from bot.services.email_service import EmailService
+        mailer = EmailService(self.config)
 
         def _worker() -> None:
             ok = mailer.send_key(to_addr, sub_url, lang,
@@ -1857,14 +1858,14 @@ class EmailKeyHandler(BaseCallbackHandler):
                     "Check Spam if it doesn't show up.")
             else:
                 # let the user retry right away — the send didn't happen
-                type(self)._last_sent_times.pop(user_id or chat_id, None)
+                type(self)._last_sent_times.pop(rate_key, None)
                 say("⚠️ Не получилось отправить письмо, попробуй позже."
                     if lang == 'ru' else
                     "⚠️ Couldn't send the letter, try again later.")
 
         threading.Thread(target=_worker, daemon=True,
-                         name=f"email-key-{user_id or chat_id}").start()
-        logger.info(f"email_key: queued send for user {user_id or chat_id}")
+                         name=f"email-key-{rate_key}").start()
+        logger.info(f"email_key: queued send for user {rate_key}")
 
 
 class StatsRequestHandler(BaseCallbackHandler):
@@ -1900,8 +1901,9 @@ class StatsRequestHandler(BaseCallbackHandler):
         self._send_stats(target_id)
     
     def _send_stats(self, chat_id: str) -> None:
-        """Send stats to user."""
-        from bot.utils.helpers import format_bytes
+        """The traffic screen in the user's language (AGENTS.md §72); the
+        panel is waited for at most ``user_status.PANEL_WAIT_S``."""
+        from bot.services import user_status
 
         if self._is_admin(chat_id):
             notifier = NotificationService(self.bot, self.db, self.config)
@@ -1909,72 +1911,30 @@ class StatsRequestHandler(BaseCallbackHandler):
             return
 
         user = self.db.get_user(chat_id)
+        lang = 'en' if getattr(user, 'lang', None) == 'en' else 'ru'
         if not user or not user.email:
             self.bot.send_message(
                 chat_id=chat_id,
-                text="❌ Your user profile is incomplete or not found."
+                text=("❌ No key yet: press /start." if lang == 'en' else
+                      "❌ Ключа пока нет — нажми /start.")
             )
             return
 
-        try:
-            # Through XUIService, not a raw XUIDatabase: on the entry
-            # node there is no local x-ui.db (API-only mode), and a raw
-            # connect used to fabricate an empty stub file there.
-            xui = None
-            if getattr(self.bot, 'services', None):
-                xui = self.bot.services.get('xui')
-            if xui is None:
-                from bot.services.xui_service import XUIService
-                xui = XUIService(self.config)
-            traffic = xui.get_client_traffic_sync(user.email)
-
-            if traffic:
-                from bot.services.demo_tiers import demo_traffic_gb, stats_footer
-                used_traffic_bytes = (
-                    traffic.get('upload', 0) + traffic.get('download', 0)
-                )
-                # Real per-client quota from the panel; only fall back
-                # to the demo default when the panel has none.
-                total_limit_bytes = traffic.get('total') or (
-                    demo_traffic_gb(self.config, in_app=False) * 1024 * 1024 * 1024
-                )
-
-                percentage = 0
-                if total_limit_bytes > 0:
-                    percentage = (used_traffic_bytes / total_limit_bytes) * 100
-
-                text = (
-                    f"📊 <b>Your Traffic Stats</b>\n\n"
-                    f"⬆️ Upload: {format_bytes(traffic.get('upload', 0))}\n"
-                    f"⬇️ Download: {format_bytes(traffic.get('download', 0))}\n"
-                    f"📈 Total Used: {format_bytes(used_traffic_bytes)} / {format_bytes(total_limit_bytes)}\n"
-                    f"({percentage:.2f}%)"
-                )
-                text += "\n\n" + stats_footer(user, self.config, total_limit_bytes)
-            else:
-                text = "Could not retrieve traffic statistics for your account."
-
-            self.bot.send_message(chat_id=chat_id, text=text, parse_mode='HTML')
-        except Exception as e:
-            logger.error(f"Error getting user stats for {chat_id}: {e}")
-            text = "An error occurred while fetching your stats."
-            self.bot.send_message(chat_id=chat_id, text=text)
-
-
-class FullVersionHandler(BaseCallbackHandler):
-    """Legacy 💎 Полная версия button — now routes to the same plan
-    menu as /buy. Kept so old menu messages with this callback don't
-    silently break for users who scroll up.
-    """
-
-    CALLBACK_DATA = 'full'
-
-    def can_handle(self, callback_data: str) -> bool:
-        return callback_data == self.CALLBACK_DATA
-
-    def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
-        from bot.handlers.payments import PaymentHandler
-        PaymentHandler(self.bot, self.db, self.config)._show_plan_menu(str(chat_id))
+        # Through XUIService, not a raw XUIDatabase: on the entry node there
+        # is no local x-ui.db (API-only mode), and a raw connect used to
+        # fabricate an empty stub file there.
+        xui = user_status.bot_xui(self.bot)
+        if xui is None:
+            from bot.services.xui_service import XUIService
+            xui = XUIService(self.config)
+        traffic = user_status.read_traffic(xui, user.email)
+        if traffic:
+            text = user_status.stats_text(user, traffic, self.config, lang)
+        else:
+            text = ("Could not read the traffic right now — try again in a minute."
+                    if lang == 'en' else
+                    "Не удалось получить трафик — попробуй через минуту.")
+        self.bot.send_message(chat_id=chat_id, text=text, parse_mode='HTML')
 
 
 class LanguageSetHandler(BaseCallbackHandler):
@@ -2044,14 +2004,9 @@ class EmailPromptHandler(BaseCallbackHandler):
         with the address and it was lost in the "I don't understand"
         fallback (ziriki, 2026-07-25).
         """
-        import time as _time
-        from bot.handlers.messages import PENDING_EMAIL, PENDING_SITE
-
         user = self.db.get_user(chat_id)
         lang = user.lang if user else 'ru'
-        PENDING_EMAIL[chat_id] = _time.time()
-        # one prompt at a time: the next message answers the latest tap
-        PENDING_SITE.pop(chat_id, None)
+        arm_email_prompt(chat_id, 'add')
 
         if lang == 'en':
             text = (
@@ -2060,7 +2015,7 @@ class EmailPromptHandler(BaseCallbackHandler):
                 "• If your VPN gets blocked, we'll email you a backup key\n"
                 "• You can contact support via email if Telegram is blocked\n\n"
                 "👉 Just <b>reply to this message</b> with your email "
-                "(e.g. john@gmail.com) — or send /setemail your@email.com"
+                "(e.g. john@gmail.com) — we'll send a code to it"
             )
         else:
             text = (
@@ -2069,7 +2024,7 @@ class EmailPromptHandler(BaseCallbackHandler):
                 "• Если VPN заблокируют, мы пришлём резервный ключ на почту\n"
                 "• Сможешь связаться с поддержкой через email если Telegram недоступен\n\n"
                 "👉 Просто <b>отправь email ответным сообщением</b> "
-                "(например ivan@gmail.com) — или командой /setemail твой@email.com"
+                "(например ivan@gmail.com) — пришлём на него код подтверждения"
             )
 
         self.bot.send_message(
@@ -2078,3 +2033,69 @@ class EmailPromptHandler(BaseCallbackHandler):
             parse_mode='HTML'
         )
         logger.info(f"User {chat_id} requested email prompt (pending armed)")
+
+
+def arm_email_prompt(chat_id: str, purpose: str) -> None:
+    """The user's next message is their email (bot/handlers/messages.py);
+    one prompt at a time, so the latest tap wins."""
+    import time as _time
+    from bot.handlers.messages import (
+        EMAIL_PURPOSE, PENDING_EMAIL, PENDING_EMAIL_CODE, PENDING_SITE)
+    PENDING_EMAIL[chat_id] = _time.time()
+    EMAIL_PURPOSE[chat_id] = purpose
+    PENDING_EMAIL_CODE.pop(chat_id, None)
+    PENDING_SITE.pop(chat_id, None)
+
+
+class EmailLoginHandler(BaseCallbackHandler):
+    """«📧 Я регистрировался через почту» on the welcome screen: the address
+    is required, and a code mailed to it links the mail account here
+    (bot/services/email_link.py)."""
+
+    CALLBACK_DATA_EXACT = ['email_login']
+
+    def can_handle(self, callback_data: str) -> bool:
+        return callback_data in self.CALLBACK_DATA_EXACT
+
+    def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
+        user = self.db.get_user(chat_id)
+        en = (user.lang if user else 'ru') == 'en'
+        arm_email_prompt(chat_id, 'login')
+        text = ("📧 Send the email you registered with: we'll mail a code to it, "
+                "and your subscription comes here." if en else
+                "📧 Напишите почту, на которую вы регистрировались: пришлём на неё "
+                "код, и подписка перейдёт сюда.")
+        self.bot.send_message(chat_id=chat_id, text=text, reply_markup={
+            'inline_keyboard': [[{'text': '✖️ Cancel' if en else '✖️ Отмена',
+                                  'callback_data': 'email_cancel'}]]})
+
+
+class EmailCodeFlowHandler(BaseCallbackHandler):
+    """«🔁 Отправить ещё раз» and «✖️ Отмена» under the code letter."""
+
+    CALLBACK_DATA_EXACT = ['email_resend', 'email_cancel']
+
+    def can_handle(self, callback_data: str) -> bool:
+        return callback_data in self.CALLBACK_DATA_EXACT
+
+    def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
+        from bot.handlers.messages import (
+            EMAIL_PURPOSE, PENDING_EMAIL, PENDING_EMAIL_CODE, MessageHandler)
+        from bot.services import email_link
+        user = self.db.get_user(chat_id)
+        lang = user.lang if user else 'ru'
+        if kwargs.get('data') == 'email_cancel':
+            for pending in (PENDING_EMAIL, PENDING_EMAIL_CODE, EMAIL_PURPOSE):
+                pending.pop(chat_id, None)
+            self.bot.send_message(chat_id=chat_id, text=(
+                'Cancelled.' if lang == 'en' else 'Отменено.'))
+            return
+        email = email_link.pending_email(self.db, chat_id)
+        if not email:
+            arm_email_prompt(chat_id, EMAIL_PURPOSE.get(chat_id, 'add'))
+            self.bot.send_message(chat_id=chat_id, text=(
+                'Send your email once more.' if lang == 'en'
+                else 'Пришлите почту ещё раз.'))
+            return
+        MessageHandler(self.bot, self.db, self.config).send_email_code(
+            chat_id, email, lang)

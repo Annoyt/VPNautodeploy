@@ -6,7 +6,6 @@ from typing import Optional
 from bot.config import UserState
 from bot.handlers.base import BaseHandler
 from bot.services.notifications import NotificationService
-from bot.utils.helpers import format_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -204,7 +203,7 @@ class CommandHandler(BaseHandler):
 
     def handle_help(self, update: dict, chat_id: str) -> None:
         """Handle /help command.
-        
+
         Args:
             update: Telegram update object
             chat_id: User's chat ID
@@ -218,55 +217,47 @@ class CommandHandler(BaseHandler):
             # in sync via ADMIN_HELP_TEXT in admin/base.py.
             from bot.handlers.admin.base import ADMIN_HELP_TEXT
             help_text = ADMIN_HELP_TEXT
+        elif lang == 'en':
+            help_text = (
+                "📖 <b>Commands</b>\n\n"
+                "/start - the menu: your plan, key, purchase\n"
+                "/mykey - your key and how to add it to the app\n"
+                "/buy - buy or renew a subscription (all protocols, "
+                "RU zone for trips abroad)\n"
+                "/sos - not working? The emergency subscription and what works now\n"
+                "/kit - offline kit: the profile as a file (save it in advance)\n"
+                "/share - share your VPN with neighbours over Wi-Fi\n"
+                "/stats - your traffic\n"
+                "/setemail - the email for a backup key\n\n"
+                "A question? Just write here: we answer in this chat."
+            )
         else:
-            if lang == 'ru':
-                help_text = (
-                    "📖 <b>Доступные команды</b>\n\n"
-                    "/start - Запустить бота и запросить доступ\n"
-                    "/help - Показать эту справку\n"
-                    "/stats - Показать статистику\n"
-                    "/mykey - Получить subscription URL (=/sub)\n"
-                    "/sub - Subscription URL (один линк = весь каскад)\n"
-                    "/buy - Купить подписку (все протоколы, "
-                    "RU-зона для поездок за границу)\n"
-                    "/raw - Raw-ключи для legacy-клиентов (CDN-only)\n"
-                    "/sos - Не подключается? Аварийная подписка и что сейчас работает\n"
-                    "/kit - Офлайн-комплект: профиль файлом (сохрани заранее)\n"
-                    "/share - Раздать VPN соседям по Wi-Fi\n\n"
-                    "Нужна помощь? Используйте кнопку поддержки в меню."
-                )
-            else:
-                help_text = (
-                    "📖 <b>Available Commands</b>\n\n"
-                    "/start - Start bot and request demo\n"
-                    "/help - Show this help\n"
-                    "/stats - Show your statistics\n"
-                    "/mykey - Get subscription URL (=/sub)\n"
-                    "/sub - Subscription URL (one link = full cascade)\n"
-                    "/buy - Buy a subscription (all protocols, "
-                    "RU zone for trips abroad)\n"
-                    "/raw - Raw keys for legacy clients (CDN-only)\n"
-                    "/sos - Not connecting? Emergency subscription + what works now\n"
-                    "/kit - Offline kit: the profile as a file (save it in advance)\n"
-                    "/share - Share your VPN with neighbours over Wi-Fi\n\n"
-                    "Need help? Use the support button in the menu."
-                )
-        
+            help_text = (
+                "📖 <b>Команды</b>\n\n"
+                "/start - меню: тариф, ключ, покупка\n"
+                "/mykey - твой ключ и как добавить его в приложение\n"
+                "/buy - купить или продлить подписку (все протоколы, "
+                "RU-зона для поездок за границу)\n"
+                "/sos - не работает? Аварийная подписка и что работает сейчас\n"
+                "/kit - офлайн-комплект: профиль файлом (сохрани заранее)\n"
+                "/share - раздать VPN соседям по Wi-Fi\n"
+                "/stats - твой трафик\n"
+                "/setemail - почта для резервного ключа\n\n"
+                "Вопрос — просто напиши сюда, ответим в этом чате."
+            )
+
         self.bot.send_message(
             chat_id=chat_id,
             text=help_text,
             parse_mode='HTML'
         )
-        
+
         logger.info(f"Handled /help for user {chat_id}")
-    
+
     def handle_stats(self, update: dict, chat_id: str) -> None:
-        """Handle /stats command.
-        
-        Args:
-            update: Telegram update object
-            chat_id: User's chat ID
-        """
+        """Handle /stats command: system stats for an admin, the user's
+        traffic screen otherwise (the «📊 Статистика» button's own text,
+        StatsRequestHandler)."""
         user_id = self._command_user_id(update) or chat_id
         if self._is_admin(user_id, chat_id):
             # Admin sees system stats
@@ -274,60 +265,11 @@ class CommandHandler(BaseHandler):
             notifier = NotificationService(self.bot, self.db, self.config)
             notifier.notify_stats(chat_id, stats, is_admin=True)
         else:
-            # User sees personal stats
-            user = self.db.get_user(chat_id)
-            if not user or not user.email:
-                text = "❌ Your user profile is incomplete or not found."
-                self.bot.send_message(chat_id=chat_id, text=text)
-                return
+            from bot.handlers.callbacks.user import StatsRequestHandler
+            StatsRequestHandler(self.bot, self.db, self.config)._send_stats(chat_id)
 
-            try:
-                # Through XUIService, not a raw XUIDatabase: on the entry
-                # node there is no local x-ui.db (API-only mode), and a
-                # raw connect used to fabricate an empty stub file there.
-                xui = None
-                if getattr(self.bot, 'services', None):
-                    xui = self.bot.services.get('xui')
-                if xui is None:
-                    from bot.services.xui_service import XUIService
-                    xui = XUIService(self.config)
-                traffic = xui.get_client_traffic_sync(user.email)
-
-                if traffic:
-                    from bot.services.demo_tiers import demo_traffic_gb, stats_footer
-                    used_traffic_bytes = (
-                        traffic.get('upload', 0) + traffic.get('download', 0)
-                    )
-                    # Real per-client quota from the panel; only fall
-                    # back to the demo default when the panel has none.
-                    total_limit_bytes = traffic.get('total') or (
-                        demo_traffic_gb(self.config, in_app=False) * 1024 * 1024 * 1024
-                    )
-
-                    percentage = 0
-                    if total_limit_bytes > 0:
-                        percentage = (used_traffic_bytes / total_limit_bytes) * 100
-
-                    text = (
-                        f"📊 <b>Your Traffic Stats</b>\n\n"
-                        f"⬆️ Upload: {format_bytes(traffic.get('upload', 0))}\n"
-                        f"⬇️ Download: {format_bytes(traffic.get('download', 0))}\n"
-                        f"📈 Total Used: {format_bytes(used_traffic_bytes)} / {format_bytes(total_limit_bytes)}\n"
-                        f"({percentage:.2f}%)"
-                    )
-                    text += "\n\n" + stats_footer(user, self.config, total_limit_bytes)
-                else:
-                    text = "Could not retrieve traffic statistics for your account."
-
-                self.bot.send_message(chat_id=chat_id, text=text, parse_mode='HTML')
-
-            except Exception as e:
-                logger.error(f"Error getting user stats for {chat_id}: {e}")
-                text = "An error occurred while fetching your stats."
-                self.bot.send_message(chat_id=chat_id, text=text)
-        
         logger.info(f"Handled /stats for user {chat_id}")
-    
+
     def handle_admin(self, update: dict, chat_id: str) -> None:
         """Handle /admin command — open admin dashboard.
 
@@ -401,210 +343,55 @@ class CommandHandler(BaseHandler):
     _MYKEY_ALLOWED_STATUSES = frozenset({"demo", "paid", "support_topic"})
 
     def handle_mykey(self, update: dict, chat_id: str) -> None:
-        """Handle /mykey command — alias for /sub since the round-robin
-        migration. One subscription URL is *the* key; the client picks
-        the live outbound on its own via urltest. No more Y/N prompt
-        because there's nothing to rotate from the user's side.
-        Legacy clients that can't read sing-box subscriptions still
-        have /raw.
-        """
+        """Handle /mykey — the key card, the same one «🔑 Мой ключ» sends
+        (AGENTS.md §72). One subscription URL is *the* key; the client
+        picks the live outbound on its own."""
         self.handle_sub(update, chat_id)
 
     def handle_sub(self, update: dict, chat_id: str) -> None:
-        """Handle /sub command — DM the user their subscription URL.
-
-        Subscription URL bundles all of the user's cascade outbounds
-        as one config that the client refreshes on a schedule. Lets us
-        rotate IPs/paths without forcing every user to re-import a
-        key. ECH is set on each outbound so the user doesn't have to
-        flip the global Hiddify toggle.
-        """
-        from bot.handlers.callbacks.user import (
-            clash_mi_text, client_choice_text, client_download_row,
-        )
-        from bot.services.subscription import SubscriptionService
+        """Handle /sub (and /mykey): the key card, ``build_key_delivery_message``
+        — one app per device, all reading the Clash profile. Unlike «🔑 Мой
+        ключ» it does not ask the panel whether the key is still there."""
+        from bot.handlers.callbacks.user import build_key_delivery_message
 
         user = self.db.get_user(chat_id)
         if not user or not user.uuid or user.status not in self._MYKEY_ALLOWED_STATUSES:
-            if user and user.lang == 'ru':
-                text = "❌ У вас еще нет активного VPN ключа.\nИспользуйте /start для запроса доступа."
-            else:
+            if user and user.lang == 'en':
                 text = "❌ You don't have an active VPN key yet.\nUse /start to request demo access."
+            else:
+                text = "❌ У вас еще нет активного VPN ключа.\nИспользуйте /start для запроса доступа."
             self.bot.send_message(chat_id=chat_id, text=text)
             return
 
-        sub = SubscriptionService(self.config)
-        url = sub.build_subscription_url(user)
-        if not url:
+        text, keyboard = build_key_delivery_message(user, self.config, db=self.db)
+        if text is None:
             self.bot.send_message(
                 chat_id=chat_id,
-                text="⚠️ Subscription URL временно недоступен. Используйте /mykey.",
+                text=("⚠️ The subscription link is unavailable right now. Try again later."
+                      if user.lang == 'en' else
+                      "⚠️ Ссылка на подписку сейчас недоступна. Попробуй позже."),
             )
             logger.warning(f"/sub: no public URL (SUB_PUBLIC_URL / WEBAPP_URL), cannot build URL for {chat_id}")
             return
-
-        # iPhone: Clash Mi only, with the Clash profile (AGENTS.md §69).
-        is_ios = (getattr(user, 'platform', None) or '') == 'ios'
-        from bot.services.neko_client import clash_mi_button_row
-        clash_mi_row = clash_mi_button_row(self.config, user) if is_ios else None
-
-        # Platform quick-switch: user may have changed devices since
-        # onboarding. One tap re-renders the key in the right format.
-        plat_keyboard = {'inline_keyboard': [[
-            {'text': '🍎 iPhone', 'callback_data': 'setplat:ios'},
-            {'text': '📱 Android', 'callback_data': 'setplat:android'},
-            {'text': '💻 ПК', 'callback_data': 'setplat:windows'},
-        ]]}
-        # Paid users only (bot/services/ru_exit.py).
-        from bot.services.ru_exit import ru_zone_button_row
-        ru_row = ru_zone_button_row(self.db, user)
-        if ru_row:
-            plat_keyboard['inline_keyboard'].append(ru_row)
-
-        if is_ios and user.lang != 'en':
-            text = (
-                "🔗 <b>Твоя подписка для iPhone</b>\n\n"
-                + clash_mi_text(url, 'ru', with_button=bool(clash_mi_row))
-                + "\n\nОдна подписка = весь каскад протоколов. Когда мы "
-                "меняем сервера, приложение само подтягивает свежее."
-            )
-        elif is_ios:
-            text = (
-                "🔗 <b>Your iPhone subscription</b>\n\n"
-                + clash_mi_text(url, 'en', with_button=bool(clash_mi_row))
-                + "\n\nOne subscription = the whole cascade. When we rotate "
-                "servers the app picks it up automatically."
-            )
-        elif user.lang == 'ru':
-            text = (
-                "🔗 <b>Твоя подписка</b>\n\n"
-                + client_choice_text(url, 'ru')
-                + "\n\nОдна подписка = весь каскад протоколов. Когда мы "
-                "меняем сервера, клиент сам подтягивает свежее каждые 6 часов."
-            )
-        else:
-            text = (
-                "🔗 <b>Your subscription</b>\n\n"
-                + client_choice_text(url, 'en')
-                + "\n\nOne subscription = the whole cascade. When we rotate "
-                "servers the client picks it up automatically every 6 hours."
-            )
-        if (getattr(user, 'status', '') or '') == 'demo':
-            from bot.services.demo_tiers import demo_terms
-            text += "\n\n" + demo_terms(
-                self.config, 'en' if user.lang == 'en' else 'ru', ios=is_ios)
-        if clash_mi_row:
-            plat_keyboard['inline_keyboard'].insert(0, clash_mi_row)
-        elif not is_ios:
-            plat_keyboard['inline_keyboard'].insert(0, client_download_row())
-        # NekoVPN testers: add the subscription to the app in one tap.
-        from bot.services.neko_client import open_button_row
-        neko_row = open_button_row(self.db, self.config, user)
-        if neko_row:
-            plat_keyboard['inline_keyboard'].insert(0, neko_row)
         self.bot.send_message(
             chat_id=chat_id, text=text, parse_mode='HTML',
-            reply_markup=plat_keyboard,
+            reply_markup=keyboard, disable_web_page_preview=True,
         )
         logger.info(f"Sent /sub URL to {chat_id}")
 
-    # CDN/stealth-only protocols safe to expose as raw URLs. Reality
-    # and Hy2 are deliberately excluded — their raw URLs embed the
-    # entry IP / hostname, so a screenshot or chat-leak hands the
-    # infra address to anyone who sees it. They live exclusively
-    # inside the encrypted subscription JSON.
-    _RAW_PROTOCOLS = ('stls', 'ws')   # xhttp retired 2026-08-19: zero clients ever used it
-
     def handle_raw(self, update: dict, chat_id: str) -> None:
-        """Handle /raw command — opt-in fallback for clients that
-        can't read sing-box subscription JSON (some old v2rayN
-        variants, manual setups). Emits only the CDN-fronted and
-        stealth-fronted protocols whose URLs don't leak our entry
-        infrastructure. Reality / Hy2 are subscription-only.
-        """
-        from bot.services.vpn import VPNService
-        from bot.handlers.callbacks.user import MyKeyAnswerHandler
-
+        """Handle /raw: raw single-protocol keys are no longer handed out
+        (AGENTS.md §72) — every app we name reads the subscription. A short
+        note, then the key card."""
         user = self.db.get_user(chat_id)
-        if not user or not user.uuid or user.status not in self._MYKEY_ALLOWED_STATUSES:
-            if user and user.lang == 'ru':
-                text = "❌ У вас еще нет активного VPN ключа.\nИспользуйте /start для запроса доступа."
-            else:
-                text = "❌ You don't have an active VPN key yet.\nUse /start to request demo access."
-            self.bot.send_message(chat_id=chat_id, text=text)
-            return
-
-        vpn = VPNService(self.config)
-        method_map = MyKeyAnswerHandler.PROTOCOL_METHOD_MAP
-        labels_ru = NotificationService.PROTOCOL_LABELS_RU
-        labels_en = NotificationService.PROTOCOL_LABELS_EN
-        labels = labels_en if user.lang == 'en' else labels_ru
-        lines = []
-        for proto in self._RAW_PROTOCOLS:
-            method_name = method_map.get(proto)
-            if not method_name:
-                continue
-            link = getattr(vpn, method_name)(user.uuid, user.email)
-            if not link:
-                continue
-            title = (labels.get(proto) or (proto, ''))[0]
-            lines.append(f"<b>{title}</b>\n<code>{link}</code>")
-        if not lines:
-            text = ("⚠️ Сейчас raw-ключи недоступны. Используй /sub."
-                    if user.lang == 'ru' else
-                    "⚠️ Raw keys unavailable right now. Use /sub.")
-            self.bot.send_message(chat_id=chat_id, text=text)
-            return
-
-        header_ru = (
-            "📦 <b>Raw-ключи для legacy-клиентов</b>\n\n"
-            "Только CDN/stealth-протоколы — направление "
-            "через нашу инфраструктуру здесь скрыто. Reality и Hysteria2 "
-            "выдаются только через /sub (там они зашифрованы внутри JSON и "
-            "никому не светятся).\n\n"
-            "Рекомендуем всё-таки /sub — там урлтест автоматически "
-            "переключается между протоколами когда что-то падает."
-        )
-        header_en = (
-            "📦 <b>Raw keys for legacy clients</b>\n\n"
-            "CDN/stealth protocols only — these don't reveal our entry "
-            "infra in the URL. Reality and Hysteria2 are subscription-only "
-            "(encrypted inside JSON, never exposed in chat).\n\n"
-            "We still recommend /sub — urltest there switches between "
-            "protocols when one goes down."
-        )
-        header = header_ru if user.lang == 'ru' else header_en
-        text = header + "\n\n" + "\n\n".join(lines)
-
-        # Happ / xray-core clients: the same subscription URL with
-        # ?format=links returns a share-links list that renders as
-        # separate servers in Happ / v2rayNG / Streisand.
-        from bot.services.subscription import SubscriptionService
-        sub_url = SubscriptionService(self.config).build_subscription_url(user)
-        if sub_url:
-            happ_ru = (
-                "📱 <b>Для v2rayNG / Streisand:</b> добавь как подписку эту "
-                "ссылку (каждый протокол появится отдельным сервером):\n"
-                f"<code>{sub_url}?format=links</code>"
-            )
-            happ_en = (
-                "📱 <b>For v2rayNG / Streisand:</b> add this as a subscription "
-                "(each protocol shows up as a separate server):\n"
-                f"<code>{sub_url}?format=links</code>"
-            )
-            text += "\n\n" + (happ_ru if user.lang == 'ru' else happ_en)
-        # Same failure-report button so legacy users have the same
-        # escalation path as subscription users.
-        btn_label = ("🆘 Не подключается? Сообщить" if user.lang == 'ru'
-                     else "🆘 Not connecting? Report it")
-        keyboard = {'inline_keyboard': [[
-            {'text': btn_label, 'callback_data': 'report_failure'}
-        ]]}
-        self.bot.send_message(
-            chat_id=chat_id, text=text, parse_mode='HTML',
-            reply_markup=keyboard,
-        )
-        logger.info(f"Sent /raw ({len(lines)} protos) to {chat_id}")
+        en = (getattr(user, 'lang', None) == 'en') if user else False
+        self.bot.send_message(chat_id=chat_id, text=(
+            "Raw single-protocol keys are no longer issued: the subscription "
+            "below carries every protocol and switches between them itself."
+            if en else
+            "Сырые ключи одного протокола больше не выдаём: подписка ниже "
+            "несёт все протоколы и сама переключается между ними."))
+        self.handle_sub(update, chat_id)
 
     def handle_setemail(self, update: dict, chat_id: str) -> None:
         """Handle /setemail command - save user's email for fallback contact."""

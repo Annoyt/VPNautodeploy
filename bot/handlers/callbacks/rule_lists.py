@@ -1,4 +1,4 @@
-"""«📝 Другой сайт» — a user's "this site does not open" becomes a rule
+"""«🌐 Не открывается сайт» — a user's "this site does not open" becomes a rule
 (IMPROVEMENT_PLAN E2 + E9, storage in ``bot/services/rule_lists.py``).
 
   user taps 📝 in the 🆘 picker  → ReportSiteHandler arms PENDING_SITE
@@ -33,8 +33,8 @@ MAX_DOMAINS_PER_MESSAGE = 3
 
 
 def site_button(lang: str) -> dict:
-    """The «📝 Другой сайт» row of the 🆘 picker."""
-    text = '📝 Другой сайт' if lang == 'ru' else '📝 Another website'
+    """The «🌐 Не открывается сайт» row of the 🆘 picker."""
+    text = '🌐 A website does not open' if lang == 'en' else '🌐 Не открывается сайт'
     return {'text': text, 'callback_data': REPORT_SITE_CALLBACK}
 
 
@@ -185,7 +185,7 @@ class SiteReportFlow:
 
 
 class ReportSiteHandler(BaseCallbackHandler):
-    """«📝 Другой сайт» in the 🆘 picker: ask for the address and arm
+    """«🌐 Не открывается сайт» in the 🆘 picker: ask for the address and arm
     the pending prompt (keyed by the PRESSER — in a group chat_id is
     the group). Only key holders: a crafted callback must not let an
     outsider feed the queue."""
@@ -194,7 +194,8 @@ class ReportSiteHandler(BaseCallbackHandler):
         return callback_data == REPORT_SITE_CALLBACK
 
     def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
-        from bot.handlers.messages import PENDING_EMAIL, PENDING_SITE
+        from bot.handlers.messages import (
+            EMAIL_PURPOSE, PENDING_EMAIL, PENDING_EMAIL_CODE, PENDING_SITE)
         presser = str(user_id or chat_id)
         user = self.db.get_user(presser) or self.db.get_user(chat_id)
         lang = _lang(user)
@@ -207,7 +208,8 @@ class ReportSiteHandler(BaseCallbackHandler):
             return
         PENDING_SITE[presser] = time.time()
         # one prompt at a time: the next message answers the latest tap
-        PENDING_EMAIL.pop(presser, None)
+        for pending in (PENDING_EMAIL, PENDING_EMAIL_CODE, EMAIL_PURPOSE):
+            pending.pop(presser, None)
         text = ("📝 <b>Какой сайт не открывается?</b>\n\n"
                 "Пришли адрес ответным сообщением — например <code>rutracker.org</code> "
                 "или ссылку. Проверим и, если сайт заблокирован, пустим его через VPN."

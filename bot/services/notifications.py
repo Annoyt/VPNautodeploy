@@ -1,5 +1,6 @@
 """Notification Service - User and admin notifications"""
 
+import html
 import asyncio
 import logging
 from datetime import datetime
@@ -17,7 +18,7 @@ try:
 except ImportError:
     SCHEDULER_AVAILABLE = False
 
-from bot.config import Platform, MESSAGES
+from bot.config import MESSAGES
 from bot.utils.user_label import user_label
 
 logger = logging.getLogger(__name__)
@@ -84,31 +85,21 @@ class NotificationService:
     # ========== User Notifications ==========
     
     def notify_welcome(self, chat_id: str, lang: str = 'ru') -> bool:
-        """Send welcome message to new user."""
-        text = MESSAGES[lang]['welcome']
-        btn_support = '💬 Поддержка' if lang == 'ru' else '💬 Support'
-        keyboard = {
-            'inline_keyboard': [
-                [{
-                    'text': '🎁 Запросить демо' if lang == 'ru' else '🎁 Request Demo',
-                    'callback_data': 'request_demo',
-                }],
-                [{'text': btn_support, 'callback_data': 'support'}],
-            ]
-        }
-        
+        """/start for a new user: the device row is the demo request
+        (``request_demo:<platform>``), then the mail login and support."""
+        from bot.utils.keyboards import welcome_keyboard
         try:
             self.bot.send_message(
                 chat_id=chat_id,
-                text=text,
-                reply_markup=keyboard,
+                text=MESSAGES.get(lang, MESSAGES['ru'])['welcome'],
+                reply_markup=welcome_keyboard(lang),
                 parse_mode='HTML'
             )
             return True
         except Exception as e:
             logger.error(f"Failed to send welcome: {e}")
             return False
-    
+
     def notify_pending(self, chat_id: str, lang: str = 'ru') -> bool:
         """Notify user their request is pending."""
         texts = {
@@ -125,42 +116,50 @@ class NotificationService:
             return False
     
     def notify_main_menu(self, chat_id: str, lang: str = 'ru', user=None) -> bool:
-        """Show main menu to active users. With ``user`` a paid user also
-        gets the "🇷🇺 RU-zone" button (bot/services/ru_exit.py)."""
-        texts = {
-            'ru': '👋 Главное меню NekoVPN\n\nВыберите действие:',
-            'en': '👋 NekoVPN Main Menu\n\nChoose an action:'
-        }
-        text = texts.get(lang, texts['ru'])
-        btn_stats = {'ru': '📊 Статистика', 'en': '📊 Statistics'}
-        btn_my_key = {'ru': '🔑 Мой ключ', 'en': '🔑 My Key'}
-        btn_support = {'ru': '💬 Поддержка', 'en': '💬 Support'}
-        btn_buy = {'ru': '💳 Купить подписку', 'en': '💳 Buy subscription'}
+        """The key holder's menu (AGENTS.md §72): the plan, its date and the
+        traffic in the text (bot/services/user_status.py), then «🔑 Мой
+        ключ · 💳 Купить» («Продлить» for a payer) and, for a payer, «🇷🇺
+        RU-зона». No «🆘 Не работает» and no «💬 Поддержка» (the owner,
+        2026-12-01): the failure report is the NekoVPN app's SOS button
+        (§41) and /sos; any message to the bot reaches support, and the
+        menu's last line says so."""
+        from bot.services import user_status
+        if user is None:
+            user = self.db.get_user(chat_id)
+        en = lang == 'en'
+        lines = ['👋 <b>NekoVPN</b>']
+        if user is not None:
+            traffic = user_status.read_traffic(
+                user_status.bot_xui(self.bot), getattr(user, 'email', None))
+            lines += user_status.menu_status_lines(user, traffic, lang)
+        lines += ['', "💬 A question? Just write here." if en else
+                  "💬 Вопрос — просто напиши сюда."]
+        payer = user is not None and user_status.is_payer(user)
+        buy = (('💳 Renew' if en else '💳 Продлить') if payer
+               else ('💳 Buy' if en else '💳 Купить'))
         keyboard = {
             'inline_keyboard': [
-                [{'text': btn_stats.get(lang, btn_stats['ru']), 'callback_data': 'stats'},
-                 {'text': btn_my_key.get(lang, btn_my_key['ru']), 'callback_data': 'my_key'}],
-                [{'text': btn_buy.get(lang, btn_buy['ru']), 'callback_data': 'buy_menu'}],
-                [{'text': btn_support.get(lang, btn_support['ru']), 'callback_data': 'support'}]
+                [{'text': '🔑 My key' if en else '🔑 Мой ключ', 'callback_data': 'my_key'},
+                 {'text': buy, 'callback_data': 'buy_menu'}],
             ]
         }
         if user is not None:
             from bot.services.ru_exit import ru_zone_button_row
             ru_row = ru_zone_button_row(self.db, user)
             if ru_row:
-                keyboard['inline_keyboard'].insert(1, ru_row)
-        
+                keyboard['inline_keyboard'].append(ru_row)
         try:
             self.bot.send_message(
                 chat_id=chat_id,
-                text=text,
-                reply_markup=keyboard
+                text='\n'.join(lines),
+                reply_markup=keyboard,
+                parse_mode='HTML',
             )
             return True
         except Exception as e:
             logger.error(f"Failed to send main menu: {e}")
             return False
-    
+
     def notify_approved_admin_migration(self, user, admin_id: str) -> bool:
         """Notify USERS topic about approved user (admin migration notification)."""
         if not self.config.FORUM_ENABLED:
@@ -187,60 +186,25 @@ class NotificationService:
             return False
     
     def notify_approved(self, chat_id: str, lang: str = 'ru') -> bool:
-        """Notify user their request was approved."""
+        """An approved user who has not named a device yet: the key comes
+        right after the tap (``platform:<p>``, PlatformSelectHandler)."""
+        from bot.utils.keyboards import platform_keyboard
         texts = {
-            'ru': '✅ Ваша заявка одобрена!\n\nВыберите платформу.\nЕсли что-то непонятно — напишите в поддержку.',
-            'en': '✅ Your request has been approved!\n\nSelect your platform.\nIf anything is unclear — message support.'
+            'ru': '✅ Ваша заявка одобрена!\n\nНа чём будешь пользоваться VPN? Ключ придёт сразу.',
+            'en': '✅ Your request has been approved!\n\nWhich device will you use the VPN on? '
+                  'The key comes right away.'
         }
-        text = texts.get(lang, texts['ru'])
-        btn_support = '💬 Поддержка' if lang == 'ru' else '💬 Support'
-        keyboard = {
-            'inline_keyboard': [
-                [{'text': '📱 Android', 'callback_data': 'platform:android'},
-                 {'text': '🍎 iOS', 'callback_data': 'platform:ios'}],
-                [{'text': '💻 Windows', 'callback_data': 'platform:windows'},
-                 {'text': '🐧 Linux', 'callback_data': 'platform:linux'}],
-                [{'text': btn_support, 'callback_data': 'support'}]
-            ]
-        }
-        
         try:
             self.bot.send_message(
                 chat_id=chat_id,
-                text=text,
-                reply_markup=keyboard
+                text=texts.get(lang, texts['ru']),
+                reply_markup=platform_keyboard(lang)
             )
             return True
         except Exception as e:
             logger.error(f"Failed to send approved: {e}")
             return False
-    
-    def notify_platform_selected(self, chat_id: str, platform: Platform, lang: str = 'ru') -> bool:
-        """Notify user about platform selection."""
-        platform_name = platform.name if hasattr(platform, 'name') else str(platform)
-        texts = {
-            'ru': f"📱 Платформа: {platform_name}\n\nНажмите кнопку ниже для получения ключа:",
-            'en': f"📱 Platform: {platform_name}\n\nTap the button below to get your key:"
-        }
-        text = texts.get(lang, texts['ru'])
-        keyboard = {
-            'inline_keyboard': [[{
-                'text': '🔑 Получить ключ',
-                'callback_data': 'generate_key'
-            }]]
-        }
-        
-        try:
-            self.bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                reply_markup=keyboard
-            )
-            return True
-        except Exception as e:
-            logger.error(f"Failed to send platform selected: {e}")
-            return False
-    
+
     # Labels are keyed by the short protocol name (stls/ws/hy2/reality),
     # not by cascade index, because the index meaning changes whenever
     # the operator reorders the cascade in the dashboard. The position
@@ -282,146 +246,6 @@ class NotificationService:
     # be retired in a later UI cleanup pass).
     TEXT_OVERRIDES_KEY = 'key_message_texts'
 
-    def notify_key_generated(
-        self, chat_id: str, key: str, lang: str = 'ru',
-        hy2_link: Optional[str] = None,
-        ws_link: Optional[str] = None,
-        stls_link: Optional[str] = None,
-    ) -> bool:
-        """Send primary VLESS+Reality link with a cascading-fallback button.
-
-        Only the primary link goes out here. ``hy2_link`` and ``ws_link``
-        are kept as parameters so the caller's API stays the same, but
-        they're used only to decide which alt-protocol button to attach.
-        TryAltProtocolHandler regenerates the next protocol on demand
-        when the user taps the button. Order: Reality → Hy2 → WS → support.
-        """
-        if lang == 'en':
-            text = (
-                f"🔑 <b>Your VPN key:</b>\n\n<code>{key}</code>\n\n"
-                f"Import into <a href=\"https://hiddify.com/\">Hiddify</a> "
-                f"and connect.\n\n"
-                f"If it doesn't connect — tap the button below to try a "
-                f"different protocol."
-            )
-            btn_hy2 = "❌ Doesn't connect? Try UDP backup →"
-            btn_ws = "❌ Doesn't connect? Try CDN backup →"
-            btn_stls = "❌ Doesn't connect? Try ShadowTLS →"
-        else:
-            text = (
-                f"🔑 <b>Ваш VPN ключ:</b>\n\n<code>{key}</code>\n\n"
-                f"Импортируйте в <a href=\"https://hiddify.com/\">Hiddify</a> "
-                f"и подключитесь.\n\n"
-                f"Если не подключается — нажмите кнопку ниже, "
-                f"попробуем другой способ обхода."
-            )
-            btn_hy2 = "❌ Не подключается? Резервный (UDP) →"
-            btn_ws = "❌ Не подключается? Резервный (CDN) →"
-            btn_stls = "❌ Не подключается? ShadowTLS →"
-
-        keyboard = None
-        if hy2_link:
-            keyboard = {'inline_keyboard': [[
-                {'text': btn_hy2, 'callback_data': 'try_alt:hy2'}
-            ]]}
-        elif ws_link:
-            keyboard = {'inline_keyboard': [[
-                {'text': btn_ws, 'callback_data': 'try_alt:ws'}
-            ]]}
-        elif stls_link:
-            keyboard = {'inline_keyboard': [[
-                {'text': btn_stls, 'callback_data': 'try_alt:stls'}
-            ]]}
-        try:
-            self.bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                parse_mode='HTML',
-                reply_markup=keyboard,
-            )
-            return True
-        except Exception as e:
-            logger.error(f"Failed to send key: {e}")
-            return False
-
-    def notify_alt_protocol(
-        self, chat_id: str, link: str, protocol: str,
-        next_protocol: Optional[str] = None, lang: str = 'ru',
-    ) -> bool:
-        """Send an alternative-protocol link with next-step button.
-
-        ``protocol`` is the label of the link being sent ('hy2' or 'ws');
-        ``next_protocol``, when set, attaches a "try the next one" button.
-        When None, the message ends with a hint to contact support.
-        """
-        if protocol == 'hy2':
-            head_ru = ("🛟 <b>Резервный способ #1 — Hysteria2 (UDP):</b>\n\n"
-                       "Этот вариант идёт через UDP — обычно проходит там, "
-                       "где TCP-VPN режут.")
-            head_en = ("🛟 <b>Backup #1 — Hysteria2 (UDP):</b>\n\n"
-                       "This one runs over UDP — usually slips through "
-                       "where TCP VPNs get throttled.")
-        elif protocol == 'ws':
-            head_ru = ("🌐 <b>Резервный способ #2 — через CDN (Cloudflare):</b>\n\n"
-                       "Трафик идёт через сервера Cloudflare. Самый медленный, "
-                       "но переживает почти любой DPI.")
-            head_en = ("🌐 <b>Backup #2 — via CDN (Cloudflare):</b>\n\n"
-                       "Traffic routes through Cloudflare. Slowest of the "
-                       "three but survives almost any DPI.")
-        else:  # 'stls'
-            head_ru = ("🛡 <b>Резервный способ #3 — ShadowTLS:</b>\n\n"
-                       "Трафик неотличим от обычного HTTPS к microsoft.com. "
-                       "Это последний рубеж — если этот не работает, "
-                       "блокировка идёт самим Microsoft (вряд ли).")
-            head_en = ("🛡 <b>Backup #3 — ShadowTLS:</b>\n\n"
-                       "Traffic is indistinguishable from regular HTTPS to "
-                       "microsoft.com. Last line of defense — if this fails, "
-                       "they'd have to block Microsoft itself.")
-
-        next_button_labels = {
-            'ws': ("❌ Still doesn't work? Try CDN →", "❌ Тоже не работает? CDN →"),
-            'stls': ("❌ Still doesn't work? Try ShadowTLS →", "❌ Тоже не работает? ShadowTLS →"),
-        }
-
-        if lang == 'en':
-            text = f"{head_en}\n\n<code>{link}</code>\n\n"
-            if next_protocol:
-                text += "Import into Hiddify, replace the previous key, and reconnect."
-                btn_text = next_button_labels.get(next_protocol, ("❌ Still doesn't work? Next →",))[0]
-            else:
-                text += (
-                    "Import into Hiddify, replace the previous key, and reconnect.\n\n"
-                    "If even this one fails — tap below to reach support."
-                )
-                btn_text = "💬 Contact support"
-        else:
-            text = f"{head_ru}\n\n<code>{link}</code>\n\n"
-            if next_protocol:
-                text += "Импортируйте в Hiddify вместо предыдущего и подключитесь."
-                btn_text = next_button_labels.get(next_protocol, ("", "❌ Тоже не работает? Следующий →"))[1]
-            else:
-                text += (
-                    "Импортируйте в Hiddify вместо предыдущего и подключитесь.\n\n"
-                    "Если и этот не работает — нажмите кнопку, чтобы написать в поддержку."
-                )
-                btn_text = "💬 Написать в поддержку"
-
-        cb = f"try_alt:{next_protocol}" if next_protocol else 'support'
-        keyboard = {'inline_keyboard': [[
-            {'text': btn_text, 'callback_data': cb}
-        ]]}
-        try:
-            self.bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                parse_mode='HTML',
-                reply_markup=keyboard,
-            )
-            return True
-        except Exception as e:
-            logger.error(f"Failed to send alt-protocol link: {e}")
-            return False
-    
     def notify_rejected(self, chat_id: str, reason: str = None, lang: str = 'ru') -> bool:
         """Notify user their request was rejected."""
         reason_text = reason if reason else 'Not specified'
@@ -517,6 +341,36 @@ class NotificationService:
             logger.error(f"Failed to notify admin: {e}")
             return None
     
+    def notify_email_link(self, user, email: str, result) -> Optional[int]:
+        """Tell the admin that a confirmed address merged a mail account
+        into Telegram, or needs a hand (bot/services/email_link.py)."""
+        who = f"{user_label(user)}\nID: <code>{user.chat_id}</code>"
+        source = f"<code>{html.escape(str(result.source or ''))}</code>"
+        if result.outcome == 'merged':
+            day = str(result.paid_until or '')
+            until = f"\nОплачено до: {day[8:10]}.{day[5:7]}.{day[0:4]}" if len(day) >= 10 else ''
+            text = (f"🔗 <b>Почта и Telegram объединены</b>\n\n{who}\n"
+                    f"Почта: {html.escape(email)}\nБыло: {source}{until}")
+        else:
+            text = (f"⚠️ <b>Свяжите вручную</b>\n\n{who}\nподтвердил почту "
+                    f"{html.escape(email)}, на которой уже есть подписка: {source}. "
+                    "Сам бот не объединяет, когда ключи есть у обоих.")
+        try:
+            if self.config.FORUM_ENABLED:
+                result_msg = self.bot.send_message_to_topic(
+                    chat_id=self.config.FORUM_GROUP_ID,
+                    text=text,
+                    message_thread_id=self.config.TOPIC_REQUESTS,
+                    parse_mode='HTML',
+                )
+            else:
+                result_msg = self.bot.send_message(
+                    chat_id=self.config.SUPER_ADMIN_ID, text=text, parse_mode='HTML')
+            return result_msg.get('message_id') if result_msg else None
+        except Exception as e:
+            logger.error(f"notify_email_link failed: {e}")
+            return None
+
     def notify_auto_approved(self, user) -> Optional[int]:
         """Lightweight admin notification for an auto-approved user.
 
@@ -613,7 +467,7 @@ class NotificationService:
                 }
                 self.bot.send_message_to_topic(
                     chat_id=self.config.FORUM_GROUP_ID,
-                    text=f"🆘 <b>Support Request</b>\nUser: {username}\nID: <code>{user.chat_id}</code>\n\n{issue_text}",
+                    text=f"🆘 <b>Support Request</b>\nUser: {username}\nID: <code>{user.chat_id}</code>\n\n{html.escape(issue_text or '')}",
                     message_thread_id=topic_id,
                     parse_mode='HTML',
                     reply_markup=ticket_kb,
@@ -622,7 +476,7 @@ class NotificationService:
             else:
                 result = self.bot.send_message(
                     chat_id=self.config.SUPER_ADMIN_ID,
-                    text=f"🆘 <b>Support Request</b>\nUser: {username}\nID: <code>{user.chat_id}</code>\n\n{issue_text}",
+                    text=f"🆘 <b>Support Request</b>\nUser: {username}\nID: <code>{user.chat_id}</code>\n\n{html.escape(issue_text or '')}",
                     parse_mode='HTML'
                 )
                 return result['message_id']
@@ -1623,23 +1477,23 @@ class NotificationService:
         # Texts
         'reminder_text_new_ru': (
             "👋 Привет! Кажется, ты не завершил оформление демо-доступа.\n\n"
-            "Нажми «🚀 Запросить демо» ниже, чтобы продолжить.\n"
-            "Если что-то непонятно — напиши в поддержку, поможем."
+            "Выбери ниже, на чём будешь пользоваться VPN, — это и есть заявка.\n"
+            "Если что-то непонятно — просто напиши сюда, поможем."
         ),
         'reminder_text_new_en': (
             "👋 Hi! Looks like you didn't finish requesting your demo.\n\n"
-            "Tap «🚀 Request demo» below to continue.\n"
-            "If anything is unclear — message support, we'll help."
+            "Pick your device below: that is the request.\n"
+            "If anything is unclear — just write here, we'll help."
         ),
         'reminder_text_platform_ru': (
             "👋 Привет! Ты ещё не выбрал платформу для своего VPN ключа.\n\n"
             "Выбери ниже — ключ создаётся автоматически.\n"
-            "Если что-то непонятно — напиши в поддержку."
+            "Если что-то непонятно — просто напиши сюда."
         ),
         'reminder_text_platform_en': (
             "👋 Hi! You haven't picked a platform for your VPN key yet.\n\n"
             "Choose below — the key is generated automatically.\n"
-            "If anything is unclear — message support."
+            "If anything is unclear — just write here."
         ),
     }
 
@@ -1772,32 +1626,24 @@ class NotificationService:
         return self.get_reminder_setting(f"{key_prefix}_{lang}")
 
     def _send_reminder_new(self, chat_id: str, lang: str) -> bool:
+        """The welcome's own keyboard: the device row is the demo request."""
+        from bot.utils.keyboards import welcome_keyboard
         text = self._reminder_text('reminder_text_new', lang)
-        btn_demo = {'ru': '🚀 Запросить демо', 'en': '🚀 Request demo'}
-        btn_support = {'ru': '💬 Поддержка', 'en': '💬 Support'}
-        kb = {'inline_keyboard': [
-            [{'text': btn_demo.get(lang, btn_demo['ru']), 'callback_data': 'request_demo'}],
-            [{'text': btn_support.get(lang, btn_support['ru']), 'callback_data': 'support'}],
-        ]}
         try:
-            self.bot.send_message(chat_id=chat_id, text=text, reply_markup=kb)
+            self.bot.send_message(chat_id=chat_id, text=text,
+                                  reply_markup=welcome_keyboard(lang))
             return True
         except Exception as e:
             logger.warning(f"reminder_new send failed for {chat_id}: {e}")
             return False
 
     def _send_reminder_platform(self, chat_id: str, lang: str) -> bool:
+        """The approval's device row: the key comes right after the tap."""
+        from bot.utils.keyboards import platform_keyboard
         text = self._reminder_text('reminder_text_platform', lang)
-        btn_support = {'ru': '💬 Поддержка', 'en': '💬 Support'}
-        kb = {'inline_keyboard': [
-            [{'text': '📱 Android', 'callback_data': 'platform:android'},
-             {'text': '🍎 iOS',     'callback_data': 'platform:ios'}],
-            [{'text': '💻 Windows', 'callback_data': 'platform:windows'},
-             {'text': '🐧 Linux',   'callback_data': 'platform:linux'}],
-            [{'text': btn_support.get(lang, btn_support['ru']), 'callback_data': 'support'}],
-        ]}
         try:
-            self.bot.send_message(chat_id=chat_id, text=text, reply_markup=kb)
+            self.bot.send_message(chat_id=chat_id, text=text,
+                                  reply_markup=platform_keyboard(lang))
             return True
         except Exception as e:
             logger.warning(f"reminder_platform send failed for {chat_id}: {e}")
