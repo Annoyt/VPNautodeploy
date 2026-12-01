@@ -32,6 +32,8 @@ def make_handler(user='default', history='default', topic_solved=SOLVED):
                     lang='ru', support_topic_id=TOPIC)
     db = MagicMock()
     db.get_user_by_topic_id.return_value = user
+    # read again after return_from_support (that wrote the status)
+    db.get_user.return_value = user
     if history == 'default':
         history = [
             {'timestamp': '2026-08-23T07:46:55', 'sender_type': 'user',
@@ -144,6 +146,16 @@ class TestHappyPath:
         handler.handle_close_ticket({}, TOPIC)
         assert f'Ticket closed for user 777 in topic {TOPIC}' in caplog.text
 
+    def test_history_text_is_escaped(self, sm):
+        # the user's words in an HTML post: a «<» made Telegram refuse it
+        history = [{'timestamp': '2026-08-23T07:46:55', 'sender_type': 'user',
+                    'message_text': 'скорость <1 Мбит & ютуб', 'has_media': 0,
+                    'message_id': 10}]
+        handler, bot, *_ = make_handler(history=history)
+        handler.handle_close_ticket({}, TOPIC)
+        [log] = [m['text'] for m in topic_sends(bot, SOLVED)]
+        assert '👤 User: скорость &lt;1 Мбит &amp; ютуб' in log
+
     def test_history_entry_without_text_stays_blank(self, sm):
         history = [{'timestamp': '2026-08-23T07:46:55', 'sender_type': 'user',
                     'message_text': None, 'has_media': 0, 'message_id': 10}]
@@ -165,8 +177,9 @@ class TestHappyPath:
         assert copy['message_thread_id'] == SOLVED
         assert copy['caption'] == f'#ticket_{TOPIC}'
 
-    RU_CLOSED = "✅ Ваш тикет закрыт. Если появятся новые вопросы — создайте новый тикет."
-    EN_CLOSED = "✅ Your ticket is closed. Open a new one if you have further questions."
+    # no «💬 Поддержка» button since 2026-12-01: any message opens a ticket
+    RU_CLOSED = "✅ Вопрос закрыт. Если появится новый — просто напиши сюда."
+    EN_CLOSED = "✅ Your question is closed. Have a new one? Just write here."
 
     def test_user_notified_in_russian(self, sm):
         handler, bot, *_ = make_handler()

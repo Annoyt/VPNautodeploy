@@ -88,19 +88,15 @@ class Bot:
         else:
             logger.warning(f"Failed to set Mini App menu button for chat {chat_id}")
 
-    # The "/" hint menu Telegram clients show. User-facing commands
-    # only — admin commands stay discoverable via /help in the forum.
+    # The "/" hint menu Telegram clients show: five commands (AGENTS.md §72).
+    # /sub, /stats, /kit, /share and /setemail keep working and are listed in
+    # /help; admin commands stay discoverable via /help in the forum.
     USER_COMMANDS = [
-        {'command': 'start', 'description': 'Запуск / доступ к VPN'},
-        {'command': 'mykey', 'description': 'Мой ключ (subscription URL)'},
-        {'command': 'sub', 'description': 'Subscription URL'},
-        {'command': 'stats', 'description': 'Мой трафик и квота'},
-        {'command': 'sos', 'description': 'Не подключается? Аварийный режим'},
-        {'command': 'kit', 'description': 'Офлайн-комплект: профиль файлом'},
-        {'command': 'share', 'description': 'Раздать VPN соседям по Wi-Fi'},
-        {'command': 'buy', 'description': 'Купить подписку'},
-        {'command': 'setemail', 'description': 'Почта для резервного ключа'},
-        {'command': 'help', 'description': 'Справка по командам'},
+        {'command': 'start', 'description': 'Меню: тариф и ключ'},
+        {'command': 'mykey', 'description': 'Мой ключ и как его добавить'},
+        {'command': 'buy', 'description': 'Купить или продлить подписку'},
+        {'command': 'sos', 'description': 'Не работает? Аварийная подписка'},
+        {'command': 'help', 'description': 'Все команды'},
     ]
 
     def start(self) -> None:

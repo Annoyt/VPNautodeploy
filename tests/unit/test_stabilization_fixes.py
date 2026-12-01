@@ -108,12 +108,11 @@ class TestNotifyApprovedLangDefault:
         db.get_user.return_value = target
 
         with patch('bot.handlers.admin.users.StateMachine'):
-            with patch('bot.handlers.admin.users.NotificationService') as mock_ns:
-                notifier = mock_ns.return_value
+            with patch('bot.handlers.callbacks.user.proceed_after_approval') as proceed:
                 handler.approve_user('admin', ['123'])
 
-                # Should call with 'ru' default, not None
-                notifier.notify_approved.assert_called_once_with('123', 'ru')
+                # Should pass 'ru' as the default, not None
+                proceed.assert_called_once_with(bot, db, config, '123', 'ru')
 
     def test_notify_payment_approved_with_none_lang(self):
         """Test that None lang defaults to 'ru' in payment approval."""

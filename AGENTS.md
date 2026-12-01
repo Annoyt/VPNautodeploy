@@ -114,6 +114,17 @@ Now:
 
 Tests: `tests/integration/test_user_save.py` (real sqlite: the repo's schema, prod's table as read, and other older shapes built by hand).
 
+### 6. Every process is drawn in docs/flows; a flow change starts there (2026-12-01)
+
+The owner's rule: the process diagrams are what we orient by, and future flow changes are proposed by redrawing them.
+
+- **Where.** `docs/flows/NN-*.md`, one file per process (index: `docs/flows/README.md`). Each file has mermaid diagrams, «Шаги и код» (`file` · `symbol` per step), «Как проверено» (tests per step) and «Пробелы в тестах».
+- **Order of work.**
+  1. Propose the change as an edit of the diagram and its tables; screens also on the ui-board.
+  2. The owner looks at the diagram.
+  3. Code, tests and the diagram change in one PR.
+- **The check.** `tests/unit/test_flow_docs.py` fails when a diagram names code or a test that does not exist, a step of the tables is not drawn, or a node of a flowchart has no row in «Шаги и код». Whether mermaid can draw it: mermaid-cli (README there).
+
 ---
 
 ## Testing Guidelines
@@ -164,8 +175,12 @@ Files with this mark: `test_database.py`, `test_security.py`, `test_state_machin
 | `bot/core/database.py` schema | `tests/integration/test_migration.py`, `tests/unit/test_database.py` |
 | `bot/core/repositories/user.py` `save()` / `SAVE_COLUMNS` | `tests/integration/test_user_save.py`, `tests/unit/test_repositories_user.py` |
 | `bot/services/netstat.py` (the D2 body, the `NekoToken` header, `netstat_events`), `handle_neko_netstat` in `bot/core/web_server.py`, `bot/utils/unlogged.py`, `bot/utils/request_body.py` | `tests/integration/test_neko_netstat.py`, `tests/integration/test_neko_app_sos.py` (the SOS report reads its body the same way); a change to D2 needs the app's sender (client plan C3) and `docs/NEKO6_PLAN.md`; a new table there needs `BOT_DB_LEFT_OUT` in `scripts/service_backup.py` (a test keeps them equal); §67 |
+| Any step a `docs/flows/NN-*.md` diagram names (its «Шаги и код» table) | that diagram: the steps, the code and the tests; `tests/unit/test_flow_docs.py` checks the references (§72, Key Patterns 6) |
+| The bot's screens: the key card (`build_key_delivery_message`), the welcome and the device row (`bot/utils/keyboards.py`), the menu (`notify_main_menu`, `bot/services/user_status.py`), the old «🆘 Не работает» picker, the «/» menu (`Bot.USER_COMMANDS`) | `tests/integration/test_bot_flow.py`, `tests/integration/test_clash_profile.py`, `tests/integration/test_ios_clash_mi.py`; the ui-board `bot-flow` when a screen changes; §72 |
+| Where a message to the bot goes (`MessageHandler.handle` in `bot/handlers/messages.py`: any private message is a question for support since 2026-12-01), the ticket's first post (`notify_new_support_ticket`), the close (`ForumHandler.handle_close_ticket`), who can be banned (`STATE_TRANSITIONS`) | `TestSupportByMessage` in `tests/integration/test_bot_flow.py`, `tests/unit/test_forum_close_ticket.py`, `tests/unit/test_state_machine.py`; `docs/flows/08-support-tickets.md` and `01-status-lifecycle.md`; §72 |
 | `/start app` (`CommandHandler._send_app_open`), `neko_client.open_page_url` / `open_button_label` | `tests/integration/test_start_app.py`, `tests/integration/test_neko_client.py`; the app's «Нужна подписка» link is `t.me/<bot>?start=app` (§67) |
-| What an iPhone user reads: `clash_mi_text` in `bot/handlers/callbacks/user.py`, `neko_client.CLASH_MI_URL` / `clash_mi_link` / `clash_mi_button_row`, the iPhone branches of `bot/services/sos.py` and `bot/services/email_service.py` | `tests/integration/test_ios_clash_mi.py` (no other app for iPhone), `scripts/ios_clash_mi_notify.py` and `tests/integration/test_ios_clash_mi_notify.py`; §69 |
+| `docs/data/preinstall_ru_apps.json` (a new yearly preinstall decree) | `bypass_apps` in `bot/neko/settings.source.json`, then `scripts/neko_settings.py sign` (`test_every_preinstall_app_stays_out_of_the_vpn` keeps every package in); §40 |
+| What an iPhone user reads: `clash_mi_text` in `bot/handlers/callbacks/user.py`, `neko_client.CLASH_MI_URL` / `clash_mi_link` / `clash_mi_button_label`, the key card's `connect_button_row` (§72), the iPhone branches of `bot/services/sos.py` and `bot/services/email_service.py` | `tests/integration/test_ios_clash_mi.py` (no other app for iPhone), `scripts/ios_clash_mi_notify.py` and `tests/integration/test_ios_clash_mi_notify.py`; §69 |
 | `bot/models/vpn_node.py` | All cluster tests using `VPNNode` |
 | `scripts/hermes_model_guard.py` (`GuardIO`, `parse_env_file`, `effective_bot_token`, `save_state`) | `scripts/hermes_release_notice.py` loads them from its own directory, `tests/unit/test_hermes_release_notice.py` |
 | `bot/services/exit_reach.py` (the PROXY header's marker, `MARK_SRC`) | `WebAppServer._dpi_exit_rows` drops that source, `tests/integration/test_exit_reach.py` |
@@ -178,6 +193,7 @@ Files with this mark: `test_database.py`, `test_security.py`, `test_state_machin
 | `skills/` (a new Hermes skill) | `HERMES_SKILLS` in `scripts/service_backup.py` (a test keeps them equal) |
 | `scripts/server_first_front.py`, `systemd/server-first-front.service`, `scripts/install_server_first_front.sh` | `tests/unit/test_server_first_front.py`, `tests/unit/test_install_server_first_front_sh.py`; re-run the installer on entry after the script changes |
 | `SubscriptionService.SERVER_FIRST_MARKER` / the `-sf` twins | the client repo's `nekoServerFirstMarker` (core/neko_server_first.go, the same string), `tests/integration/test_server_first_profile.py` |
+| `bot/services/email_link.py` (codes, the link rules), the email prompts in `bot/handlers/messages.py`, `EmailLoginHandler` / `EmailCodeFlowHandler` / `arm_email_prompt` | `tests/integration/test_email_link.py`, `tests/unit/test_pending_email.py`; its table stays in `BOT_DB_LEFT_OUT` in `scripts/service_backup.py` (a test keeps them equal); §68 |
 | A route with a token in its path or a credential in its query | `_TOKEN_AFTER` / `SECRET_PARAMS` in `bot/utils/access_log.py` (the access log redacts them, §65), `tests/unit/test_access_log.py`, `tests/integration/test_access_log_redaction.py` |
 | `authHeader` in `bot/webapp/app.js` (the dashboard's `Authorization: NekoAdmin` header) | `_dashboard_credentials` in `bot/core/web_server.py`, `TestCredentialsStayOutOfUrls` in `tests/e2e/test_dashboard_playwright.py`, the curl lines in `skills/billing-ops`, `skills/incident-response` and `hermes/AGENTS.md` |
 
@@ -301,6 +317,8 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §65. Credentials out of the access log: the dashboard's Authorization header, initData for a day (2026-11-20) — [docs/insights/65-credentials-out-of-the-access-log.md](docs/insights/65-credentials-out-of-the-access-log.md)
 - §66. Handshake failures from users' own addresses are not probing: `dpi_hsfail` and `dpi_hsfail_users` (2026-11-20) — [docs/insights/66-handshake-failures-from-users-addresses-are-not-probing.md](docs/insights/66-handshake-failures-from-users-addresses-are-not-probing.md)
 - §67. The NekoVPN app's network diagnostics, `/start app` and the new settings fields (2026-11-20, NEKO6) — [docs/insights/67-the-nekovpn-app-s-network-diagnostics.md](docs/insights/67-the-nekovpn-app-s-network-diagnostics.md)
+- §68. Email and Telegram as one account: a code mailed to the address (2026-11-24) — [docs/insights/68-email-and-telegram-as-one-account.md](docs/insights/68-email-and-telegram-as-one-account.md)
 - §69. iPhone: Clash Mi only (2026-11-25) — [docs/insights/69-iphone-clash-mi-only.md](docs/insights/69-iphone-clash-mi-only.md)
+- §72. The bot's flow: the device at /start, one key card, the plan in the menu (2026-12-01) — [docs/insights/72-the-bot-flow-device-at-start-one-key-card.md](docs/insights/72-the-bot-flow-device-at-start-one-key-card.md)
 - §73. The monthly renewal: counters first, a re-read after it, quota alerts that wait (2026-12-01) — [docs/insights/73-the-monthly-renewal-counters-first.md](docs/insights/73-the-monthly-renewal-counters-first.md)
 - §74. A demo key lasts to the 8th of next month; a missed renewal is caught up at start (2026-12-01) — [docs/insights/74-demo-expiry-by-the-calendar.md](docs/insights/74-demo-expiry-by-the-calendar.md)

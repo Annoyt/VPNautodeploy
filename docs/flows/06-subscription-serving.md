@@ -1,0 +1,312 @@
+# 06. Как приложение получает подписку
+
+Приложение пользователя (NekoVPN, FlClash, Clash Mi, Hiddify, Karing) само запрашивает `GET /sub/<token>`: по расписанию, по кнопке «Обновить» или сразу после добавления подписки. Бот находит пользователя по токену, узнаёт сеть запроса, строит порядок протоколов и отдаёт профиль в формате этого клиента с заголовками. Заканчивается ответом 200 с профилем или отказом 404, 410, 403, 503.
+Кнопка карточки ключа ведёт не на /sub, а на страницы `/open/<token>` и `/app/<token>` (часть 4): с них приложение добавляет ту же подписку в форме Clash.
+Решения DPIMonitor о понижениях описаны в [11-monitoring-dpi.md](11-monitoring-dpi.md), учёт трафика — в [10-traffic-accounting.md](10-traffic-accounting.md).
+
+## Схема: часть 1
+
+Запрос, статус и сеть клиента.
+
+```mermaid
+flowchart TD
+    A1["Приложение: GET /sub/токен"] --> A2{"Токен чей-то?"}
+    A2 -->|нет| A3["404 Not found"]
+    A2 -->|да| A4{"Статус demo, paid, support_topic?"}
+    A4 -->|нет| A5["410 Subscription inactive"]
+    A4 -->|да| A6{"mode=abroad, не clash-proxies?"}
+    A6 -->|да| A7{"Платящий для RU-зоны?"}
+    A7 -->|нет| A8["403 RU-zone: paid only"]
+    A7 -->|да| A9{"RU-выход настроен?"}
+    A9 -->|нет| A10["404 RU-zone not available"]
+    A9 -->|да| A11["Адрес клиента из заголовков"]
+    A6 -->|нет| A11
+    A11 --> A12{"Адрес наш?"}
+    A12 -->|да| A16["Сеть не записывается"]
+    A12 -->|нет| A13["Геолокация: страна, ASN, город"]
+    A13 --> A14{"ASN Cloudflare?"}
+    A14 -->|да| A16
+    A14 -->|нет| A15{"Запрос профиля, не clash-proxies?"}
+    A15 -->|да| A17["users.last_* и строка sub_fetches"]
+    A15 -->|нет| A18["Порядок протоколов: часть 2"]
+    A16 --> A18
+    A17 --> A18
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    class A1 ext
+```
+
+## Схема: часть 2
+
+Порядок протоколов: тот же расчёт, что для карточки ключа.
+
+```mermaid
+flowchart TD
+    B1["Сеть запроса или сохранённая"] --> B2["Включённые протоколы оператора"]
+    B2 --> B3{"Порядок для ASN задан?"}
+    B3 -->|да| B6["Наложить порядок на включённые"]
+    B3 -->|нет| B4{"Порядок для страны есть?"}
+    B4 -->|да| B6
+    B4 -->|нет| B5["Глобальный порядок оператора"]
+    B6 --> B7{"Локдаун или emergency=1?"}
+    B5 --> B7
+    B7 -->|да| B8["Порядок локдауна: ws первым"]
+    B7 -->|нет| B9["Понижения DPIMonitor и ручные в хвост"]
+    B8 --> B9
+    B9 --> B10{"Статус paid или support_topic?"}
+    B10 -->|да| B11["Все протоколы порядка"]
+    B10 -->|нет| B12["Только free: stls, ws, hy2"]
+    B11 --> B13["Формат и заголовки: часть 3"]
+    B12 --> B13
+```
+
+## Схема: часть 3
+
+Формат профиля и заголовки ответа.
+
+```mermaid
+flowchart TD
+    C1{"format=clash-proxies?"} -->|да| C2["Только список серверов, no-store"]
+    C1 -->|нет| C3{"Статус paid или support_topic?"}
+    C3 -->|да| C4["DE-резерв: добавить клиента в фоне"]
+    C3 -->|нет| C5{"User-Agent NekoVPN/v…?"}
+    C4 --> C5
+    C5 -->|да| C6["Фон: client_apps, демо до 10 ГБ"]
+    C5 -->|нет| C7{"mode=abroad?"}
+    C6 --> C7
+    C7 -->|да| C8{"format=clash?"}
+    C8 -->|да| C9["Clash RU-зоны"]
+    C8 -->|нет| C10["sing-box RU-зоны"]
+    C9 --> C11{"Профиль RU-зоны собран?"}
+    C10 --> C11
+    C11 -->|нет| C12["503 RU-zone not available"]
+    C11 -->|да| C20
+    C7 -->|нет| C13{"Какой формат?"}
+    C13 -->|clash| C14["Clash: понижения сети и личные"]
+    C13 -->|links или UA Happ| C15["Ссылки построчно, text/plain"]
+    C13 -->|xray| C16["Xray JSON"]
+    C13 -->|иначе| C17{"User-Agent Hiddify?"}
+    C17 -->|да| C18["sing-box: понижения сети, метка §hide§"]
+    C17 -->|нет| C19["sing-box: понижения сети и личные"]
+    C14 --> C20["profile-update-interval и profile-title"]
+    C15 --> C20
+    C16 --> C20
+    C18 --> C20
+    C19 --> C20
+    C20 --> C21{"format=clash?"}
+    C21 -->|да| C22["content-disposition, nekovpn-mirrors, nekovpn-plan"]
+    C21 -->|нет| C23["Панель exit: трафик ключа"]
+    C22 --> C23
+    C23 --> C24["subscription-userinfo, ответ 200"]
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    class C4,C23 ext
+```
+
+## Схема: часть 4
+
+Страницы, которые открывает кнопка карточки ключа: `/open`, `/app`, `/apk`.
+
+```mermaid
+flowchart TD
+    D1["Кнопка «Подключить» на Android"] --> D2["GET /open/токен"]
+    D2 --> D3{"Токен чей-то?"}
+    D3 -->|нет| D4["404 Not found"]
+    D3 -->|да| D5{"Статус demo, paid, support_topic?"}
+    D5 -->|нет| D6["410 Subscription inactive"]
+    D5 -->|да| D7{"Публичный адрес бота известен?"}
+    D7 -->|нет| D8["503 Not configured"]
+    D7 -->|да| D9["Страница: intent-ссылка и копирование"]
+    D9 --> D10{"NekoVPN установлен?"}
+    D10 -->|да| D11["NekoVPN: «Добавить профиль?»"]
+    D10 -->|нет| D13["GET /app/токен или /app"]
+    D12["Кнопка «Подключить»: iPhone, компьютер"] --> D13
+    D13 --> D14{"Токен в пути?"}
+    D14 -->|да| D15{"Токен чей-то, статус с ключом?"}
+    D15 -->|нет| D16["404 или 410"]
+    D15 -->|да| D17["Язык и подписка пользователя"]
+    D14 -->|нет| D18["Язык по Accept-Language"]
+    D17 --> D19["GitHub: последний релиз, кэш"]
+    D18 --> D19
+    D19 --> D20["Страница выбора: раздел устройства открыт"]
+    D20 --> D21["Скачать: GET /apk, 302"]
+    D21 --> D22["GitHub: APK или страница релизов"]
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    class D11,D19,D22 ext
+```
+
+## Шаги и код
+
+| Шаг | Что происходит | Код |
+|---|---|---|
+| A1 | Приложение запрашивает `GET /sub/<token>`: после добавления подписки, по «Обновить» и по расписанию (NekoVPN берёт интервал из заголовка, C20). Маршрут публичный: токен в пути и есть пропуск. | `bot/core/web_server.py` · `WebAppServer._setup_routes`; `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A2 | Токен — первые 32 hex-символа HMAC-SHA256 от uuid на закреплённом секрете подписки (§54). Строка другой формы отбрасывается без поиска; иначе перебор пользователей с uuid и сравнение за постоянное время. | `bot/services/subscription.py` · `SubscriptionService.find_user_by_token`; `bot/services/subscription.py` · `SubscriptionService.derive_token` |
+| A3 | Токен ничей: 404 с телом «Not found», снаружи не видно, какие токены существуют. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A4 | Профиль отдаётся только статусам `demo`, `paid`, `support_topic`. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A5 | Любой другой статус (new, banned, rejected…): 410, клиент перестаёт обновлять профиль. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A6 | `?mode=abroad` (RU-зона, §36) проверяется раньше, чем запрос что-либо запишет о сети. При `format=clash-proxies` режим не действует, другие значения `mode` дают обычный профиль. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A7 | Правило RU-зоны (нужен uuid): `paid`, если дата оплаты не прошла (пустая дата — без срока); `support_topic` — с непрошедшей датой, а без даты — если прежний статус был paid. | `bot/services/ru_exit.py` · `is_eligible` |
+| A8 | 403 «RU-zone: paid subscription only». Домашний профиль под этим адресом не отдаётся, у FlClash остаётся прежний. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A9 | Настройки RU-выхода из app_settings `ru_exit`: порт, SNI, ключ Reality. | `bot/services/ru_exit.py` · `load_ru_exit` |
+| A10 | Выход не настроен: 404 «RU-zone is not available». | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A11 | Адрес клиента: первый адрес `X-Forwarded-For`, иначе `X-Real-IP`, иначе адрес соединения. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A12 | Адрес наш: внутренние сети (loopback, RFC 1918 с докер-мостами, CGNAT, link-local, IPv6 ULA) или IP узла из настроек ENTRY_NODE_IP, ENTRY_PUBLIC_HOST, EXIT_NODE_IP, HY2_HOST, FALLBACK_NODE_HOST (имена хостов не резолвятся). Так приходит обновление через туннель: геолокация не запрашивается, иначе ASN хостера попал бы пользователю и в правила DPIMonitor. | `bot/core/web_server.py` · `WebAppServer._is_own_address`; `bot/core/web_server.py` · `_INTERNAL_NETS`; `bot/core/web_server.py` · `_OWN_NODE_SETTINGS` |
+| A13 | Страна, ASN, город и координаты по базам db-ip, в потоке. Ошибка поиска означает «сеть неизвестна». | `bot/services/geoip.py` · `lookup`; `bot/services/geoip.py` · `lookup_asn`; `bot/services/geoip.py` · `lookup_city` |
+| A14 | AS13335 (Cloudflare: запасной домен подписки или WARP у пользователя) — промежуточный узел, а не сеть клиента. Всё найденное обнуляется, как для нашего адреса (§39). | `bot/core/web_server.py` · `CDN_HOP_ASNS`; `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A15 | Записывает только запрос профиля. `format=clash-proxies` (обновление провайдера Clash-профиля, до раза в 10 минут) сеть только читает: она упорядочивает серверы, но не сохраняется. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A16 | О сети ничего не записано. Порядок строится по сохранённым у пользователя last_asn и last_country. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| A17 | Если страна, ASN или город сменились, у пользователя сохраняются last_country, last_asn, last_city, last_lat, last_lon: по ним работают карточка ключа и отчёты. Если сеть известна, пишется строка `sub_fetches` (страна, ASN, город, координаты): тепловая карта, карта и «возраст /sub» в отчётах о сбоях. | `bot/core/repositories/user.py` · `UserRepository.save`; `bot/core/web_server.py` · `WebAppServer._record_sub_fetch` |
+| A18 | Сеть запроса (или пусто) передаётся в расчёт порядка, часть 2. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| B1 | Порядок считает тот же метод, что и для карточки ключа. ASN и страна запроса важнее сохранённых у пользователя; без них берутся сохранённые. | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_cascade_order` |
+| B2 | Включённые протоколы из app_settings `cascade_protocol_order` (редактор дашборда). Без настройки — hy2t, stls, ws, hy2, reality; xhr включает только оператор. Протокол из кода, которого нет в сохранённой настройке, добавляется в конец включённым, а xhr — выключенным. | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_cascade_config`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.DEFAULT_CASCADE_ORDER`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.OPT_IN_PROTOCOLS` |
+| B3 | Порядок оператора для ASN (app_settings `cascade_by_asn`): настройка под конкретного оператора связи, она важнее страны. | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_asn_cascade` |
+| B4 | Порядок для страны: app_settings `cascade_by_country` (ключ страны, иначе `default`), иначе встроенные лестницы. Везде первым hy2t; дальше в RU, BY, IR, CN — stls и ws, в KZ, UA, KG, AM, GE — reality и hy2. | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_country_cascade`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.COUNTRY_CASCADE_DEFAULTS` |
+| B5 | Нет ни настройки ASN, ни страны: включённые протоколы в порядке оператора. | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_cascade_order` |
+| B6 | Из выбранного порядка остаются только включённые протоколы; включённые, которых в нём нет, идут следом в порядке оператора. | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_cascade_order` |
+| B7 | `?emergency=1` (ровно «1», не для clash-proxies; аварийные ссылки /sos) или активный локдаун из app_settings `lockdown_mode`. | `bot/services/lockdown.py` · `is_lockdown_active`; `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| B8 | Порядок проецируется на порядок локдауна (app_settings `cascade_lockdown`, по умолчанию ws, stls, xhr, reality, hy2, hy2t): набор тот же, меняется только порядок. Если включён `lockdown_front_evidence` и в этом ASN за сутки не видно, что CDN проходит, ws встаёт после прямых TCP-протоколов. | `bot/services/lockdown.py` · `load_lockdown_order`; `bot/services/lockdown.py` · `apply_lockdown_order`; `bot/services/lockdown.py` · `front_evidence_enabled`; `bot/services/lockdown.py` · `fronted_passes` |
+| B9 | Понижения DPIMonitor (app_settings `cascade_auto`: общие и для этого ASN) и ручные `/cascade demote` (app_settings `cascade_manual`) уходят в хвост с сохранением порядка, ничего не удаляется. Битые данные читаются как «ничего не понижено». Личные понижения порядок не меняют (C14, C19). | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_auto_demotions`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler._manual_demotions`; `bot/services/cascade_manual.py` · `demoted_for` |
+| B10 | Платящий тариф — статус `paid` или `support_topic`, в том числе демо-пользователь, пока у него открыт тикет (§36). Дата оплаты здесь не проверяется. | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.PAID_USER_STATUSES` |
+| B11 | Остаются все протоколы порядка. | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_cascade_order` |
+| B12 | Остаются только бесплатные: stls, ws, hy2 (без hy2t, reality, xhr). | `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.PROTOCOL_TIER` |
+| B13 | Готовый порядок идёт в построение профиля, часть 3. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C1 | `format=clash-proxies` — обновление провайдеров Clash-профиля: канал emergency раз в 10 минут, зеркала и телеметрия p-протокол раз в час (§32, §34). | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C2 | Ответ — только список proxies в порядке протоколов, text/plain, `cache-control: no-store`. `only=<протокол>` оставляет сервер одного протокола (`de` — резерв), `channel` только пишется в лог. Ни записи, ни запроса к панели, ни заголовков профиля. | `bot/services/subscription.py` · `SubscriptionService.build_clash_proxies` |
+| C3 | Статусы `paid` и `support_topic` получают в профиле резервный сервер на DE. | `bot/services/fallback_node.py` · `FALLBACK_ALLOWED_STATUSES` |
+| C4 | Клиент с тем же uuid добавляется на панель DE-резерва в фоне, ответ этого не ждёт. Не больше одного вызова на uuid, отдельный поток. Определённый ответ панели помнится 10 минут, сбой не запоминается, молчащая панель пропускается 60 секунд. Квоты и срока у клиента на DE нет. | `bot/core/web_server.py` · `WebAppServer._schedule_fallback_provisioning`; `bot/services/fallback_node.py` · `FallbackNodeService.ensure_client` |
+| C5 | User-Agent начинается с `NekoVPN/v<версия>`. FlClash и самопроверка NekoVPN-selftest не считаются. | `bot/services/demo_tiers.py` · `neko_app_version` |
+| C6 | В фоне: строка `client_apps` (версия, время). Демо-ключ с квотой ниже DEMO_TRAFFIC_GB (10 ГБ) поднимается до неё на панели и в users.quota_gb (§43). | `bot/core/web_server.py` · `WebAppServer._schedule_neko_app`; `bot/services/demo_tiers.py` · `mark_app_seen`; `bot/services/demo_tiers.py` · `grant_app_allowance` |
+| C7 | RU-зона, уже допущенная в A6–A10. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C8 | `format=clash` даёт Clash, любой другой формат (и без формата) — sing-box. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C9 | Clash RU-зоны: российские сайты через RU-zone (VLESS-Reality на российский адрес entry), остальное напрямую. | `bot/services/subscription.py` · `SubscriptionService.build_abroad_clash_config` |
+| C10 | sing-box с тем же разделением. Hiddify его правила маршрутизации не применяет. | `bot/services/subscription.py` · `SubscriptionService.build_abroad_singbox_config` |
+| C11 | Профиль RU-зоны не собирается без uuid или адреса выхода. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C12 | 503: под адресом RU-зоны никогда не отдаётся домашний профиль. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C13 | Формат выбирается по `?format` и User-Agent. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C14 | Clash (NekoVPN, FlClash, Clash Mi). Понижены протоколы DPIMonitor и ручные для сети плюс личные (клиент пользователя перестал через них проходить): их нет в Cascade и Auto, они остаются в ручном выборе VPN и уходят в конец Calls; понижение всех протоколов не убирает ничего. xhr — только для NekoVPN. Двойники `-sf` (§62) — для NekoVPN не ниже NEKO_SF_MIN_VERSION, если заданы SF_REALITY_PORT или SF_STLS_PORT. Тестерам при `probe_big_testers` = 1 группы проверяются через /probe-big. Локдаун или emergency=1: DNS через туннель, платящим в конце SSH-серверы exit. | `bot/services/subscription.py` · `SubscriptionService.build_clash_config`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_auto_demotions`; `bot/services/personal_demotion.py` · `personal_dark`; `bot/services/subscription.py` · `SubscriptionService.server_first_for`; `bot/core/web_server.py` · `WebAppServer._big_check_for` |
+| C15 | `format=links`, либо без формата и с «happ» в User-Agent: ссылки vless://, hysteria2://, vmess://, ss:// построчно, text/plain; платящим — ссылка на DE. Порядок из части 2, понижения и DNS локдауна здесь не применяются. | `bot/services/subscription.py` · `SubscriptionService.build_links` |
+| C16 | `format=xray`: Xray JSON из Reality, ws, xhr и DE для платящих. hy2 и ShadowTLS xray не умеет, их нет. | `bot/services/subscription.py` · `SubscriptionService.build_xray_config` |
+| C17 | Всё остальное (без формата и не Happ, или неизвестный формат) — sing-box JSON. «hiddify» в User-Agent включает ветку Hiddify. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C18 | Hiddify выбрасывает группы профиля, поэтому пониженные серверы помечаются §hide§ (только пока видимыми остаются хотя бы два), фронт ShadowTLS помечается всегда. Только понижения сети: личная телеметрия пришла с другого устройства. | `bot/services/subscription.py` · `SubscriptionService.build_singbox_config`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_auto_demotions` |
+| C19 | sing-box для остальных (Karing и др.): понижения сети и личные уходят из `auto`, остаются в ручном `proxy` и в конце `calls`. Серверов xhr в sing-box нет. Локдаун или emergency=1: DNS через туннель, платящим в конце SSH-серверы exit. | `bot/services/subscription.py` · `SubscriptionService.build_singbox_config`; `bot/services/personal_demotion.py` · `personal_dark` |
+| C20 | `profile-update-interval: 6` (часов). `profile-title`: «NekoVPN RU-zone» для RU-зоны, «NekoVPN SOS» для emergency=1, иначе «NekoVPN». | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C21 | Clash-профиль: `format=clash`, в том числе RU-зоны. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C22 | `content-disposition`: файл NekoVPN.yaml (NekoVPN-RU-zone.yaml, NekoVPN-SOS.yaml), по нему Clash называет профиль. `nekovpn-mirrors`: этот же профиль на каждом https-зеркале SUB_MIRROR_URLS (§39). `nekovpn-plan`: `plan=paid` или демо с обеими квотами (§46). | `bot/core/web_server.py` · `WebAppServer._profile_mirror_urls`; `bot/services/subscription.py` · `SubscriptionService.mirror_bases`; `bot/services/demo_tiers.py` · `plan_header` |
+| C23 | Трафик ключа читается с панели exit прямо в запросе, не в фоне. | `bot/services/xui_service.py` · `XUIService.get_client_traffic` |
+| C24 | `subscription-userinfo`: upload=0, download — отправлено и получено по панели, total — users.quota_gb в байтах, expire — дата оплаты. Ошибка — заголовок пропускается. Clash и ссылки уходят как text/plain, sing-box и Xray — как JSON. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| D1 | Карточка ключа на Android: «📲 Подключить» ведёт на `/open/<token>`. Туда же ведут «📲 Открыть в NekoVPN» из `/start app` и сообщения о выпуске. | `bot/services/neko_client.py` · `connect_button_row`; `bot/services/neko_client.py` · `connect_url`; `bot/services/neko_client.py` · `open_page_url` |
+| D2 | Страница одного нажатия для NekoVPN (§38). | `bot/core/web_server.py` · `WebAppServer.handle_open` |
+| D3 | Тот же поиск токена, что у /sub. | `bot/services/subscription.py` · `SubscriptionService.find_user_by_token` |
+| D4 | 404 «Not found». | `bot/core/web_server.py` · `WebAppServer.handle_open` |
+| D5 | Те же статусы, что у /sub. | `bot/services/neko_client.py` · `KEY_STATUSES` |
+| D6 | 410 «Subscription inactive». | `bot/core/web_server.py` · `WebAppServer.handle_open` |
+| D7 | Адрес Clash-профиля строится из публичного адреса бота (SUB_PUBLIC_URL, иначе WEBAPP_URL). | `bot/services/neko_client.py` · `profile_url`; `bot/utils/public_url.py` · `public_base_url` |
+| D8 | Адреса нет: 503 «Not configured». | `bot/core/web_server.py` · `WebAppServer.handle_open` |
+| D9 | Кнопка — Android intent на `nekovpn://install-config` с Clash-профилем `/sub/<token>?format=clash`, ниже ссылка «Скачать NekoVPN» на `/app/<token>` и поле для копирования. Сам в приложение не переходит. Заголовки: no-store, no-referrer, noindex, запрет фреймов, CSP с единственным скриптом по хешу. | `bot/services/neko_client.py` · `render_open_page`; `bot/services/neko_client.py` · `intent_link`; `bot/services/neko_client.py` · `OPEN_PAGE_SCRIPT` |
+| D10 | Решает Android: приложение есть — открывается оно, нет — Chrome идёт по запасной ссылке intent на `/app/<token>`. | `bot/services/neko_client.py` · `intent_link`; `bot/services/neko_client.py` · `download_page_url` |
+| D11 | Приложение (пакет com.nekovpn.client, схема nekovpn) спрашивает «Добавить профиль?» и загружает `/sub/<token>?format=clash` (часть 1, A1). | `bot/services/neko_client.py` · `PACKAGE`; `bot/services/neko_client.py` · `SCHEME` |
+| D12 | Карточка ключа на iPhone и компьютере: «📲 Подключить» ведёт на `/app/<token>` (§72). Без токена `/app` открывают ссылки из демо-текстов. | `bot/services/neko_client.py` · `connect_url`; `bot/services/neko_client.py` · `download_page_url` |
+| D13 | Страница выбора приложения (§45). | `bot/core/web_server.py` · `WebAppServer.handle_app` |
+| D14 | С токеном или без. | `bot/core/web_server.py` · `WebAppServer.handle_app` |
+| D15 | Тот же поиск токена и те же статусы, что у /sub. | `bot/services/subscription.py` · `SubscriptionService.find_user_by_token`; `bot/services/neko_client.py` · `KEY_STATUSES` |
+| D16 | 404 или 410, как у /sub. | `bot/core/web_server.py` · `WebAppServer.handle_app` |
+| D17 | Язык берётся у пользователя. На странице у каждого приложения будет «Добавить подписку» на его Clash-профиль: NekoVPN — intent с возвратом на эту же страницу, FlClash — `clash://install-config`, Clash Mi — `clashmi://install-config` с `overwrite=false`; ниже адрес профиля для копирования. Строка о демо-квотах — только для демо. | `bot/services/neko_client.py` · `profile_url`; `bot/services/neko_client.py` · `flclash_link`; `bot/services/neko_client.py` · `clash_mi_link`; `bot/services/demo_tiers.py` · `demo_traffic_gb` |
+| D18 | Без токена язык английский, если Accept-Language есть и не начинается с ru. Вместо ссылок — подсказка взять подписку в боте, плюс строка о демо-квотах. | `bot/core/web_server.py` · `WebAppServer.handle_app` |
+| D19 | Последний выпуск NekoVPN с GitHub (не черновик, тег v…-neko.N, есть APK arm64-v8a); ответ помнится 10 минут, ошибка — 1 минуту. | `bot/services/neko_client.py` · `ReleaseCache.get`; `bot/services/neko_client.py` · `pick_release` |
+| D20 | Разделы Android (NekoVPN, FlClash), iPhone (Clash Mi), компьютер (FlClash); раздел устройства из User-Agent открыт. Заголовки как у /open, но без скриптов. | `bot/services/neko_client.py` · `render_download_page`; `bot/services/neko_client.py` · `platform_of`; `bot/core/web_server.py` · `WebAppServer._PAGE_HEADERS` |
+| D21 | `GET /apk?abi=…` — постоянная ссылка на свежий APK: 302 без кэша. | `bot/core/web_server.py` · `WebAppServer.handle_apk`; `bot/services/neko_client.py` · `apk_redirect` |
+| D22 | APK нужной сборки (по умолчанию arm64-v8a) или, если GitHub не ответил, страница релизов. | `bot/services/neko_client.py` · `apk_redirect`; `bot/services/neko_client.py` · `RELEASES_URL` |
+
+## Как проверено
+
+| Шаг | Тесты |
+|---|---|
+| A1 | `tests/integration/test_tokens_never_500.py::test_a_token_page_answers_404` |
+| A2 | `tests/integration/test_subscription_service.py::TestSubscriptionService::test_find_user_by_token_success`; `tests/integration/test_subscription_service.py::TestSubscriptionService::test_find_user_by_token_refuses_what_derive_token_never_makes`; `tests/integration/test_subscription_service.py::TestSubscriptionService::test_token_derivation_deterministic` |
+| A3 | `tests/integration/test_tokens_never_500.py::test_a_token_page_answers_404`; `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_same_gates_as_sub` |
+| A4 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_same_gates_as_sub` |
+| A5 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_same_gates_as_sub` |
+| A6 | `tests/integration/test_ru_exit.py::TestSubHandler::test_provider_refresh_ignores_the_mode`; `tests/integration/test_ru_exit.py::TestSubHandler::test_other_mode_values_are_the_home_profile`; `tests/integration/test_ru_exit.py::TestSubHandler::test_refusal_records_nothing` |
+| A7 | `tests/integration/test_ru_exit.py::TestEligibility` |
+| A8 | `tests/integration/test_ru_exit.py::TestSubHandler::test_others_are_refused`; `tests/integration/test_ru_exit.py::TestSubHandler::test_refusal_records_nothing` |
+| A9 | `tests/integration/test_ru_exit.py::TestParse` |
+| A10 | `tests/integration/test_ru_exit.py::TestSubHandler::test_not_configured` |
+| A11 | `tests/integration/test_sub_own_address.py::TestRecordsTheClientsNetwork::test_the_first_forwarded_address_counts`; `tests/integration/test_sub_own_address.py::TestRecordsTheClientsNetwork::test_the_peer_address_without_forwarding_headers` |
+| A12 | `tests/integration/test_sub_own_address.py::TestOurOwnAddressesAreNotTheClientsNetwork`; `tests/integration/test_sub_own_address.py::TestIsOwnAddress` |
+| A13 | `tests/integration/test_sub_own_address.py::TestRecordsTheClientsNetwork::test_a_real_address_is_recorded` |
+| A14 | `tests/integration/test_sub_own_address.py::TestCdnHop` |
+| A15 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_read_only` |
+| A16 | `tests/integration/test_sub_own_address.py::TestOurOwnAddressesAreNotTheClientsNetwork::test_ordered_by_the_stored_network`; `tests/integration/test_sub_own_address.py::TestCdnHop::test_ordered_by_the_stored_network`; `tests/integration/test_clash_channels.py::TestProfileDemotions::test_falls_back_to_stored_asn` |
+| A17 | `tests/integration/test_sub_own_address.py::TestRecordsTheClientsNetwork::test_a_real_address_is_recorded`; `tests/integration/test_sub_own_address.py::TestOurOwnAddressesAreNotTheClientsNetwork::test_a_tunnel_refresh_does_not_freshen_the_report_age`; `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_read_only` |
+| A18 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_ordered_by_the_request_network` |
+| B1 | `tests/unit/test_cascade_auto_merge.py::TestMerge::test_explicit_asn_wins_over_the_users_stored_one`; `tests/unit/test_cascade_auto_merge.py::TestMerge::test_asn_comes_from_the_user_when_not_passed` |
+| B2 | `tests/unit/test_cascade_auto_merge.py::TestMerge::test_disabled_protocols_stay_disabled_regardless_of_auto`; `tests/integration/test_protocols_fingerprints.py::TestXhr::test_opt_in_in_the_cascade` |
+| B3 | `tests/unit/test_cascade_auto_merge.py::TestMerge::test_operator_asn_override_stays_the_base_order`; `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_ordered_by_the_request_network` |
+| B4 | `tests/unit/test_cascade_auto_merge.py::TestMerge::test_country_ladder_plus_global_demotion`; `tests/unit/test_hy2_turbo.py::TestCascade::test_country_ladders_lead_with_hy2t_for_paid` |
+| B5 | `tests/unit/test_cascade_auto_merge.py::TestMerge::test_no_demotions_leaves_the_order_alone` |
+| B6 | `tests/unit/test_cascade_auto_merge.py::TestMerge::test_apply_auto_false_returns_the_raw_operator_order` |
+| B7 | `tests/integration/test_clash_channels.py::TestLockdownProfile`; `tests/integration/test_sos_channels.py::TestEmergencySub::test_emergency_equals_the_active_lockdown_profile`; `tests/integration/test_sos_channels.py::TestEmergencySub::test_normal_profile_is_byte_identical` |
+| B8 | `tests/integration/test_sos_channels.py::TestForceLockdown`; `tests/integration/test_protocols_fingerprints.py::TestLockdownFront` |
+| B9 | `tests/unit/test_cascade_auto_merge.py::TestGetAutoDemotions`; `tests/unit/test_cascade_auto_merge.py::TestMerge::test_partition_is_stable_for_several_demoted`; `tests/integration/test_demotion_acts.py::TestHandDemotions::test_cascade_order_sinks_them`; `tests/integration/test_clash_channels.py::TestProfileDemotions` |
+| B10 | `tests/unit/test_cascade_auto_merge.py::TestMerge::test_tier_filter_runs_after_the_merge` |
+| B11 | `tests/unit/test_hy2_turbo.py::TestCascade::test_paid_tier_defaults_to_hy2t` |
+| B12 | `tests/unit/test_cascade_auto_merge.py::TestMerge::test_tier_filter_runs_after_the_merge`; `tests/unit/test_hy2_turbo.py::TestCascade::test_free_tier_gets_hy2_but_never_hy2t` |
+| B13 | `tests/integration/test_clash_channels.py::TestProfileDemotions::test_request_asn_demotions_leave_cascade` |
+| C1 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_channel_is_logged`; `tests/integration/test_sos_channels.py::TestEmergencySub::test_provider_refresh_ignores_emergency` |
+| C2 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_only_proxies_and_provider_headers`; `tests/integration/test_client_telemetry.py::TestOnlyThroughTheHandler`; `tests/integration/test_client_telemetry.py::TestOnly` |
+| C3 | `tests/integration/test_sub_fallback_provisioning.py::TestProvisioningCache::test_provider_refreshes_and_demo_users_never_touch_the_panel` |
+| C4 | `tests/integration/test_sub_fallback_provisioning.py::TestProvisioningCache`; `tests/integration/test_sub_fallback_provisioning.py::TestSubNeverWaitsForThePanel`; `tests/integration/test_sub_fallback_provisioning.py::TestDeadPanelCostsOneTimeout`; `tests/integration/test_sub_fallback_provisioning.py::TestDeadPanelNeverBreaksSub` |
+| C5 | `tests/integration/test_demo_tiers.py::TestRecognisingTheApp`; `tests/integration/test_demo_tiers.py::TestProfileFetch::test_another_client_changes_nothing` |
+| C6 | `tests/integration/test_demo_tiers.py::TestProfileFetch`; `tests/integration/test_demo_tiers.py::TestRaise`; `tests/integration/test_demo_tiers.py::TestAppRecord` |
+| C7 | `tests/integration/test_ru_exit.py::TestSubHandler::test_without_mode_everyone_gets_the_home_profile` |
+| C8 | `tests/integration/test_ru_exit.py::TestSubHandler::test_paid_user_gets_clash_profile`; `tests/integration/test_ru_exit.py::TestSubHandler::test_paid_user_gets_singbox_abroad_profile` |
+| C9 | `tests/integration/test_ru_exit.py::TestAbroadClash`; `tests/integration/test_ru_exit.py::TestSubHandler::test_paid_user_gets_clash_profile` |
+| C10 | `tests/integration/test_ru_exit.py::TestAbroadProfile`; `tests/integration/test_ru_exit.py::TestSubHandler::test_paid_user_gets_singbox_abroad_profile` |
+| C11 | `tests/integration/test_ru_exit.py::TestSubHandler::test_no_address_is_503_not_the_home_profile` |
+| C12 | `tests/integration/test_ru_exit.py::TestSubHandler::test_no_address_is_503_not_the_home_profile` |
+| C13 | `tests/integration/test_clash_profile.py::TestSubHandler` |
+| C14 | `tests/integration/test_clash_profile.py::TestSubHandler::test_format_clash`; `tests/integration/test_demotion_acts.py::TestPersonalDemotion::test_the_users_profiles_follow`; `tests/integration/test_calls_udp_paths.py::TestSubPassesTheDemotions::test_clash_profile_follows_it_too`; `tests/integration/test_protocols_fingerprints.py::TestXhrOnlyForTheApp`; `tests/integration/test_server_first_profile.py::TestTheHandler`; `tests/integration/test_server_first_profile.py::TestWhoGetsThem`; `tests/integration/test_public_url.py::TestUsersGetThePublicAddress::test_the_testers_big_check_is_on_the_public_address`; `tests/integration/test_protocols_fingerprints.py::TestBigCheck::test_testers_only_when_switched_on`; `tests/integration/test_sos_channels.py::TestEmergencySub::test_clash_emergency_is_ws_first_with_dns_through_the_tunnel` |
+| C15 | `tests/integration/test_sub_own_address.py::TestCdnHop::test_ordered_by_the_stored_network`; `tests/unit/test_links_format.py::TestLinksFormat` |
+| C16 | `tests/unit/test_xray_config.py::TestXrayConfig` |
+| C17 | `tests/integration/test_clash_profile.py::TestSubHandler::test_default_is_still_singbox`; `tests/integration/test_demotion_acts.py::TestSubMarksForHiddifyOnly` |
+| C18 | `tests/integration/test_demotion_acts.py::TestSubMarksForHiddifyOnly`; `tests/integration/test_demotion_acts.py::TestHiddifyGetsNoPersonalDemotion`; `tests/integration/test_demotion_acts.py::TestHiddifyKeepsTwoServers` |
+| C19 | `tests/integration/test_demotion_acts.py::TestPersonalDemotion::test_the_users_profiles_follow`; `tests/integration/test_calls_udp_paths.py::TestSubPassesTheDemotions::test_singbox_profile_follows_the_request_network`; `tests/integration/test_demotion_acts.py::TestSingboxAuto`; `tests/integration/test_sos_channels.py::TestEmergencySub::test_singbox_emergency_is_ws_first_with_dns_through_the_tunnel`; `tests/integration/test_protocols_fingerprints.py::TestSshExit::test_only_emergency_profiles_of_payers` |
+| C20 | `tests/integration/test_clash_profile.py::TestSubHandler::test_format_clash`; `tests/integration/test_sos_channels.py::TestEmergencySub::test_clash_emergency_is_ws_first_with_dns_through_the_tunnel`; `tests/integration/test_ru_exit.py::TestSubHandler::test_paid_user_gets_singbox_abroad_profile` |
+| C21 | `tests/integration/test_clash_profile.py::TestSubHandler::test_default_is_still_singbox`; `tests/integration/test_clash_channels.py::TestMirrorsHeader::test_only_the_clash_profile_carries_it` |
+| C22 | `tests/integration/test_clash_profile.py::TestSubHandler::test_format_clash`; `tests/integration/test_ru_exit.py::TestSubHandler::test_paid_user_gets_clash_profile`; `tests/integration/test_clash_channels.py::TestMirrorsHeader`; `tests/integration/test_demo_tiers.py::TestPlanHeader` |
+| C23 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_read_only` |
+| C24 | `tests/integration/test_clash_profile.py::TestSubHandler::test_format_clash`; `tests/integration/test_ru_exit.py::TestSubHandler::test_paid_user_gets_clash_profile` |
+| D1 | `tests/integration/test_neko_client.py::TestButton`; `tests/integration/test_ios_clash_mi.py::TestTheLinks::test_android_opens_nekovpn_instead`; `tests/integration/test_start_app.py::TestKeyHolder` |
+| D2 | `tests/integration/test_neko_client.py::TestOpenPage::test_page` |
+| D3 | `tests/integration/test_neko_client.py::TestOpenPage::test_unknown_token`; `tests/integration/test_tokens_never_500.py::test_a_token_page_answers_404` |
+| D4 | `tests/integration/test_neko_client.py::TestOpenPage::test_unknown_token` |
+| D5 | `tests/integration/test_neko_client.py::TestOpenPage::test_inactive_user` |
+| D6 | `tests/integration/test_neko_client.py::TestOpenPage::test_inactive_user` |
+| D7 | `tests/integration/test_neko_client.py::TestOpenPage::test_page` |
+| D8 | — |
+| D9 | `tests/integration/test_neko_client.py::TestOpenPage::test_page`; `tests/integration/test_neko_client.py::TestOpenPage::test_csp_allows_exactly_the_page_script`; `tests/integration/test_neko_client.py::TestOpenPage::test_english_page`; `tests/integration/test_neko_client.py::TestLinks` |
+| D10 | `tests/integration/test_neko_client.py::TestLinks::test_intent_opens_the_app_with_the_profile`; `tests/integration/test_neko_download.py::TestPages::test_open_page_falls_back_to_the_download_page` |
+| D11 | — |
+| D12 | `tests/integration/test_neko_client.py::TestButton::test_elsewhere_the_app_page`; `tests/integration/test_ios_clash_mi.py::TestTheLinks::test_the_button_opens_the_app_page`; `tests/integration/test_neko_download.py::TestLinks::test_download_page_url` |
+| D13 | `tests/integration/test_neko_download.py::TestPages::test_routes` |
+| D14 | `tests/integration/test_neko_download.py::TestPages::test_android_opens_its_section_with_its_apps`; `tests/integration/test_neko_download.py::TestPages::test_with_the_token_every_app_adds_the_subscription` |
+| D15 | `tests/integration/test_neko_download.py::TestPages::test_unknown_and_inactive_tokens`; `tests/integration/test_tokens_never_500.py::test_a_token_page_answers_404` |
+| D16 | `tests/integration/test_neko_download.py::TestPages::test_unknown_and_inactive_tokens` |
+| D17 | `tests/integration/test_neko_download.py::TestPages::test_with_the_token_every_app_adds_the_subscription`; `tests/integration/test_neko_download.py::TestPages::test_a_payer_sees_no_demo_line`; `tests/integration/test_neko_download.py::TestPages::test_import_links` |
+| D18 | `tests/integration/test_neko_download.py::TestPages::test_iphone_and_computer_open_their_sections`; `tests/integration/test_neko_download.py::TestPages::test_android_opens_its_section_with_its_apps` |
+| D19 | `tests/integration/test_neko_download.py::TestReleaseCache`; `tests/integration/test_neko_download.py::TestPickRelease`; `tests/integration/test_neko_download.py::TestPages::test_no_release_points_at_github` |
+| D20 | `tests/integration/test_neko_download.py::TestPages::test_android_opens_its_section_with_its_apps`; `tests/integration/test_neko_download.py::TestPages::test_iphone_and_computer_open_their_sections`; `tests/integration/test_neko_download.py::TestLinks::test_platform`; `tests/integration/test_ios_clash_mi.py::TestNothingElseForApple::test_the_app_page_offers_clash_mi_alone_for_iphone` |
+| D21 | `tests/integration/test_neko_download.py::TestPages::test_apk_redirects_to_the_build` |
+| D22 | `tests/integration/test_neko_download.py::TestLinks::test_apk_redirect` |
+
+## Пробелы в тестах
+
+- A11 — запасной заголовок X-Real-IP (без X-Forwarded-For) не проверен.
+- B4 — порядок оператора для страны (app_settings `cascade_by_country`, ключ страны и `default`) не проверен; проверены только встроенные лестницы.
+- B10, C3 — что статус `support_topic` получает платный набор протоколов и DE-резерв (в том числе демо-пользователь с открытым тикетом), не проверено; тесты берут только demo и paid.
+- C8 — RU-зона с `format=links` или `format=xray` (отдаётся sing-box RU-зоны) не проверена.
+- C15 — User-Agent Happ без формата → ссылки: через обработчик не проверено. `TestFormatDispatch` в `tests/unit/test_xray_config.py` сравнивает только строки и обработчик не вызывает. Для `format=links` через обработчик проверена лишь первая строка.
+- C16 — `format=xray` через обработчик: проверено только отсутствие `nekovpn-mirrors`, тело ответа — нет.
+- C20 — значение `profile-update-interval` (6) нигде не проверено.
+- C23 — нет теста на медленную или молчащую панель exit: запрос профиля ждёт её прямо в обработчике.
+- C24 — значение `subscription-userinfo` (download, total, expire) нигде не проверено, только его отсутствие у clash-proxies.
+- D8 — 503 на /open без публичного адреса не проверен.
+- D11 — сторона приложения (диалог и загрузка профиля) проверяется в репозитории клиента, не здесь.

@@ -319,11 +319,18 @@ class TestQuotaWarnings:
 class TestTexts:
 
     def test_the_demo_key_card(self, db):
+        # A computer: the other allowance leads, with where the bigger one is.
         from bot.handlers.callbacks.user import build_key_delivery_message
-        text, _kb = build_key_delivery_message(seed(db, 1), config())
-        assert 'Демо: 5 ГБ в месяц, с приложением NekoVPN — 10 ГБ' in text
+        text, _kb = build_key_delivery_message(seed(db, 1, platform='windows'), config())
+        assert 'Демо: 5 ГБ в месяц.</b> С приложением NekoVPN на Android — 10 ГБ' in text
         assert DOWNLOAD in text and FLCLASH_RU in text
-        assert 'подписка в нём та же, что для FlClash' in text
+
+    def test_the_android_card_leads_with_the_app(self, db):
+        # Android: the card is NekoVPN's, so its allowance leads (§72).
+        from bot.handlers.callbacks.user import build_key_delivery_message
+        text, _kb = build_key_delivery_message(seed(db, 1, platform='android'), config())
+        assert 'Демо: 10 ГБ в месяц в NekoVPN</b>, в других приложениях — 5 ГБ' in text
+        assert FLCLASH_RU in text
 
     def test_the_iphone_card_names_no_flclash(self, db):
         from bot.handlers.callbacks.user import build_key_delivery_message
@@ -341,7 +348,7 @@ class TestTexts:
         bot = Mock()
         CommandHandler(bot, db, config()).handle_mykey({}, '1')
         text = bot.send_message.call_args.kwargs['text']
-        assert 'Демо: 5 ГБ' in text and NOTE_RU in text
+        assert 'Демо: 10 ГБ в месяц в NekoVPN' in text and NOTE_RU in text
 
     def test_stats_footer(self, db):
         demo = seed(db, 1)

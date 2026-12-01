@@ -136,9 +136,9 @@ class TestApproveUser:
         args = admin_handler.bot.send_message.call_args
         assert 'Пользователь не найден' in args[1]['text']
 
+    @patch('bot.handlers.callbacks.user.proceed_after_approval')
     @patch('bot.handlers.admin.users.StateMachine')
-    @patch('bot.handlers.admin.users.NotificationService')
-    def test_approve_from_pending_demo_success(self, mock_notifier, mock_sm_class, admin_handler, sample_pending_user):
+    def test_approve_from_pending_demo_success(self, mock_sm_class, mock_proceed, admin_handler, sample_pending_user):
         """Test approving user from pending_demo state transitions to platform_select."""
         admin_handler._resolve_target = MagicMock(return_value=sample_pending_user)
 
@@ -150,8 +150,9 @@ class TestApproveUser:
         # Should transition to PLATFORM_SELECT from PENDING_DEMO
         mock_sm.transition.assert_called_once_with('123456', UserState.PLATFORM_SELECT)
 
-        # Notification should be sent
-        mock_notifier.return_value.notify_approved.assert_called_once_with('123456', 'ru')
+        # The user's next screen: the key, or the device row (AGENTS.md §72)
+        mock_proceed.assert_called_once_with(
+            admin_handler.bot, admin_handler.db, admin_handler.config, '123456', 'ru')
 
         # Admin confirmation
         admin_handler.bot.send_message.assert_called()
@@ -200,7 +201,7 @@ class TestApproveUser:
         admin_handler._resolve_target = MagicMock(return_value=sample_pending_user)
 
         with patch('bot.handlers.admin.users.StateMachine'), \
-             patch('bot.handlers.admin.users.NotificationService'):
+             patch('bot.handlers.callbacks.user.proceed_after_approval'):
             admin_handler.approve_user('admin_chat', ['123456'])
 
             # Check that confirmation uses user_ID format

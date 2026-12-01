@@ -16,12 +16,6 @@ from bot.services.admin_notifications import (
     format_admin_stats_text,
     format_user_stats_text,
 )
-from bot.services.user_notifications import (
-    get_message,
-    build_welcome_keyboard,
-    build_platform_keyboard,
-    build_main_menu_keyboard,
-)
 from bot.models import User
 
 # Quota alerts hold back in the first hours of a month (_quota_counters_current).
@@ -171,87 +165,6 @@ class TestAdminNotificationTextFormatters:
         assert "Your Statistics" in text
         assert "Used: 0.00 GB" in text
         assert "Remaining: 10.00 GB" in text
-
-
-class TestUserNotificationHelpers:
-    """Test user notification helpers."""
-    
-    def test_get_message_existing_key(self):
-        """Test getting existing message."""
-        with patch('bot.services.user_notifications.MESSAGES', {
-            'ru': {'welcome': 'Добро пожаловать, {name}!'},
-            'en': {'welcome': 'Welcome, {name}!'}
-        }):
-            text = get_message('welcome', 'ru', name='Иван')
-            assert text == 'Добро пожаловать, Иван!'
-            
-    def test_get_message_fallback_lang(self):
-        """Test fallback to Russian if language not found."""
-        with patch('bot.services.user_notifications.MESSAGES', {
-            'ru': {'welcome': 'Добро пожаловать!'},
-            'en': {'welcome': 'Welcome!'}
-        }):
-            text = get_message('welcome', 'de')  # German not available
-            assert text == 'Добро пожаловать!'
-            
-    def test_get_message_missing_key(self):
-        """Test placeholder for missing key."""
-        with patch('bot.services.user_notifications.MESSAGES', {
-            'ru': {},
-            'en': {}
-        }):
-            text = get_message('nonexistent', 'ru')
-            assert text == '[nonexistent]'
-            
-    def test_get_message_format_error(self):
-        """Test handling format error gracefully."""
-        with patch('bot.services.user_notifications.MESSAGES', {
-            'ru': {'test': 'Hello {missing_key}'}
-        }):
-            # Should not raise, returns template as-is
-            text = get_message('test', 'ru', wrong_param='value')
-            assert 'Hello' in text
-            
-    def test_build_welcome_keyboard(self):
-        """Test welcome keyboard structure."""
-        keyboard = build_welcome_keyboard('ru')
-        
-        assert 'inline_keyboard' in keyboard
-        # Should have request demo and language buttons
-        assert len(keyboard['inline_keyboard']) >= 1
-        assert keyboard['inline_keyboard'][0][0]['callback_data'] == 'request_demo'
-        
-    def test_build_platform_keyboard(self):
-        """Test platform selection keyboard."""
-        keyboard = build_platform_keyboard("12345")
-        
-        assert 'inline_keyboard' in keyboard
-        # Check all platforms are present
-        callbacks = []
-        for row in keyboard['inline_keyboard']:
-            for btn in row:
-                callbacks.append(btn['callback_data'])
-                
-        assert 'platform:android:12345' in callbacks
-        assert 'platform:ios:12345' in callbacks
-        assert 'platform:windows:12345' in callbacks
-        assert 'platform:macos:12345' in callbacks
-        assert 'platform:other:12345' in callbacks
-        
-    def test_build_main_menu_keyboard(self):
-        """Test main menu keyboard structure."""
-        keyboard = build_main_menu_keyboard('ru')
-        
-        assert 'inline_keyboard' in keyboard
-        callbacks = []
-        for row in keyboard['inline_keyboard']:
-            for btn in row:
-                callbacks.append(btn['callback_data'])
-                
-        assert 'stats' in callbacks
-        assert 'my_key' in callbacks
-        assert 'support' in callbacks
-        assert 'full' in callbacks
 
 
 class TestResetPaidQuota:

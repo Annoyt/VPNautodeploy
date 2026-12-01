@@ -547,14 +547,18 @@ def sos_text(urls: Optional[Tuple[str, str]], status: List[str], lang: str,
                    "Profiles → Update.\nStill stuck? Switch between Wi-Fi and "
                    "mobile data.")
     else:
+        # NekoVPN's label: nekoRefreshSubscription in the client's
+        # lib/neko/brand.dart. Hiddify stays until its users move (§72).
         refresh = ("<b>2. Обнови основную подписку.</b>\n"
-                   "Hiddify: ⟳ на карточке профиля (или потяни экран вниз).\n"
+                   "NekoVPN: «Обновить подписку» на главной.\n"
                    "FlClash: «Профили» → ⟳ вверху.\n"
+                   "Hiddify: ⟳ на карточке профиля (или потяни экран вниз).\n"
                    "Не помогло — переключись между Wi-Fi и мобильным интернетом."
                    if ru else
                    "<b>2. Refresh your main subscription.</b>\n"
-                   "Hiddify: ⟳ on the profile card (or pull down).\n"
+                   "NekoVPN: «Refresh subscription» on the home screen.\n"
                    "FlClash: Profiles → ⟳ at the top.\n"
+                   "Hiddify: ⟳ on the profile card (or pull down).\n"
                    "Still stuck? Switch between Wi-Fi and mobile data.")
     parts.append(refresh)
     parts.append(("<b>3. Что сейчас работает</b>\n" if ru
@@ -565,6 +569,9 @@ def sos_text(urls: Optional[Tuple[str, str]], status: List[str], lang: str,
 
 
 def sos_keyboard(lang: str, is_ios: bool) -> dict:
+    """The kit and the LAN share. No download row (AGENTS.md §72): whoever
+    asks for help already has an app. ``is_ios`` is kept for the callers;
+    the rows are the same on every device."""
     ru = lang != 'en'
     rows = [
         [{'text': '📦 Офлайн-комплект' if ru else '📦 Offline kit',
@@ -572,9 +579,6 @@ def sos_keyboard(lang: str, is_ios: bool) -> dict:
         [{'text': '📶 Раздать VPN соседям' if ru else '📶 Share VPN nearby',
           'callback_data': CALLBACK_SHARE}],
     ]
-    if not is_ios:
-        from bot.handlers.callbacks.user import client_download_row
-        rows.insert(0, client_download_row())
     return {'inline_keyboard': rows}
 
 
@@ -1101,18 +1105,7 @@ class SosService:
             return None
 
         # The user first: the links matter more than our bookkeeping.
-        is_ios = (getattr(user, 'platform', None) or '') == 'ios'
-        probes, net, order = self._status(user, now)
-        try:
-            urls = emergency_urls(self.config, user)
-        except Exception as e:
-            logger.warning(f"sos: emergency url failed: {e}")
-            urls = None
-        self.bot.send_message(
-            chat_id=chat_id,
-            text=sos_text(urls, status_lines(probes, net, lang), lang, is_ios),
-            parse_mode='HTML', reply_markup=sos_keyboard(lang, is_ios),
-        )
+        net, order = self.send_answer(chat_id, user, now=now)
 
         facts, fact_lines = self._facts(user)
         report_id = self._record(user, SOS_TARGET, facts)
@@ -1127,6 +1120,28 @@ class SosService:
         logger.info(f"sos: user={user.chat_id} asn={getattr(user, 'last_asn', None)} "
                     f"report_id={report_id} agent={agent}")
         return report_id
+
+    def send_answer(self, chat_id, user, *, now: Optional[datetime] = None):
+        """The /sos answer alone: the emergency profile, how to refresh, what
+        works now, the kit and share buttons. Nothing is recorded or posted.
+        «🆘 Не работает» → «🚫 Ничего не грузится» sends it under its own
+        failure report (AGENTS.md §72). Returns ``(net, order)`` for the
+        report /sos posts."""
+        lang = user_lang(user)
+        now = now or utcnow()
+        is_ios = (getattr(user, 'platform', None) or '') == 'ios'
+        probes, net, order = self._status(user, now)
+        try:
+            urls = emergency_urls(self.config, user)
+        except Exception as e:
+            logger.warning(f"sos: emergency url failed: {e}")
+            urls = None
+        self.bot.send_message(
+            chat_id=chat_id,
+            text=sos_text(urls, status_lines(probes, net, lang), lang, is_ios),
+            parse_mode='HTML', reply_markup=sos_keyboard(lang, is_ios),
+        )
+        return net, order
 
     # ---- E16/E23: the NekoVPN app's SOS button ----
 
