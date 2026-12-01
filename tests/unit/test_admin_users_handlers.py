@@ -160,12 +160,11 @@ class TestApproveUser:
                         if 'одобрен' in str(c[1]['text'])]
         assert len(confirm_call) > 0
 
+    @patch('bot.handlers.callbacks.user.proceed_after_approval')
     @patch('bot.handlers.admin.users.StateMachine')
-    @patch('bot.handlers.admin.users.NotificationService')
-    def test_approve_from_other_state_goes_to_demo(self, mock_notifier, mock_sm_class, admin_handler, sample_active_user):
-        """Test approving user from non-pending state transitions to DEMO."""
-        # User is in NEW state (not PENDING_DEMO)
-        sample_active_user.status = 'new'
+    def test_approve_from_platform_select_goes_to_demo(self, mock_sm_class, mock_proceed, admin_handler, sample_active_user):
+        """An approved user who has not picked a device yet goes on to DEMO."""
+        sample_active_user.status = 'platform_select'
         admin_handler._resolve_target = MagicMock(return_value=sample_active_user)
 
         mock_sm = MagicMock()
@@ -173,8 +172,45 @@ class TestApproveUser:
 
         admin_handler.approve_user('admin_chat', ['@activeuser'])
 
-        # Should transition to DEMO (default for non-pending-demo states)
         mock_sm.transition.assert_called_once_with('789012', UserState.DEMO)
+        mock_proceed.assert_called_once_with(
+            admin_handler.bot, admin_handler.db, admin_handler.config, '789012', 'ru')
+
+    @pytest.mark.parametrize('status', ['pending_demo', 'platform_select'])
+    @patch('bot.handlers.callbacks.user.proceed_after_approval')
+    @patch('bot.handlers.admin.users.StateMachine')
+    def test_a_move_that_fails_is_said(self, mock_sm_class, mock_proceed, status, admin_handler, sample_active_user):
+        """The state machine refused: nothing goes to the user (§76)."""
+        sample_active_user.status = status
+        admin_handler._resolve_target = MagicMock(return_value=sample_active_user)
+        mock_sm_class.return_value.transition.return_value = False
+
+        admin_handler.approve_user('admin_chat', ['@activeuser'])
+
+        mock_proceed.assert_not_called()
+        assert admin_handler.bot.send_message.call_args[1]['text'] == \
+            f'❌ @activeuser не одобрен: статус не сменился ({status}).'
+
+    @pytest.mark.parametrize('status,said', [
+        ('new', 'не одобрен'), ('rejected', 'не одобрен'), ('banned', 'не одобрен'),
+        ('demo', 'уже одобрен'), ('paid', 'уже одобрен'), ('support_topic', 'уже одобрен'),
+    ])
+    @patch('bot.handlers.callbacks.user.proceed_after_approval')
+    @patch('bot.handlers.admin.users.StateMachine')
+    def test_approve_from_other_state_moves_nothing(self, mock_sm_class, mock_proceed, status, said, admin_handler, sample_active_user):
+        """No request to approve: no move, nothing to the user, the admin
+        reads the status (§76; a payer in support_topic was moved to demo)."""
+        sample_active_user.status = status
+        admin_handler._resolve_target = MagicMock(return_value=sample_active_user)
+
+        admin_handler.approve_user('admin_chat', ['@activeuser'])
+
+        mock_sm_class.return_value.transition.assert_not_called()
+        mock_sm_class.return_value.set_state.assert_not_called()
+        mock_proceed.assert_not_called()
+        text = admin_handler.bot.send_message.call_args[1]['text']
+        assert said in text and status in text
+        assert 'активирован' not in text
 
     @patch('bot.handlers.admin.users.StateMachine')
     @patch('bot.handlers.admin.users.NotificationService')
@@ -236,31 +272,34 @@ class TestRejectUser:
     @patch('bot.handlers.admin.users.revoke_user_key')
     @patch('bot.handlers.admin.users.StateMachine')
     @patch('bot.handlers.admin.users.NotificationService')
-    def test_reject_revokes_key_and_transitions_state(self, mock_notifier, mock_sm_class, mock_revoke, admin_handler, sample_active_user):
+    def test_reject_revokes_key_and_transitions_state(self, mock_notifier, mock_sm_class, mock_revoke, admin_handler, sample_pending_user):
         """Test reject_user revokes key and transitions to REJECTED."""
-        admin_handler._resolve_target = MagicMock(return_value=sample_active_user)
+        admin_handler._resolve_target = MagicMock(return_value=sample_pending_user)
 
         mock_sm = MagicMock()
         mock_sm_class.return_value = mock_sm
 
-        admin_handler.reject_user('admin_chat', ['@activeuser'])
+        admin_handler.reject_user('admin_chat', ['@testuser'])
 
         # Key should be revoked
         mock_revoke.assert_called_once()
         revoke_args = mock_revoke.call_args
-        assert revoke_args[0][0] == sample_active_user  # user object
+        assert revoke_args[0][0] == sample_pending_user  # user object
 
         # State should transition to REJECTED
-        mock_sm.transition.assert_called_once_with('789012', UserState.REJECTED)
+        mock_sm.transition.assert_called_once_with('123456', UserState.REJECTED)
 
-        # Notification should be sent
-        mock_notifier.return_value.notify_rejected.assert_called_once_with('789012', 'ru')
+        # The reason, then the language — not the language as the reason
+        mock_notifier.return_value.notify_rejected.assert_called_once_with(
+            '123456', 'Заявка отклонена', 'ru')
+        assert sample_pending_user.reject_count == 1
 
     @patch('bot.handlers.admin.users.revoke_user_key')
     @patch('bot.handlers.admin.users.StateMachine')
     @patch('bot.handlers.admin.users.NotificationService')
     def test_reject_clears_email_to_prevent_key_restore(self, mock_notifier, mock_sm_class, mock_revoke, admin_handler, sample_active_user):
         """Test that reject clears email so user can't /mykey old key back."""
+        sample_active_user.status = 'pending_demo'
         admin_handler._resolve_target = MagicMock(return_value=sample_active_user)
 
         # Mock revoke_user_key to clear email
@@ -283,35 +322,70 @@ class TestRejectUser:
     @patch('bot.handlers.admin.users.revoke_user_key')
     @patch('bot.handlers.admin.users.StateMachine')
     @patch('bot.handlers.admin.users.NotificationService')
-    def test_reject_with_different_language(self, mock_notifier, mock_sm_class, mock_revoke, admin_handler, sample_active_user):
+    def test_reject_with_different_language(self, mock_notifier, mock_sm_class, mock_revoke, admin_handler, sample_pending_user):
         """Test reject_user with English language."""
-        sample_active_user.lang = 'en'
-        admin_handler._resolve_target = MagicMock(return_value=sample_active_user)
+        sample_pending_user.lang = 'en'
+        admin_handler._resolve_target = MagicMock(return_value=sample_pending_user)
 
         mock_sm = MagicMock()
         mock_sm_class.return_value = mock_sm
 
-        admin_handler.reject_user('admin_chat', ['@activeuser'])
+        admin_handler.reject_user('admin_chat', ['@testuser'])
 
-        # Notification should use English language
-        mock_notifier.return_value.notify_rejected.assert_called_once_with('789012', 'en')
+        # Notification should use English language, the reason too
+        mock_notifier.return_value.notify_rejected.assert_called_once_with(
+            '123456', 'Request declined', 'en')
 
     @patch('bot.handlers.admin.users.revoke_user_key')
     @patch('bot.handlers.admin.users.StateMachine')
     @patch('bot.handlers.admin.users.NotificationService')
-    def test_reject_sends_admin_confirmation(self, mock_notifier, mock_sm_class, mock_revoke, admin_handler, sample_active_user):
-        """Test reject_user sends confirmation to admin."""
+    def test_a_move_that_fails_changes_nothing(self, mock_notifier, mock_sm_class, mock_revoke, admin_handler, sample_pending_user):
+        """The move comes first: when it fails, the key stays (§76)."""
+        admin_handler._resolve_target = MagicMock(return_value=sample_pending_user)
+        mock_sm_class.return_value.transition.return_value = False
+
+        admin_handler.reject_user('admin_chat', ['@testuser'])
+
+        mock_revoke.assert_not_called()
+        admin_handler.db.save_user.assert_not_called()
+        mock_notifier.return_value.notify_rejected.assert_not_called()
+        assert admin_handler.bot.send_message.call_args[1]['text'] == \
+            '❌ @testuser не отклонён: статус не сменился.'
+
+    @pytest.mark.parametrize('status', [
+        'new', 'platform_select', 'demo', 'paid', 'support_topic', 'rejected', 'banned'])
+    @patch('bot.handlers.admin.users.revoke_user_key')
+    @patch('bot.handlers.admin.users.StateMachine')
+    @patch('bot.handlers.admin.users.NotificationService')
+    def test_reject_without_a_request_touches_nothing(self, mock_notifier, mock_sm_class, mock_revoke, status, admin_handler, sample_active_user):
+        """Only a pending request is rejected: a payer's key stays (§76)."""
+        sample_active_user.status = status
         admin_handler._resolve_target = MagicMock(return_value=sample_active_user)
+
+        admin_handler.reject_user('admin_chat', ['@activeuser'])
+
+        mock_revoke.assert_not_called()
+        mock_sm_class.return_value.transition.assert_not_called()
+        mock_notifier.return_value.notify_rejected.assert_not_called()
+        text = admin_handler.bot.send_message.call_args[1]['text']
+        assert 'не отклонён' in text and status in text
+
+    @patch('bot.handlers.admin.users.revoke_user_key')
+    @patch('bot.handlers.admin.users.StateMachine')
+    @patch('bot.handlers.admin.users.NotificationService')
+    def test_reject_sends_admin_confirmation(self, mock_notifier, mock_sm_class, mock_revoke, admin_handler, sample_pending_user):
+        """Test reject_user sends confirmation to admin."""
+        admin_handler._resolve_target = MagicMock(return_value=sample_pending_user)
 
         mock_sm = MagicMock()
         mock_sm_class.return_value = mock_sm
 
-        admin_handler.reject_user('admin_chat', ['@activeuser'])
+        admin_handler.reject_user('admin_chat', ['@testuser'])
 
         # Check admin confirmation message
         admin_handler.bot.send_message.assert_called()
         confirm_call = [c for c in admin_handler.bot.send_message.call_args_list
-                        if 'отклонён' in str(c[1]['text'])]
+                        if c[1]['text'] == '❌ @testuser отклонён.']
         assert len(confirm_call) > 0
 
 

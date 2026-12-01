@@ -22,9 +22,9 @@ flowchart TD
     A12{"Ещё pending_demo?"}
     A13["Отметка «уже обработан»"]
     A14["Команда /approve"]
-    A15{"Статус pending_demo?"}
+    A15{"Какой статус?"}
     A16["pending_demo → platform_select"]
-    A17["Переход в demo, отказ молча"]
+    A17["Ничего не двигается, админу статус"]
     A18{"Устройство названо с заявкой?"}
     A19["demo и карточка ключа сразу"]
     A20["«✅ Ваша заявка одобрена!» и устройства"]
@@ -50,10 +50,10 @@ flowchart TD
     A12 -->|нет| A13
     A12 -->|да| A16
     A14 --> A15
-    A15 -->|да| A16
-    A15 -->|нет| A17
+    A15 -->|pending_demo| A16
+    A15 -->|platform_select: в demo| A18
+    A15 -->|другой| A17
     A16 --> A18
-    A17 --> A18
     A16 -->|после кнопки| A21
     A18 -->|да| A19
     A18 -->|нет| A20
@@ -73,26 +73,28 @@ flowchart TD
     B1["«❌ Reject» или «❌» в сводке"]
     B2{"Ещё pending_demo?"}
     B3["Отметка «уже обработан»"]
-    B4["Ключ снят с панели, отказов +1"]
-    B5["Статус откатывается в pending_demo"]
+    B4["Ключ снят с панели"]
+    B5["Статус rejected, отказов +1"]
     B6["Юзеру «❌ Заявка отклонена» и причина"]
     B7["Админу «REJECTED», карточка в «Отклонённые»"]
     B8["Команда /reject"]
-    B9["Ключ снят, переход в rejected"]
+    B9["Ключ снят, rejected, отказов +1"]
     B10["Дашборд: кнопка reject"]
     B11["Позже /start: «Осталось попыток: N»"]
     B12{"Попытки остались?"}
     B13["«🔄 Повторить заявку»: схема 02"]
     B14["Без кнопки, заявку не подать"]
     B15["Сброс одобрения"]
-    B16{"Статус banned?"}
+    B16{"rejected или banned?"}
     B17["«❌ Cannot reset…» админу"]
     B18["Клиент удалён, ключ и устройство стёрты"]
-    B19["Юзеру «сброшено», статус снова banned"]
+    B19["Статус new, юзеру «сброшено»"]
     B20["«🚫 Revoke» на старых сообщениях"]
     B21["Ключ снят, banned, юзеру «отклонена»"]
     B22["«👁 Profile» на старых сообщениях"]
     B23["Профиль в личку админа"]
+    B24{"Статус pending_demo?"}
+    B25["Ничего не меняется, админу статус"]
 
     B1 --> B2
     B2 -->|нет| B3
@@ -100,8 +102,10 @@ flowchart TD
     B4 --> B5
     B5 --> B6
     B5 --> B7
-    B8 --> B9
-    B9 -->|причина = код языка| B6
+    B8 --> B24
+    B24 -->|да| B9
+    B24 -->|нет| B25
+    B9 --> B6
     B10 -->|rejected, отказов +1| B6
     B6 -.->|потом /start| B11
     B11 --> B12
@@ -169,10 +173,10 @@ flowchart TD
 | A11 | Админ нажал «✅ Approve» на карточке или «✅ @user» в сводке. Нажатие не от `SUPER_ADMIN_ID` получает «❌ No permission.». | `bot/handlers/callbacks/admin.py` · `ApproveUserHandler.handle` |
 | A12 | Действует только на pending_demo: повторное нажатие ничего не меняет у пользователя. | `bot/handlers/callbacks/admin.py` · `ApproveUserHandler._approve_user` |
 | A13 | Карточка правится в «✅ APPROVED (already)», в сводке появляется строка «✅ @user — уже обработан (статус)». | `bot/handlers/callbacks/base.py` · `ForumMessageService.update_request_message`; `bot/handlers/callbacks/base.py` · `BaseCallbackHandler._refresh_digest` |
-| A14 | `/approve @username` или `/approve <chat_id>` (только админ; при форуме — только в форум-группе). Ответ «✅ @x одобрен и активирован.» приходит при любом исходе. | `bot/handlers/admin/users.py` · `AdminUsersMixin.approve_user`; `bot/handlers/admin/base.py` · `AdminHandlerBase._resolve_target` |
-| A15 | /approve смотрит на статус: pending_demo — обычное одобрение, иначе переход прямо в demo. | `bot/handlers/admin/users.py` · `AdminUsersMixin.approve_user` |
+| A14 | `/approve @username` или `/approve <chat_id>` (только админ; при форуме — только в форум-группе). «✅ @x одобрен и активирован.» — только когда статус сдвинулся; иначе A17. | `bot/handlers/admin/users.py` · `AdminUsersMixin.approve_user`; `bot/handlers/admin/base.py` · `AdminHandlerBase._resolve_target` |
+| A15 | /approve смотрит на статус: pending_demo — обычное одобрение (A16); platform_select (одобрен, устройство не выбрано) — переход в demo и сразу A18; любой другой — A17. | `bot/handlers/admin/users.py` · `AdminUsersMixin.approve_user` |
 | A16 | pending_demo → platform_select. | `bot/core/state_machine.py` · `StateMachine.transition`; `bot/handlers/callbacks/admin.py` · `ApproveUserHandler._approve_user` |
-| A17 | Переход в demo разрешён только из platform_select (demo и support_topic остаются как есть). Из new, rejected и banned он отклоняется без сообщения, но дальше идёт шаг A18: пользователь получает ряд устройств или, если устройство известно, отказ выдачи ключа «⚠️ Для получения ключа нужно пройти одобрение…». | `bot/handlers/admin/users.py` · `AdminUsersMixin.approve_user`; `bot/handlers/callbacks/user.py` · `GetKeyHandler._process_key_request` |
+| A17 | Ничего не двигается, пользователю ничего. Админу при demo, paid и support_topic — «ℹ️ @x уже одобрен (статус …).», при new, rejected и banned — «❌ @x не одобрен: статус …, заявки на рассмотрении нет.»; не удался сам переход — «❌ @x не одобрен: статус не сменился (…).». До 01.12 (§76) и админ, и пользователь слышали «одобрен», хотя переход отклонялся, а платный с тикетом (support_topic) уходил в demo. | `bot/handlers/admin/users.py` · `AdminUsersMixin.approve_user`; `bot/handlers/admin/users.py` · `_not_approved_text` |
 | A18 | Устройство уже сохранено (пришло с заявкой `request_demo:<p>`) — ключ сразу; иначе вопрос об устройстве. | `bot/handlers/callbacks/user.py` · `proceed_after_approval` |
 | A19 | platform_select → demo, затем ключ: создаётся на панели 3x-ui (или возвращается старый) и приходит карточка ключа. | `bot/handlers/callbacks/user.py` · `issue_key`; `bot/handlers/callbacks/user.py` · `GetKeyHandler._process_key_request`; `bot/handlers/callbacks/user.py` · `PlatformSelectHandler._process_platform_selection` |
 | A20 | «✅ Ваша заявка одобрена! На чём будешь пользоваться VPN? Ключ придёт сразу.» и ряд «📱 Android · 🍎 iPhone · 💻 Компьютер» (`platform:<p>`). Нажатие сохраняет устройство и ведёт в A19. | `bot/services/notifications.py` · `NotificationService.notify_approved`; `bot/utils/keyboards.py` · `platform_keyboard`; `bot/handlers/callbacks/user.py` · `PlatformSelectHandler._process_platform_selection` |
@@ -182,26 +186,28 @@ flowchart TD
 | B1 | Админ нажал «❌ Reject» или «❌» в сводке; не админ получает «❌ No permission.». | `bot/handlers/callbacks/admin.py` · `RejectUserHandler.handle` |
 | B2 | Действует только на pending_demo. | `bot/handlers/callbacks/admin.py` · `RejectUserHandler._reject_user` |
 | B3 | Карточка правится в «❌ REJECTED (already)», в сводке — строка «❌ @user — уже обработан (статус)». | `bot/handlers/callbacks/base.py` · `ForumMessageService.update_request_message`; `bot/handlers/callbacks/base.py` · `BaseCallbackHandler._refresh_digest` |
-| B4 | Ключ отзывается (клиент панели и резервной DE-ноды, uuid и почта панели стёрты), `reject_count` + 1. | `bot/services/user_lifecycle.py` · `revoke_user_key`; `bot/handlers/callbacks/admin.py` · `RejectUserHandler._reject_user` |
-| B5 | Статус переходит в rejected, но следом `save_user` записывает объект, прочитанный до перехода: статус снова pending_demo, `previous_state` прежний. Заявка опять в `/pending` и в сводке, хотя пользователю сказано «отклонена». | `bot/handlers/callbacks/admin.py` · `RejectUserHandler._reject_user`; `bot/core/repositories/user.py` · `UserRepository.save` |
-| B6 | Пользователю «❌ Заявка отклонена. Причина: …». Кнопка и дашборд пишут «Отсутствует username в Telegram» (без @username) или «Заявка отклонена»; `/reject` передаёт вместо причины код языка, выходит «Причина: ru». | `bot/services/notifications.py` · `NotificationService.notify_rejected` |
+| B4 | Ключ отзывается (клиент панели и резервной DE-ноды, uuid и почта панели стёрты). | `bot/services/user_lifecycle.py` · `revoke_user_key`; `bot/handlers/callbacks/admin.py` · `RejectUserHandler._reject_user` |
+| B5 | pending_demo → rejected, затем `reject_count` + 1 на строке, перечитанной после перехода. До 01.12 (§76) сохранялся объект, прочитанный до перехода: статус откатывался в pending_demo, и заявка оставалась в `/pending` и в сводке, хотя пользователю сказано «отклонена». | `bot/handlers/callbacks/admin.py` · `RejectUserHandler._reject_user`; `bot/core/repositories/user.py` · `UserRepository.save` |
+| B6 | Пользователю «❌ Заявка отклонена. Причина: …» на его языке. Причина одна у кнопки, `/reject` и дашборда: «Отсутствует username в Telegram» (нет @username) или «Заявка отклонена», по-английски «No Telegram username» или «Request declined». До 01.12 (§76) `/reject` ставил на место причины код языка («Причина: ru», всегда по-русски). | `bot/services/notifications.py` · `NotificationService.notify_rejected`; `bot/services/admin_notifications.py` · `reject_reason` |
 | B7 | Карточка правится в «❌ REJECTED» (сводка — строка «❌ @user — отклонён»); при форуме — карточка «❌ Request Rejected» в `TOPIC_REJECTED` с кнопкой «🔄 Reset Approval»; подтверждение «❌ User <id> rejected.» (из топика заявок — в `TOPIC_REJECTED`). | `bot/handlers/callbacks/admin.py` · `RejectUserHandler._update_forum`; `bot/handlers/callbacks/admin.py` · `RejectUserHandler._send_rejected_topic_card`; `bot/services/admin_notifications.py` · `build_rejected_user_keyboard`; `bot/handlers/callbacks/admin.py` · `RejectUserHandler._notify_admin` |
-| B8 | `/reject @username` или `/reject <chat_id>`: статус заранее не проверяется. | `bot/handlers/admin/users.py` · `AdminUsersMixin.reject_user` |
-| B9 | Ключ отзывается у любого статуса, даже у платного; переход в rejected удаётся только из pending_demo, иначе статус молча остаётся. `reject_count` не растёт. Админу «❌ @x отклонён.». | `bot/handlers/admin/users.py` · `AdminUsersMixin.reject_user`; `bot/services/user_lifecycle.py` · `revoke_user_key` |
-| B10 | Дашборд, действие reject: только pending_demo → rejected (иначе 400), затем строка перечитывается, `reject_count` + 1, ключ отзывается, причина как у кнопки. Статус не откатывается. | `bot/core/web_server.py` · `WebAppServer.handle_user_action`; `bot/core/web_server.py` · `WebAppServer._execute_action_side_effects` |
+| B8 | `/reject @username` или `/reject <chat_id>`. | `bot/handlers/admin/users.py` · `AdminUsersMixin.reject_user` |
+| B9 | Как у кнопки: pending_demo → rejected, затем на перечитанной строке ключ отзывается и `reject_count` + 1, причина — B6. Админу «❌ @x отклонён.». Не удался сам переход — ничего не меняется, админу «❌ @x не отклонён: статус не сменился.». | `bot/handlers/admin/users.py` · `AdminUsersMixin.reject_user`; `bot/services/user_lifecycle.py` · `revoke_user_key` |
+| B10 | Дашборд, действие reject: из pending_demo → rejected, затем строка перечитывается, `reject_count` + 1, ключ отзывается, причина та же, что у кнопки (B6). Статус не откатывается. Другие статусы — ответ 400, кроме уже rejected: переход в тот же статус таблица пропускает, и повтор снова считает отказ и снова пишет пользователю (у отклонённых кнопки нет — только двойное нажатие или старая строка). | `bot/core/web_server.py` · `WebAppServer.handle_user_action`; `bot/core/web_server.py` · `WebAppServer._execute_action_side_effects`; `bot/services/admin_notifications.py` · `reject_reason` |
 | B11 | /start отклонённого: «❌ Заявка отклонена. Осталось попыток: N», N = `MAX_REJECT_RETRIES` (10) − `reject_count`. | `bot/handlers/commands.py` · `CommandHandler.handle_start`; `bot/services/notifications.py` · `NotificationService.notify_rejected_can_retry` |
 | B12 | Кнопка повтора есть, пока N > 0. | `bot/services/notifications.py` · `NotificationService.notify_rejected_can_retry` |
 | B13 | «🔄 Повторить заявку» (`request_demo`) — новая заявка без устройства (схема 02, после одобрения — A20). Ряд устройств из приветствия тоже подаёт заявку, пока попытки есть. | `bot/services/notifications.py` · `NotificationService.notify_rejected_can_retry`; `bot/handlers/callbacks/user.py` · `DemoRequestHandler._can_request_demo` |
 | B14 | Попыток нет: сообщение без кнопки, а кнопки заявки отвечают им же. | `bot/handlers/callbacks/user.py` · `DemoRequestHandler._notify_already_requested`; `bot/services/notifications.py` · `NotificationService.notify_rejected_can_retry` |
 | B15 | «🔄 Reset Approval» (`reset_approval:<id>`) на карточке в «Отклонённых» — единственное место, где эта кнопка рисуется. | `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler.handle` |
-| B16 | Переход в new разрешён только из banned, а кнопка висит у отклонённых. | `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._reset_approval`; `bot/config/constants.py` · `STATE_TRANSITIONS` |
-| B17 | «❌ Cannot reset user <id>: invalid state transition from <статус>» в тот же чат и топик. | `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._send_transition_error` |
-| B18 | Из banned: клиент удаляется с панели, uuid, почта панели и устройство стираются, `reject_count` = 0. | `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._remove_from_xui`; `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._clear_user_data` |
-| B19 | Пользователю «⚠️ Ваше одобрение было сброшено. Вы можете подать новую заявку через /start», админу «🔄 Approval reset for user …». Но `_clear_user_data` сохраняет объект, прочитанный до перехода, и статус снова banned. | `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._notify_user_reset`; `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._notify_admin`; `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._clear_user_data` |
+| B16 | Сбрасываются только rejected и banned, в обход таблицы переходов (`set_state`), как `/reset` и сброс в дашборде. До 01.12 (§76) кнопка шла через `transition`, а таблица пускает в new только из banned: у отклонённых, где кнопка рисуется, сброс не работал. | `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._reset_approval`; `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler.RESETTABLE_STATUSES`; `bot/core/state_machine.py` · `StateMachine.set_state` |
+| B17 | Другой статус (второе нажатие — уже new; карточка старая, а пользователь снова подал заявку, одобрен или платит): «❌ Cannot reset user <id>: invalid state transition from <статус>» в тот же чат и топик, ничего не меняется. Тот же ответ, если не удалась сама смена статуса: тоже ничего не меняется. | `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._send_transition_error` |
+| B18 | Клиент удаляется с панели; uuid, почта панели и устройство стираются, `reject_count` = 0 — после смены статуса, на перечитанной строке: строка записывается целиком. | `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._remove_from_xui`; `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._clear_user_data` |
+| B19 | Статус new. Пользователю «⚠️ Ваше одобрение было сброшено. Вы можете подать новую заявку через /start», админу «🔄 Approval reset for user …». До 01.12 (§76) данные стирались после перехода на строке, прочитанной до него, и статус снова становился banned. | `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._notify_user_reset`; `bot/handlers/callbacks/admin.py` · `ResetApprovalHandler._notify_admin`; `bot/core/state_machine.py` · `StateMachine.set_state` |
 | B20 | «🚫 Revoke» (`revoke:<id>`) есть только на старых сообщениях: собирающая её клавиатура нигде не вызывается. | `bot/handlers/callbacks/admin.py` · `RevokeUserHandler.handle`; `bot/services/admin_notifications.py` · `build_approved_user_keyboard` |
 | B21 | Ключ отзывается, переход в banned (из любого статуса с 01.12; до этого из platform_select и support_topic отказ был молча). Пользователю «❌ Заявка отклонена. Причина: Access revoked by administrator», админу «🚫 User <id> access revoked.». | `bot/handlers/callbacks/admin.py` · `RevokeUserHandler._revoke_user`; `bot/services/user_lifecycle.py` · `revoke_user_key` |
 | B22 | «👁 Profile» (`profile:<id>`) тоже только на старых сообщениях. | `bot/handlers/callbacks/admin.py` · `AdminProfileHandler.handle`; `bot/services/admin_notifications.py` · `build_admin_request_keyboard` |
 | B23 | «👤 Профиль пользователя»: имя, ID, статус, платформа, язык, дата — в личку админа, даже если кнопка нажата в форуме. | `bot/handlers/callbacks/admin.py` · `AdminProfileHandler._show_profile` |
+| B24 | /reject отклоняет только заявку: статус pending_demo. | `bot/handlers/admin/users.py` · `AdminUsersMixin.reject_user` |
+| B25 | Другой статус: ключ не трогается, статус и `reject_count` не меняются, пользователю ничего. Админу «❌ @x не отклонён: статус …, заявки на рассмотрении нет.», одобренному (platform_select, demo, paid, support_topic) — ещё «Закрыть доступ — /ban.». До 01.12 (§76) ключ отзывался у любого статуса, даже у платного, а статус молча оставался. | `bot/handlers/admin/users.py` · `AdminUsersMixin.reject_user` |
 | C1 | Задача `remind_stuck` раз в `reminder_interval_hours` (6; читается при старте бота). | `bot/services/notifications.py` · `NotificationService._remind_stuck_sync`; `bot/services/notifications.py` · `NotificationService.start_scheduler` |
 | C2 | Дашборд, `POST /api/admin/reminders/send`: всей когорте new или platform_select (с @username) или одному пользователю; `force` по умолчанию включён и снимает лимиты C5. | `bot/core/web_server.py` · `WebAppServer.handle_admin_reminders_send`; `bot/services/notifications.py` · `NotificationService.send_reminders_to_cohort`; `bot/services/notifications.py` · `NotificationService.send_reminder_to_chat` |
 | C3 | Статус new или platform_select, @username не пустой, аккаунт старше `reminder_min_age_hours` (24). Без @username напоминаний нет. | `bot/services/notifications.py` · `NotificationService._remind_stuck_sync` |
@@ -233,10 +239,10 @@ flowchart TD
 | A11 | `tests/unit/test_pending_digest_refresh.py::TestApproveFromDigest::test_non_admin_click_is_denied`; `tests/unit/test_security.py::TestAuthorization::test_callback_approve_requires_admin`; `tests/unit/test_callbacks_commands_utils_wave_d.py::TestAdminCallbackHandlersEdgeCases::test_approve_user_missing_target_id` |
 | A12 | `tests/unit/test_pending_digest_refresh.py::TestApproveFromDigest::test_already_processed_leaves_trace_without_transition` |
 | A13 | `tests/unit/test_pending_digest_refresh.py::TestApproveFromDigest::test_already_processed_leaves_trace_without_transition` |
-| A14 | `tests/unit/test_admin_users_handlers.py::TestApproveUser`; `tests/integration/test_bot_flow.py::TestDemoRequest::test_manual_approval_sends_the_key_without_asking` |
-| A15 | `tests/unit/test_admin_users_handlers.py::TestApproveUser::test_approve_from_pending_demo_success`; `tests/unit/test_admin_users_handlers.py::TestApproveUser::test_approve_from_other_state_goes_to_demo` |
+| A14 | `tests/unit/test_admin_users_handlers.py::TestApproveUser`; `tests/integration/test_bot_flow.py::TestDemoRequest::test_manual_approval_sends_the_key_without_asking`; `tests/integration/test_admin_request_handlers.py::TestApproveCommand` |
+| A15 | `tests/unit/test_admin_users_handlers.py::TestApproveUser::test_approve_from_pending_demo_success`; `tests/unit/test_admin_users_handlers.py::TestApproveUser::test_approve_from_platform_select_goes_to_demo`; `tests/unit/test_admin_users_handlers.py::TestApproveUser::test_approve_from_other_state_moves_nothing` |
 | A16 | `tests/unit/test_pending_digest_refresh.py::TestApproveFromDigest::test_digest_is_rerendered_not_wiped`; `tests/integration/test_bot_flow.py::TestDemoRequest::test_manual_approval_sends_the_key_without_asking` |
-| A17 | `tests/unit/test_admin_users_handlers.py::TestApproveUser::test_approve_from_other_state_goes_to_demo`; `tests/unit/test_get_key_handler_phase1.py::TestStatusGuard` |
+| A17 | `tests/integration/test_admin_request_handlers.py::TestApproveCommand::test_no_request_no_message_to_the_user`; `tests/integration/test_admin_request_handlers.py::TestApproveCommand::test_a_payer_with_a_ticket_stays_a_payer`; `tests/unit/test_admin_users_handlers.py::TestApproveUser::test_approve_from_other_state_moves_nothing`; `tests/unit/test_admin_users_handlers.py::TestApproveUser::test_a_move_that_fails_is_said` |
 | A18 | `tests/integration/test_bot_flow.py::TestDemoRequest::test_manual_approval_sends_the_key_without_asking`; `tests/integration/test_bot_flow.py::TestDemoRequest::test_without_a_device_the_approval_asks_for_it` |
 | A19 | `tests/integration/test_bot_flow.py::TestDemoRequest::test_auto_approved_with_a_device_gets_the_key`; `tests/integration/test_bot_flow.py::TestDevicePick::test_after_the_approval_the_tap_issues_the_key`; `tests/unit/test_get_key_handler_phase1.py::TestSendKeyValidation::test_sends_subscription_url` |
 | A20 | `tests/integration/test_bot_flow.py::TestDemoRequest::test_without_a_device_the_approval_asks_for_it`; `tests/unit/test_notifications.py::TestNotificationService::test_notify_approved` |
@@ -246,26 +252,28 @@ flowchart TD
 | B1 | `tests/unit/test_pending_digest_refresh.py::TestRejectFromDigest`; `tests/unit/test_security.py::TestAuthorization::test_callback_reject_requires_admin`; `tests/unit/test_callbacks_commands_utils_wave_d.py::TestAdminCallbackHandlersEdgeCases::test_reject_user_not_found` |
 | B2 | — |
 | B3 | — |
-| B4 | `tests/unit/test_pending_digest_refresh.py::TestRejectFromDigest::test_digest_is_rerendered_with_reject_trace` |
-| B5 | — |
-| B6 | `tests/unit/test_notifications.py::TestNotificationService::test_notify_rejected`; `tests/unit/test_notifications.py::TestNotificationService::test_notify_rejected_no_reason` |
+| B4 | `tests/unit/test_pending_digest_refresh.py::TestRejectFromDigest::test_digest_is_rerendered_with_reject_trace`; `tests/integration/test_admin_request_handlers.py::TestRejectButton::test_the_request_stays_rejected` |
+| B5 | `tests/integration/test_admin_request_handlers.py::TestRejectButton::test_the_request_stays_rejected` |
+| B6 | `tests/unit/test_notifications.py::TestNotificationService::test_notify_rejected`; `tests/unit/test_notifications.py::TestNotificationService::test_notify_rejected_no_reason`; `tests/integration/test_admin_request_handlers.py::TestRejectButton::test_the_reason_is_in_the_users_language`; `tests/integration/test_admin_request_handlers.py::TestRejectCommand::test_the_reason_not_the_language_code`; `tests/integration/test_admin_request_handlers.py::TestRejectCommand::test_an_english_user_reads_english` |
 | B7 | `tests/unit/test_pending_digest_refresh.py::TestRejectFromDigest`; `tests/unit/test_notifications_helpers.py::TestAdminNotificationKeyboards::test_build_rejected_user_keyboard` |
-| B8 | `tests/unit/test_admin_users_handlers.py::TestRejectUser` |
-| B9 | `tests/unit/test_admin_users_handlers.py::TestRejectUser::test_reject_revokes_key_and_transitions_state`; `tests/unit/test_admin_users_handlers.py::TestRejectUser::test_reject_sends_admin_confirmation` |
-| B10 | `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_reject_persists_status_and_count` |
+| B8 | `tests/unit/test_admin_users_handlers.py::TestRejectUser`; `tests/integration/test_admin_request_handlers.py::TestRejectCommand` |
+| B9 | `tests/unit/test_admin_users_handlers.py::TestRejectUser::test_reject_revokes_key_and_transitions_state`; `tests/unit/test_admin_users_handlers.py::TestRejectUser::test_reject_sends_admin_confirmation`; `tests/integration/test_admin_request_handlers.py::TestRejectCommand::test_the_rejection_counts`; `tests/unit/test_admin_users_handlers.py::TestRejectUser::test_a_move_that_fails_changes_nothing` |
+| B10 | `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_reject_persists_status_and_count`; `tests/integration/test_admin_request_handlers.py::TestDashboard::test_the_reject_reason_is_the_buttons`; `tests/integration/test_admin_request_handlers.py::TestDashboard::test_the_reject_takes_the_key` |
 | B11 | `tests/unit/test_user_journey_fixes.py::TestCommandsStartRejected::test_start_rejected_user` |
 | B12 | `tests/unit/test_user_journey_fixes.py::TestNotificationsNewMethods::test_notify_rejected_can_retry_shows_remaining`; `tests/unit/test_user_journey_fixes.py::TestNotificationsNewMethods::test_notify_rejected_can_retry_no_retries_left` |
 | B13 | `tests/unit/test_user_journey_fixes.py::TestRejectedUserReapply::test_rejected_user_can_request_demo` |
 | B14 | `tests/unit/test_user_journey_fixes.py::TestRejectedUserReapply::test_rejected_user_rate_limited`; `tests/integration/test_bot_flow.py::TestDemoRequest::test_who_cannot_request_hears_where_they_stand` |
-| B15 | — |
-| B16 | — |
-| B17 | — |
-| B18 | — |
-| B19 | — |
+| B15 | `tests/integration/test_admin_request_handlers.py::TestResetApproval` |
+| B16 | `tests/integration/test_admin_request_handlers.py::TestResetApproval::test_a_rejected_user_is_reset`; `tests/integration/test_admin_request_handlers.py::TestResetApproval::test_a_banned_user_is_reset_for_real` |
+| B17 | `tests/integration/test_admin_request_handlers.py::TestResetApproval::test_an_old_card_never_wipes_a_working_user`; `tests/integration/test_admin_request_handlers.py::TestResetApproval::test_a_reset_whose_move_fails_changes_nothing` |
+| B18 | `tests/integration/test_admin_request_handlers.py::TestResetApproval::test_a_rejected_user_is_reset` |
+| B19 | `tests/integration/test_admin_request_handlers.py::TestResetApproval::test_a_rejected_user_is_reset`; `tests/integration/test_admin_request_handlers.py::TestResetApproval::test_a_banned_user_is_reset_for_real` |
 | B20 | `tests/unit/test_security.py::TestAuthorization::test_callback_revoke_requires_admin`; `tests/unit/test_callbacks_commands_utils_wave_d.py::TestAdminCallbackHandlersEdgeCases::test_revoke_user_missing_target_id` |
 | B21 | — |
 | B22 | — |
 | B23 | — |
+| B24 | `tests/unit/test_admin_users_handlers.py::TestRejectUser::test_reject_without_a_request_touches_nothing`; `tests/integration/test_admin_request_handlers.py::TestRejectCommand::test_a_payer_keeps_the_key` |
+| B25 | `tests/unit/test_admin_users_handlers.py::TestRejectUser::test_reject_without_a_request_touches_nothing`; `tests/integration/test_admin_request_handlers.py::TestRejectCommand::test_a_payer_keeps_the_key` |
 | C1 | — |
 | C2 | — |
 | C3 | — |
@@ -285,11 +293,7 @@ flowchart TD
 - A2 — сами признаки (Premium, @username, описание, фото, сбой `getChat`) не проверены: в тестах проверка аккаунта подменена готовым ответом.
 - A8 — сводка в личку без форума не проверена, и ни один тест не замечает, что карточка в личке уходит без `parse_mode`.
 - A13 — отметка «APPROVED (already)» на одиночной карточке не проверена, только строка в сводке.
-- A17 — что получают админ и пользователь, когда `/approve` не может перевести статус (new, rejected, banned), не проверено: тест подменяет StateMachine и проверяет только вызов.
 - B2, B3 — повторное «❌» по уже обработанной заявке не проверено.
-- B4, B5 — итоговая строка после «❌ Reject» на настоящей базе не проверена: тесты кнопки работают с подменённой базой, поэтому откат статуса в pending_demo не виден. У дашборда такой тест есть (B10), у кнопки нет.
-- B9 — тест `/reject` ожидает вызов `notify_rejected(chat_id, lang)`, то есть закрепляет код языка на месте причины.
-- B15–B19 — «🔄 Reset Approval» не проверена совсем.
 - B21 — сам отзыв по «🚫 Revoke» не проверен, только отказ не-админу и пустой id (B20).
 - B22, B23 — «👁 Profile» не проверена.
 - C1–C6, C9 — отбор, лимиты и запись напоминаний, ручная отправка с дашборда не проверены; проверены только клавиатуры (C7, C8).

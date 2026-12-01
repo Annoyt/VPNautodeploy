@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§74: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§76: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -168,6 +168,7 @@ Files with this mark: `test_database.py`, `test_security.py`, `test_state_machin
 |------------------|----------------|
 | `bot/core/state_machine.py` | `tests/unit/test_state_machine.py` |
 | `bot/handlers/callbacks/user*.py` | Corresponding unit + integration callback tests |
+| What the admin's request buttons and commands do: /approve and /reject (`bot/handlers/admin/users.py`), `RejectUserHandler` / `ResetApprovalHandler` / `MailRequestHandler` in `bot/handlers/callbacks/admin.py`, `reject_reason` in `bot/services/admin_notifications.py`, `address_owner` and the request card in `bot/services/mail_intake.py`, who may close a ticket (`CloseTicketHandler`, the /close check in `ForumHandler.handle`) | `tests/integration/test_admin_request_handlers.py` (real sqlite: the row a user is left with), `tests/unit/test_admin_users_handlers.py`, `tests/unit/test_mail_intake.py`; `docs/flows/05-request-handling-admin.md` (A14–A17, B4–B10, B15–B19, B24–B25) `12-email-channels.md` (B17, C9, C14, C15, C18, C19, C25–C28) and `08-support-tickets.md` (B2, B13, B25–B27); §76 |
 | `bot/utils/user_label.py` (how an admin sees a user) | `userLabel` in `bot/webapp/app.js` (the same rule), `tests/integration/test_email_user_labels.py`, `TestEmailUsers` in `tests/e2e/test_dashboard_playwright.py` |
 | `bot/services/xui_service.py` | `tests/integration/test_xui_service.py`, `tests/integration/test_code_review_fixes.py` |
 | The monthly renewal: `_reset_demo_quota_sync`, `_reset_paid_quota_sync`, `_recheck_renewed_sync` in `bot/services/notifications.py`, `XUIService._renew_client_async` / `renewal_problems_sync`, the hold in `_send_quota_threshold_alerts` | `tests/integration/test_monthly_renew_race.py` (the panel turns clients off between the bot's calls), `tests/unit/test_notifications_helpers.py`, `tests/integration/test_xui_client_field_preservation.py`; `docs/flows/10-traffic-accounting.md` (parts 1 and 2); §73 |
@@ -324,3 +325,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §72. The bot's flow: the device at /start, one key card, the plan in the menu (2026-12-01) — [docs/insights/72-the-bot-flow-device-at-start-one-key-card.md](docs/insights/72-the-bot-flow-device-at-start-one-key-card.md)
 - §73. The monthly renewal: counters first, a re-read after it, quota alerts that wait (2026-12-01) — [docs/insights/73-the-monthly-renewal-counters-first.md](docs/insights/73-the-monthly-renewal-counters-first.md)
 - §74. Paid access: a charge grants once, one date rule, the reserve follows the date, every payer reminded (2026-12-01) — [docs/insights/74-paid-access-a-charge-grants-once.md](docs/insights/74-paid-access-a-charge-grants-once.md)
+- §76. The admin's side of requests: each button and command does what it says (2026-12-01) — [docs/insights/76-admin-request-handlers-do-what-they-say.md](docs/insights/76-admin-request-handlers-do-what-they-say.md)

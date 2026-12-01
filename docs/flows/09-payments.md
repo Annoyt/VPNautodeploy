@@ -242,7 +242,7 @@ flowchart TD
 | C12 | «Invalid transition: статус → paid», ничего не записано. | `bot/core/web_server.py` · `WebAppServer.handle_user_action` |
 | C13 | Срок = max(сейчас, текущий срок) + 30 дней в UTC, то же правило (A13); новая активная строка subscriptions (monthly) с этим сроком. | `bot/core/web_server.py` · `WebAppServer.handle_user_action`; `bot/services/billing.py` · `extended_paid_until`; `bot/core/database.py` · `Database.create_subscription` |
 | C14 | grant_paid_access (часть 2); статус уже paid. panel_ok = false — только запись в лог, дашборд показывает успех. | `bot/core/web_server.py` · `WebAppServer.handle_user_action`; `bot/services/billing.py` · `grant_paid_access` |
-| C15 | «⭐ Вам выдан полный доступ! / Теперь доступны все протоколы (включая Hysteria2 Turbo) и резервный сервер в Германии. Обновите подписку в приложении, чтобы изменения подтянулись.» (ru/en); юзеру ext_* — письмом. Без сервиса уведомлений не уходит ничего, хотя доступ уже выдан. | `bot/core/web_server.py` · `WebAppServer._execute_action_side_effects`; `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
+| C15 | «⭐ Вам выдан полный доступ! / Теперь доступны все протоколы и резервный сервер в Германии. Обновите подписку в приложении, чтобы изменения подтянулись.» (ru/en); юзеру ext_* — письмом. Без сервиса уведомлений не уходит ничего, хотя доступ уже выдан. Turbo текст не называет: он выключен с 21.09 (до 01.12 обещал «включая Hysteria2 Turbo», §76). | `bot/core/web_server.py` · `WebAppServer._execute_action_side_effects`; `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
 | C16 | Аудит webapp_grant_paid, событие user_update по WebSocket, ответ JSON с новым статусом. | `bot/core/web_server.py` · `WebAppServer.handle_user_action`; `bot/core/web_server.py` · `WebAppServer._broadcast_ws` |
 | D1 | Планировщик бота раз в час запускает проверку в своём потоке. | `bot/services/notifications.py` · `NotificationService.start_scheduler`; `bot/services/notifications.py` · `NotificationService._check_expiring_subscriptions_sync`; `bot/services/notifications.py` · `NotificationService.check_expiring_subscriptions` |
 | D2 | Активные строки subscriptions, чей срок в ближайшие 24 ч, и плательщики (paid, support_topic) без активной строки — по сроку в users: у тех, кто платил только звёздами до выкатки этого изменения (§74), строки нет до следующей оплаты (B8). У кого строка есть, решает строка. | `bot/core/database.py` · `Database.get_expiring_subscriptions` |
@@ -321,7 +321,7 @@ flowchart TD
 | C12 | `tests/unit/test_web_server.py::TestWebAppServer::test_user_action_grant_paid_invalid_transition_400`; `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_grant_paid_invalid_from_banned` |
 | C13 | `tests/integration/test_paid_until_extension.py::TestOneRule`; `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_grant_paid_full_grant`; `tests/unit/test_web_server.py::TestWebAppServer::test_user_action_grant_paid_runs_billing_grant` |
 | C14 | `tests/unit/test_web_server.py::TestWebAppServer::test_user_action_grant_paid_runs_billing_grant`; `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_grant_paid_full_grant`; `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_grant_paid_never_lowers_hand_raised_quota` |
-| C15 | — |
+| C15 | `tests/integration/test_admin_request_handlers.py::TestDashboard::test_the_grant_promises_no_turbo` |
 | C16 | `tests/e2e/test_dashboard_playwright.py::TestDashboardSmoke::test_confirm_flow_grant_paid` |
 | D1 | `tests/integration/test_expiry_reminder.py::TestTheReminder`; `tests/unit/test_async_db_calls.py::TestNotificationsAsyncDB::test_check_expiring_subscriptions_uses_to_thread` |
 | D2 | `tests/integration/test_expiry_reminder.py::TestTheReminder` |
@@ -353,6 +353,6 @@ flowchart TD
 - B10 — первый ключ после оплаты создаётся с демо-значениями: не проверено и не исправлено (§44).
 - C6, C7 — предупреждение админу «⚠️ x-ui sync failed» не проверено.
 - C9 — ответы /approve_payment без номера топика (в форуме — в общий топик) не проверены.
-- C15 — уведомление «⭐ Вам выдан полный доступ!» не проверено: ни текст, ни письмо для ext_*, ни пропуск без сервиса уведомлений.
+- C15 — письмо для ext_* и пропуск без сервиса уведомлений не проверены; проверен только текст (без Turbo).
 - D5 — отметка «напомнили» без доставки для ext_* не проверена.
 - D6 — выключение ключа делает панель exit; со стороны бота проверена только строка меню «⌛ Подписка закончилась».
