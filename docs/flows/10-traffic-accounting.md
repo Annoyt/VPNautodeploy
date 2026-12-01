@@ -19,7 +19,9 @@ flowchart TD
     A9 --> A10{"Панель ответила?"}
     A10 -->|нет| A11["Ничего не пишет и не шлёт"]
     A10 -->|да| A12["users.traffic_up/down в ГБ"]
-    A12 --> A13{"Активный ключ с лимитом?"}
+    A12 --> A21{"Первые 6 ч месяца, продление ещё не прошло?"}
+    A21 -->|да| A11
+    A21 -->|нет| A13{"Активный ключ с лимитом?"}
     A13 -->|нет| A11
     A13 -->|да| A14{"Израсходовано ≥ 100 %?"}
     A14 -->|да| A15["«🚫 Месячный трафик исчерпан»"]
@@ -41,13 +43,17 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    B1["1-е число, 00:00: месячный сброс"] -->|сначала| B2["Платные: status paid с ключом"]
+    B1["1-е число, 00:00 UTC: месячный сброс"] -->|сначала| B2["Платные: status paid с ключом"]
     B1 -->|затем| B10["Демо: status demo с ключом"]
+    B22["Старт бота"] --> B23{"Продление месяца прошло или его уже догоняли?"}
+    B23 -->|да| B24["До 1-го числа ничего"]
+    B23 -->|нет| B25["Через 2 мин один догоняющий запуск, админам — в TOPIC_AI"]
+    B25 -->|тот же сброс| B1
     B2 --> B3{"«Оплачено до» уже прошло?"}
     B3 -->|да| B4["Пропуск: вернёт только оплата"]
-    B3 -->|нет| B5["Панель: включить, обнулить счётчики"]
-    B5 --> B6{"Панель приняла?"}
-    B6 -->|нет| B7["Строка в логе, без сообщения"]
+    B3 -->|нет| B5["Панель: обнулить счётчики, затем включить"]
+    B5 --> B6{"Приняла, и через 20 с панель показывает?"}
+    B6 -->|нет| B7["Строка в логе, админам — в TOPIC_AI, без «обновлён»"]
     B6 -->|да| B8["users.traffic_up/down = 0"]
     B8 --> B9["«🔄 Ваш месячный трафик обновлён»"]
     B10 --> B11{"NekoVPN брал профиль за 7 дней?"}
@@ -56,7 +62,7 @@ flowchart TD
     B12 --> B14{"Есть API панели?"}
     B13 --> B14
     B14 -->|нет| B15["Прямая запись в x-ui.db, reload xray"]
-    B14 -->|да| B16["Панель: срок +30 дней, квота, сброс"]
+    B14 -->|да| B16["Панель: сброс, затем квота и срок до 8-го следующего месяца"]
     B16 --> B17{"Получилось?"}
     B17 -->|нет| B18{"Есть uuid, а клиента нет в панели?"}
     B18 -->|нет| B7
@@ -65,12 +71,17 @@ flowchart TD
     B19 -->|отказ| B7
     B15 -->|ошибка| B7
     B15 -->|записано| B20["traffic = 0, quota_gb = норма"]
-    B17 -->|да| B20
+    B17 -->|да| B26{"Через 20 с панель показывает продлённым?"}
+    B26 -->|да| B20
+    B26 -->|нет| B7
     B20 --> B21["«🔄 Тестовый трафик N ГБ обновлён»"]
+    B21 --> B27["quota_reset_month = этот месяц"]
+    B10 -->|никого| B27
+    B27 -.-> B23
     classDef ext fill:#eef3ff,stroke:#7a8cc0
     classDef timer fill:#fff5e0,stroke:#c9a14a
     class B5,B15,B16,B19 ext
-    class B1 timer
+    class B1,B22 timer
 ```
 
 ## Схема: часть 3 — приложение NekoVPN и заголовки /sub
@@ -155,6 +166,7 @@ flowchart TD
 | A10 | Пустой ответ — запуск кончается сразу. | `bot/services/notifications.py` · `NotificationService._sync_traffic_to_botdb_sync` |
 | A11 | До следующего запуска ничего не происходит. | `bot/services/notifications.py` · `NotificationService._sync_traffic_to_botdb_sync`; `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
 | A12 | Для каждого email панели: users.traffic_up / traffic_down в ГБ (3 знака) и last_traffic_update. Ошибка записи — запуск кончается без предупреждений. Колонки ГБ читает только перенос аккаунта при связке почты (§68); дашборд и /stats берут панель вживую, карточка дашборда показывает лишь last_traffic_update. | `bot/services/notifications.py` · `NotificationService._sync_traffic_to_botdb_sync` |
+| A21 | Первые QUOTA_ALERT_HOLD_H (6) часов месяца предупреждения ждут, пока quota_reset_month не станет этим месяцем (B27): до продления счётчики ещё прошлого месяца. 01.12.2026 в 00:02 трём пользователям ушло «исчерпан» по ноябрьским счётчикам (§73). Потом — как раньше; после пропущенного продления до догоняющего (B25) счётчики остаются прошлого месяца. | `bot/services/notifications.py` · `NotificationService._quota_counters_current`; `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
 | A13 | Предупреждают только ключ из bot.db со статусом demo, paid или support_topic и с лимитом в панели (total > 0). | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
 | A14 | Израсходовано = up + down панели, доля от total панели. | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
 | A15 | «🚫 Месячный трафик исчерпан — доступ приостановлен до 1-го числа» (рус. и англ.). Демо добавляется «/buy — платный тариф» и, если квота ниже нормы приложения, ссылка на NekoVPN. Всем — правило подсчёта (в NekoVPN и FlClash — только трафик вне РФ). | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts`; `bot/services/demo_tiers.py` · `below_app_allowance`; `bot/services/demo_tiers.py` · `app_hint`; `bot/services/demo_tiers.py` · `vpn_only_note` |
@@ -163,27 +175,33 @@ flowchart TD
 | A18 | Тип уведомления несёт месяц (UTC): quota80:ГГГГ-ММ и quota100:ГГГГ-ММ, поиск за 45 дней — каждый порог раз в календарный месяц, после сброса снова. | `bot/core/database.py` · `Database.was_notified` |
 | A19 | Обычному чату — Telegram; ext_*-пользователю — письмо на contact_email, если почта настроена, иначе ничего. | `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
 | A20 | Строка в notification_log. | `bot/core/database.py` · `Database.mark_notified` |
-| B1 | Задача demo_quota_reset: cron 1-го числа в 00:00 по часам сервера (UTC). Сначала проход платных, потом демо. Запуск, пропущенный в эту минуту (бот лежал), не повторяется. | `bot/services/notifications.py` · `NotificationService.start_scheduler`; `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync` |
+| B1 | Задача demo_quota_reset: cron 1-го числа в 00:00 UTC (зона задана явно, timezone='UTC'). Опоздавший до часа запуск ещё идёт (RENEWAL_MISFIRE_GRACE_S; по умолчанию APScheduler ждёт 1 с). Под тем же замком, что догоняющий запуск (_renewal_lock): вдвоём они клиентов не пишут. Сначала проход платных, потом демо. Пропущенный (бот лежал в 00:00) догоняет старт бота: B22–B25. | `bot/services/notifications.py` · `NotificationService.start_scheduler`; `bot/services/notifications.py` · `NotificationService._monthly_renewal_job_sync`; `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync` |
 | B2 | status = 'paid' и есть email. Ключ на открытом тикете (support_topic) сюда не попадает. Идёт, даже если демо нет. | `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync` |
 | B3 | subscription_expiry раньше «сейчас»; без даты ключ считается действующим. | `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync` |
 | B4 | Ключ остаётся выключенным до оплаты ([09-payments.md](09-payments.md)); квота и дата не трогаются. | `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync` |
-| B5 | Панель: enable = true (запись клиента читается целиком и пишется обратно), затем resetTraffic по email. Квоту и срок не меняет: их ставят оплата и админ (/quota, /expire). | `bot/services/xui_service.py` · `XUIService.sync_client_settings_sync`; `bot/services/xui_service.py` · `XUIService.reset_client_traffic_sync`; `bot/services/xui_api/client.py` · `XUIAPIClient.reset_client_traffic` |
-| B6 | Оба вызова вернули успех. | `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync` |
-| B7 | Строка в журнале. Пользователю ничего, bot.db не трогается, повтора до следующего месяца нет. | `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync`; `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync` |
+| B5 | Панель: сначала resetTraffic по email, затем enable = true (запись клиента читается целиком и пишется обратно). Счётчики первыми: включённый с прошломесячными счётчиками клиент панель выключала в промежутке (§73). Квоту и срок не меняет: их ставят оплата и админ (/quota, /expire). | `bot/services/xui_service.py` · `XUIService.sync_client_settings_sync`; `bot/services/xui_service.py` · `XUIService.reset_client_traffic_sync`; `bot/services/xui_api/client.py` · `XUIAPIClient.reset_client_traffic` |
+| B6 | Оба вызова вернули успех, и через RENEW_SETTLE_S (20 с) после прохода панель показывает клиента включённым и не на квоте. Иначе продление ещё раз, до RENEW_RECHECKS (2) раз (§73). | `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync`; `bot/services/notifications.py` · `NotificationService._recheck_renewed_sync`; `bot/services/xui_service.py` · `XUIService.renewal_problems_sync` |
+| B7 | Строка в журнале и одно сообщение админам на проход в TOPIC_AI: chat id и причина (отказ панели или что показала перечитка). Пользователю ничего, bot.db не трогается. Повтора в этом месяце нет; догоняющий запуск (B25) — только когда продление месяца не прошло целиком. | `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync`; `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync`; `bot/services/notifications.py` · `NotificationService._report_renewal_problems`; `bot/services/notifications.py` · `NotificationService._tell_admins` |
 | B8 | users.traffic_up / traffic_down = 0 и last_traffic_update — тем, кого панель обновила. | `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync` |
 | B9 | «🔄 Ваш месячный трафик обновлён» — Telegram или письмо ext_*-пользователю, пауза 0,1 с между пользователями. | `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync`; `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
-| B10 | status = 'demo' и есть email (тикет support_topic не попадает). Никого — проход кончается. | `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync` |
+| B10 | status = 'demo' и есть email (тикет support_topic не попадает). Никого — проход кончается, месяц записывается (B27). | `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync` |
 | B11 | client_apps: приложение NekoVPN забирало профиль за NEKO_APP_SEEN_DAYS (7) дней. Таблица не читается — всем норма без приложения, следующий запрос приложения поднимет (часть 3). | `bot/services/demo_tiers.py` · `app_users`; `bot/services/demo_tiers.py` · `NEKO_APP_SEEN_DAYS` |
 | B12 | DEMO_TRAFFIC_GB (10). | `bot/services/demo_tiers.py` · `demo_traffic_gb` |
 | B13 | DEMO_OTHER_TRAFFIC_GB (5). Квоту, поднятую админом демо-ключу, норма тоже заменяет. | `bot/services/demo_tiers.py` · `demo_traffic_gb` |
 | B14 | Задан ли API панели (на entry — всегда). | `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync` |
 | B15 | Только для установки с локальной x-ui.db: client_traffics up, down, all_time = 0, новый срок, enable = 1; то же в clients и в settings инбаундов; перезагрузка xray. Квоту (total) не пишет. Нет файла или ошибка — проход демо кончается без сообщений. | `bot/services/notifications.py` · `NotificationService._reset_demo_quota_db_fallback`; `bot/services/xui_service.py` · `XUIService.reload_xray_sync` |
-| B16 | Через API: срок = сейчас + 30 дней, enable, totalGB = норма, затем resetTraffic. | `bot/services/xui_service.py` · `XUIService.renew_client_sync`; `bot/services/xui_api/client.py` · `XUIAPIClient.reset_client_traffic` |
+| B16 | Через API: клиент читается, resetTraffic, затем запись всего клиента — enable, totalGB = норма, срок 00:00 UTC 8-го числа следующего месяца, в каком бы дне месяца ни шёл запуск (§74). «Сейчас + 30 дней» кончалось 31-го в 31-дневном месяце, за день до следующего продления. | `bot/services/xui_service.py` · `XUIService.renew_client_sync`; `bot/services/xui_service.py` · `XUIService._renew_client_async`; `bot/services/monthly_renewal.py` · `demo_key_expiry_ms`; `bot/services/xui_api/client.py` · `XUIAPIClient.reset_client_traffic` |
 | B17 | renew вернул успех. | `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync` |
 | B18 | Заново добавлять можно только клиента, которого нет ни на одном инбаунде: добавление существующего — удаление и добавление, оно обнуляет трафик. Ошибка чтения считается «клиент есть». | `bot/services/xui_service.py` · `XUIService.client_attached_sync` |
 | B19 | Давно истёкших панель отвязывает. Клиент добавляется с тем же uuid (flow vision, limitIp демо, totalGB нормы, срок, enable), и renew вызывается второй раз: старая строка client_traffics осталась. | `bot/services/xui_service.py` · `XUIService.add_client_sync`; `bot/services/billing.py` · `demo_limit_ip` |
 | B20 | users.traffic_up / traffic_down = 0, quota_gb = норма — тем, кого обновили. | `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync` |
 | B21 | «🔄 Ваш тестовый трафик N ГБ обновлён на новый месяц»; при норме ниже приложения — ссылка на NekoVPN; правило подсчёта. Telegram или письмо, пауза 0,1 с. | `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync`; `bot/services/notifications.py` · `NotificationService._deliver_user_notice`; `bot/services/demo_tiers.py` · `app_hint`; `bot/services/demo_tiers.py` · `vpn_only_note` |
+| B22 | Старт бота: start_scheduler, сразу после запуска планировщика. Планировщик держит задачи в памяти: бот, лежавший в 00:00 UTC 1-го, сам месяц не продлит. | `bot/services/notifications.py` · `NotificationService.start_scheduler`; `bot/services/notifications.py` · `NotificationService._plan_monthly_catch_up` |
+| B23 | Две настройки app_settings: quota_reset_month (продление месяца прошло, B27) и quota_reset_catch_up (месяц последнего догоняющего). Догнать, когда ни одна не этот месяц (UTC). | `bot/services/monthly_renewal.py` · `catch_up_due`; `bot/services/monthly_renewal.py` · `CATCH_UP_KEY`; `bot/services/notifications.py` · `NotificationService._plan_monthly_catch_up` |
+| B24 | Ничего до 1-го. Первый старт с этим кодом записей не находит: записывает свой месяц как догнанный и ничего не запускает — продление этого месяца прошло до записи. | `bot/services/notifications.py` · `NotificationService._plan_monthly_catch_up` |
+| B25 | Через CATCH_UP_DELAY_S (2 мин) после старта, под замком cron (_renewal_lock): спросить ещё раз (cron 1-го мог только что пройти), записать quota_reset_catch_up = месяц — не больше одного догоняющего в месяц, каждый запуск снова обнуляет счётчики платных. Админам «⏰ … Запускаю», тот же сброс (B1), в конце «✅ прошло» или «⚠️ не прошло». Повторить вручную — §74. | `bot/services/notifications.py` · `NotificationService._catch_up_monthly_renewal_sync`; `bot/services/notifications.py` · `NotificationService._tell_admins` |
+| B26 | Через RENEW_SETTLE_S (20 с) после прохода одно чтение панели: строки трафика из inbounds/list, инбаунд Reality отдельно. Выключен, на квоте, с другой квотой или сроком, без flow на Reality — продление ещё раз, до RENEW_RECHECKS (2) раз; кто так и не продлён — B7 (§73). | `bot/services/notifications.py` · `NotificationService._recheck_renewed_sync`; `bot/services/xui_service.py` · `XUIService.renewal_problems_sync`; `bot/services/xui_service.py` · `XUIService.client_rows_sync` |
+| B27 | app_settings.quota_reset_month = месяц (UTC): продление прошло — кого-то продлило или демо нет. Проход, никого не продливший, месяц не пишет. Запись ждут предупреждения (A21) и старт бота (B23). | `bot/services/notifications.py` · `NotificationService._record_quota_reset`; `bot/services/notifications.py` · `NotificationService.QUOTA_RESET_KEY` |
 | C1 | Клиент (NekoVPN, FlClash, Clash Mi, Hiddify) забирает профиль: по заголовку profile-update-interval раз в 6 ч. Неизвестный токен — 404. | `bot/core/web_server.py` · `WebAppServer.handle_subscription`; `bot/services/subscription.py` · `SubscriptionService.find_user_by_token` |
 | C2 | Профиль отдаётся только статусам demo, paid, support_topic. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C3 | 410: клиент перестаёт обновлять. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
@@ -248,6 +266,7 @@ flowchart TD
 | A10 | — |
 | A11 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_unlimited_and_low_usage_silent`; `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_dedup_within_month` |
 | A12 | — |
+| A21 | `tests/integration/test_monthly_renew_race.py::TestQuotaAlertsWaitForTheRenewal` |
 | A13 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_unlimited_and_low_usage_silent` |
 | A14 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_demo_gets_buy_hint` |
 | A15 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_demo_gets_buy_hint`; `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_paid_no_buy_hint`; `tests/integration/test_demo_tiers.py::TestQuotaWarnings` |
@@ -256,13 +275,13 @@ flowchart TD
 | A18 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_dedup_within_month`; `tests/integration/test_migration.py::TestMigrationV3::test_notification_tracking` |
 | A19 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_warns_at_80_percent` |
 | A20 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_warns_at_80_percent`; `tests/integration/test_migration.py::TestMigrationV3::test_notification_tracking` |
-| B1 | `tests/integration/test_demo_tiers.py::TestMonthlyReset`; `tests/integration/test_xui_client_field_preservation.py::TestMonthlyQuotaResetRoundTripsFlow` |
+| B1 | `tests/integration/test_demo_tiers.py::TestMonthlyReset`; `tests/integration/test_xui_client_field_preservation.py::TestMonthlyQuotaResetRoundTripsFlow`; `tests/integration/test_demo_expiry.py::TestSchedulerWiring`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_the_cron_run_waits_for_a_catch_up_under_way` |
 | B2 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_resets_active_paid_and_skips_lapsed` |
 | B3 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_resets_active_paid_and_skips_lapsed` |
 | B4 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_resets_active_paid_and_skips_lapsed` |
 | B5 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_resets_active_paid_and_skips_lapsed`; `tests/integration/test_xui_client_field_preservation.py::TestMonthlyQuotaResetRoundTripsFlow::test_demo_and_paid_reset_keep_flow_on_every_client`; `tests/integration/test_xui_api_client.py::TestXUIAPIClientClientOperations::test_reset_client_traffic_posts_to_fork_route` |
-| B6 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_panel_failure_keeps_counters` |
-| B7 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_panel_failure_keeps_counters`; `tests/unit/test_notifications_helpers.py::TestDemoResetReprovisionFallback::test_readd_failure_leaves_user_unrenewed`; `tests/integration/test_demo_tiers.py::TestMonthlyReset::test_a_failed_renew_keeps_the_quota` |
+| B6 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_panel_failure_keeps_counters`; `tests/integration/test_monthly_renew_race.py::TestMonthlyJob::test_paid_users_get_the_same_order_and_recheck` |
+| B7 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_panel_failure_keeps_counters`; `tests/unit/test_notifications_helpers.py::TestDemoResetReprovisionFallback::test_readd_failure_leaves_user_unrenewed`; `tests/integration/test_demo_tiers.py::TestMonthlyReset::test_a_failed_renew_keeps_the_quota`; `tests/integration/test_monthly_renew_race.py::TestMonthlyJob::test_a_client_that_stays_off_is_told_to_the_admins` |
 | B8 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_resets_active_paid_and_skips_lapsed` |
 | B9 | `tests/unit/test_notifications_helpers.py::TestResetPaidQuota::test_resets_active_paid_and_skips_lapsed` |
 | B10 | `tests/integration/test_demo_tiers.py::TestMonthlyReset::test_each_key_gets_its_allowance` |
@@ -271,12 +290,18 @@ flowchart TD
 | B13 | `tests/integration/test_demo_tiers.py::TestMonthlyReset::test_each_key_gets_its_allowance`; `tests/integration/test_demo_tiers.py::TestAllowance` |
 | B14 | `tests/integration/test_demo_tiers.py::TestMonthlyReset::test_each_key_gets_its_allowance` |
 | B15 | `tests/unit/test_notifications_helpers.py::TestDemoResetDbFallback` |
-| B16 | `tests/unit/test_xui_api_mode.py`; `tests/integration/test_xui_client_field_preservation.py::TestUpdateFieldsPreservesPerInboundFields::test_renew_client_round_trips_flow` |
+| B16 | `tests/unit/test_xui_api_mode.py`; `tests/integration/test_xui_client_field_preservation.py::TestUpdateFieldsPreservesPerInboundFields::test_renew_client_round_trips_flow`; `tests/integration/test_monthly_renew_race.py::TestRenewOrder::test_a_client_that_spent_last_month_comes_back_on`; `tests/integration/test_demo_expiry.py::TestTheRenewalsExpiry`; `tests/unit/test_monthly_renewal.py::TestDemoKeyExpiry` |
 | B17 | `tests/unit/test_notifications_helpers.py::TestDemoResetReprovisionFallback::test_detached_client_readded_and_renewed_again` |
 | B18 | `tests/unit/test_notifications_helpers.py::TestDemoResetReprovisionFallback::test_attached_client_is_never_readded`; `tests/unit/test_notifications_helpers.py::TestDemoResetReprovisionFallback::test_no_uuid_skips_readd`; `tests/integration/test_xui_client_attached.py` |
 | B19 | `tests/unit/test_notifications_helpers.py::TestDemoResetReprovisionFallback::test_detached_client_readded_and_renewed_again`; `tests/unit/test_notifications_helpers.py::TestDemoResetReprovisionFallback::test_readd_failure_leaves_user_unrenewed` |
 | B20 | `tests/integration/test_demo_tiers.py::TestMonthlyReset::test_each_key_gets_its_allowance` |
 | B21 | `tests/integration/test_demo_tiers.py::TestMonthlyReset::test_each_key_gets_its_allowance` |
+| B22 | `tests/integration/test_demo_expiry.py::TestSchedulerWiring`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_a_bot_down_at_midnight_renews_the_month_at_start` |
+| B23 | `tests/unit/test_monthly_renewal.py::TestCatchUpDue`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_a_bot_down_at_midnight_renews_the_month_at_start` |
+| B24 | `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_a_month_that_went_through_is_left_alone`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_the_first_start_records_its_month` |
+| B25 | `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_a_bot_down_at_midnight_renews_the_month_at_start`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_a_bot_down_for_a_week_turns_the_keys_back_on`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_one_catch_up_a_month`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_the_catch_up_waits_for_a_run_under_way` |
+| B26 | `tests/integration/test_monthly_renew_race.py::TestRenewOrder::test_the_recheck_sees_what_the_panel_shows`; `tests/integration/test_monthly_renew_race.py::TestMonthlyJob::test_the_recheck_renews_a_client_the_panel_turned_off_again` |
+| B27 | `tests/integration/test_monthly_renew_race.py::TestMonthlyJob::test_every_demo_user_starts_the_month_on`; `tests/integration/test_monthly_renew_race.py::TestMonthlyJob::test_a_run_that_renewed_nobody_records_no_month` |
 | C1 | `tests/integration/test_demo_tiers.py::TestProfileFetch` |
 | C2 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_same_gates_as_sub` |
 | C3 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_same_gates_as_sub` |
@@ -329,9 +354,10 @@ flowchart TD
 
 - A2, A5 — у hy2-моста нет ни одного теста: ни сложения байт в client_traffics, ни хранения невнесённого, ни разрыва сессий.
 - A4, C16 — внешнее поведение (панель выключает клиента, клиент показывает квоту) тестами не воспроизводится; тесты только подставляют поле enable.
-- A8, A10, A12 — сама задача-зеркало не тестируется: ни запись users.traffic_up/down, ни выход при пустом ответе панели, ни передача данных в предупреждения. Регистрацию задач в планировщике (A8, B1, E1, E5) не проверяет ничего.
+- A8, A10, A12 — сама задача-зеркало не тестируется: ни запись users.traffic_up/down, ни выход при пустом ответе панели, ни передача данных в предупреждения. Регистрацию задач в планировщике (A8, E1, E5) не проверяет ничего; B1 и B22 — `TestSchedulerWiring` с настоящим APScheduler (в CI; локально без него тест пропускается).
 - A19 — письмо ext_*-пользователю (почтовая ветка доставки) для предупреждений и сбросов не проверено; проверен только Telegram.
-- B1 — что будет, если бот лежал в 00:00 1-го числа: догоняющего запуска нет, теста тоже.
+- B2, B10 — ключ со статусом support_topic на 1-е число не продлевает ни один проход; теста на это нет, как и самого продления.
+- B25 — повтор вручную после неудачного догоняющего (§74) не проверен.
 - B14 — ветка «API нет» из самой задачи (переход к B15) не проверена; B15 проверен отдельным вызовом.
 - B20 — у демо проверяется только quota_gb; обнуление users.traffic_up/down — нет.
 - C15 — значение subscription-userinfo (download, total, expire) не проверяется нигде; проверено только, что обновление провайдера его не получает и что профиль читает панель.
