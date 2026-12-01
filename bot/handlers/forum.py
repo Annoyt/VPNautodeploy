@@ -78,11 +78,17 @@ class ForumHandler(BaseHandler):
         if not topic_id:
             return
             
-        # 1. Handle /close command
+        # 1. Handle /close command: forum admins only, the same check as a
+        # reply to the user (the owner, 2026-12-01; §76). Before, any
+        # member of the group could close a ticket.
         if text.strip():
             parts = text.strip().split()
             if parts and parts[0].lower() == '/close':
-                self.handle_close_ticket(update, topic_id)
+                if self._is_forum_admin(message):
+                    self.handle_close_ticket(update, topic_id)
+                else:
+                    self._notify_topic(
+                        topic_id, "❌ Закрыть тикет могут только админы чата.")
                 return
 
         # 2. Log message to ticket history
