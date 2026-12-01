@@ -60,10 +60,12 @@ class AdminUsersMixin(AdminHandlerBase):
         else:
             sm.transition(target.chat_id, UserState.DEMO)
         
-        notifier = NotificationService(self.bot, self.db, self.config)
-        lang = target.lang or 'ru'
-        notifier.notify_approved(target.chat_id, lang)
-        
+        # The key right away when the device came with the request,
+        # otherwise the device row (AGENTS.md §72).
+        from bot.handlers.callbacks.user import proceed_after_approval
+        proceed_after_approval(self.bot, self.db, self.config, target.chat_id,
+                               target.lang or 'ru')
+
         username = user_label(target, html=False)
         self._send(chat_id=chat_id, text=f"✅ {username} одобрен и активирован.")
         logger.info(f"Admin {chat_id} approved user {target.chat_id}")

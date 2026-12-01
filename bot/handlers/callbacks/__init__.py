@@ -15,10 +15,8 @@ from bot.handlers.callbacks.user import (
     PlatformSelectHandler,
     GetKeyHandler,
     MyKeyAnswerHandler,
-    TryAltProtocolHandler,
     SupportRequestHandler,
     StatsRequestHandler,
-    FullVersionHandler,
     LanguageSetHandler,
 )
 from bot.handlers.callbacks.admin import (
@@ -41,10 +39,8 @@ __all__ = [
     'PlatformSelectHandler',
     'GetKeyHandler',
     'MyKeyAnswerHandler',
-    'TryAltProtocolHandler',
     'SupportRequestHandler',
     'StatsRequestHandler',
-    'FullVersionHandler',
     'LanguageSetHandler',
     'ApproveUserHandler',
     'RejectUserHandler',

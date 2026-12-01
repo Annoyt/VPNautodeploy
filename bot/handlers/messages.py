@@ -20,12 +20,14 @@ PENDING_EMAIL: dict = {}
 PENDING_EMAIL_TTL = 600  # seconds
 # chat_id → ts of the code letter: the next message is the six-digit code
 # (bot/services/email_link.py). EMAIL_PURPOSE: 'login' for «📧 Я
-# регистрировался через почту», 'add' (the default) for «📧 Добавить почту».
+# регистрировался через почту», 'key' for «✉️ Ключ на почту» without an
+# address (the key letter follows the code), 'add' (the default) for
+# «📧 Добавить почту».
 PENDING_EMAIL_CODE: dict = {}
 PENDING_CODE_TTL = 16 * 60  # seconds: the code's 15 minutes and a margin
 EMAIL_PURPOSE: dict = {}
 
-# chat_id → ts of the "📝 Другой сайт" tap in the 🆘 picker: the next
+# chat_id → ts of the "🌐 Не открывается сайт" tap in the 🆘 picker: the next
 # plain-text message names the site that does not open (IMPROVEMENT_PLAN
 # E2, bot/handlers/callbacks/rule_lists.py). Arming one prompt disarms
 # the other — the next message answers the latest tap.
@@ -35,6 +37,12 @@ PENDING_SITE_TTL = 600  # seconds
 
 class MessageHandler(BaseHandler):
     """Handler for text messages from users."""
+
+    # What a person sends. A message with none of these is a service
+    # message (write access allowed, a pin): it opens no ticket.
+    CONTENT_KEYS = ('text', 'caption', 'photo', 'document', 'video', 'voice',
+                    'audio', 'sticker', 'animation', 'video_note', 'contact',
+                    'location', 'venue', 'poll', 'dice')
     
     def can_handle(self, update: dict) -> bool:
         """Check if update contains a message from user.
@@ -61,7 +69,11 @@ class MessageHandler(BaseHandler):
         return True
     
     def handle(self, update: dict) -> None:
-        """Route message based on user state.
+        """Route a message (docs/flows/08): a pending prompt first (an
+        address, a code, a site), then an admin's reply. In a private chat
+        any other message is a question for support (the owner, 2026-12-01:
+        no «💬 Поддержка» button); the status does not change. A group, an
+        admin's own chat and a banned user keep their own answers.
         
         Args:
             update: Telegram update object
@@ -73,10 +85,18 @@ class MessageHandler(BaseHandler):
         if not chat_id:
             logger.warning("Cannot handle message: no chat_id")
             return
-        
+        # A service message (write access allowed, a pin, a member joined):
+        # no answer, no user row, no ticket. In a group it used to get
+        # «🤖 Я не понимаю».
+        if not any(key in message for key in self.CONTENT_KEYS):
+            return
+
+        private = (message.get('chat') or {}).get('type', 'private') == 'private'
         user = self.db.get_user(chat_id)
+        if not user and private and not self._is_admin(chat_id):
+            # Wrote before /start: the question still reaches support.
+            user = self._get_or_create_user(update)
         if not user:
-            # New user - treat as regular message
             self.handle_regular_message(update, chat_id, text)
             return
 
@@ -97,11 +117,19 @@ class MessageHandler(BaseHandler):
             self.handle_admin_reply(update)
             return
 
-        # Route based on state
+        # A ticket opened with the old «💬 Поддержка» button (that status).
         if user.status == UserState.SUPPORT_TOPIC.value:
             self.handle_support_message(update, user)
-        else:
+            return
+        # A group, or an admin's own chat: not a ticket.
+        if not private or self._is_admin(chat_id):
             self.handle_regular_message(update, chat_id, text)
+            return
+        if user.status == UserState.BANNED.value:
+            NotificationService(self.bot, self.db, self.config).notify_banned(
+                chat_id, user.lang or 'ru')
+            return
+        self.handle_support_message(update, user)
 
     def _maybe_handle_pending_email(self, chat_id: str, text: str, user) -> bool:
         """Consume a pending email prompt. Returns True if the message
@@ -201,8 +229,9 @@ class MessageHandler(BaseHandler):
             return True
         if outcome != 'ok':
             if outcome == 'too_many':
+                # The purpose stays for «Отправить ещё раз»: a «✉️ Ключ на
+                # почту» whose code ran out still ends in the letter (§72).
                 PENDING_EMAIL_CODE.pop(chat_id, None)
-                EMAIL_PURPOSE.pop(chat_id, None)
             self.bot.send_message(chat_id=chat_id, text=(
                 "⌛ The code no longer works. Press «Send again» for a new one."
                 if en else
@@ -244,14 +273,17 @@ class MessageHandler(BaseHandler):
         else:
             self._push_panel_comment(user)
             if purpose == 'login' and not getattr(user, 'uuid', None):
-                text = ("✅ Email confirmed, but no subscription is on it. You can "
-                        "ask for a demo." if en else
-                        "✅ Почта подтверждена, но подписки на неё у нас нет. Можно "
-                        "запросить демо.")
-                if getattr(user, 'status', None) == UserState.NEW.value:
-                    keyboard = {'inline_keyboard': [[{
-                        'text': '🎁 Request Demo' if en else '🎁 Запросить демо',
-                        'callback_data': 'request_demo'}]]}
+                new = getattr(user, 'status', None) == UserState.NEW.value
+                text = ("✅ Email confirmed, but no subscription is on it. "
+                        + ("A demo is free: which device will you use the VPN on?"
+                           if new else "You can ask for a demo.") if en else
+                        "✅ Почта подтверждена, но подписки на неё у нас нет. "
+                        + ("Демо бесплатно: на чём будешь пользоваться VPN?"
+                           if new else "Можно запросить демо."))
+                if new:
+                    # the welcome's device row: the tap is the demo request
+                    from bot.utils.keyboards import device_row
+                    keyboard = {'inline_keyboard': [device_row('request_demo', lang)]}
             else:
                 text = (f"✅ Email confirmed and saved: {email_link.masked(email)}."
                         if en else
@@ -260,7 +292,23 @@ class MessageHandler(BaseHandler):
         if result.outcome in ('merged', 'admin'):
             NotificationService(self.bot, self.db, self.config).notify_email_link(
                 user, email, result)
+        if purpose == 'key' and result.outcome in ('linked', 'merged'):
+            # «✉️ Ключ на почту» asked for this address: the letter now.
+            self._send_key_letter(chat_id, en)
         logger.info(f"User {chat_id} confirmed an email: {result.outcome}")
+
+    def _send_key_letter(self, chat_id: str, en: bool) -> None:
+        """The key letter to the address just confirmed (EmailKeyHandler)."""
+        from bot.handlers.callbacks.user import EmailKeyHandler
+        user = self.db.get_user(chat_id)
+        if not user or not getattr(user, 'uuid', None):
+            return
+
+        def say(text: str) -> None:
+            self.bot.send_message(chat_id=chat_id, text=text, parse_mode='HTML')
+
+        EmailKeyHandler(self.bot, self.db, self.config).send_letter(
+            user, say, rate_key=str(chat_id))
 
     def _drop_replaced_client(self, panel_email) -> None:
         """Take the demo client a merge replaced off the panel."""
@@ -343,14 +391,14 @@ class MessageHandler(BaseHandler):
                     # because user.support_topic_id stayed NULL.
                     user.support_topic_id = topic_id
                     self.db.save_user(user)
-                    self.bot.send_message(chat_id=user.chat_id, text="🎫 Support ticket created! We'll reply soon.")
+                    self.bot.send_message(chat_id=user.chat_id, text=self._ticket_opened_text(user))
             else:
                 user.support_topic_id = -1
                 self.db.save_user(user)
                 admin_msg_id = notifier.notify_new_support_ticket(user, text)
                 if admin_msg_id:
                     self.db.log_message_map(admin_msg_id, user.chat_id, user_msg_id)
-                    self.bot.send_message(chat_id=user.chat_id, text="🎫 Support ticket created! We'll reply soon.")
+                    self.bot.send_message(chat_id=user.chat_id, text=self._ticket_opened_text(user))
 
             # Refresh user with new topic_id
             user = self.db.get_user(user.chat_id)
@@ -360,15 +408,21 @@ class MessageHandler(BaseHandler):
             # Log to DB for compilation
             self._log_ticket_message(message, user.support_topic_id, sender_type='user')
 
-            # Forward only for follow-up messages — the initial post
-            # already showed the user's text inline.
-            if not was_new_ticket:
+            # Forward follow-up messages; the initial post already showed
+            # the first one's text, but not its photo, file or voice.
+            if not was_new_ticket or 'text' not in message:
                 if self.config.FORUM_ENABLED:
                     notifier.forward_to_support(user, message)
                 else:
                     admin_msg_id = notifier.forward_to_support(user, message)
                     if admin_msg_id:
                         self.db.log_message_map(admin_msg_id, user.chat_id, user_msg_id)
+
+    @staticmethod
+    def _ticket_opened_text(user) -> str:
+        return ("✉️ Sent to support: we'll answer here, in this chat."
+                if getattr(user, 'lang', None) == 'en' else
+                "✉️ Передали в поддержку — ответим здесь, в этом чате.")
 
     def handle_regular_message(
         self, update: dict, chat_id: str, text: str
@@ -387,14 +441,12 @@ class MessageHandler(BaseHandler):
         if lang == 'ru':
             response = (
                 "🤖 Я не понимаю это сообщение.\n\n"
-                "Используйте /help чтобы увидеть доступные команды "
-                "или нажмите кнопку поддержки для связи с администратором."
+                "Команды — /help."
             )
         else:
             response = (
                 "🤖 I don't understand this message.\n\n"
-                "Use /help to see available commands "
-                "or press the support button to contact an admin."
+                "Commands: /help."
             )
         
         self.bot.send_message(chat_id=chat_id, text=response)

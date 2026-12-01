@@ -77,6 +77,23 @@ class TestUserActionsRealDb:
         assert db.get_user('u1').status == 'platform_select'
 
     @pytest.mark.asyncio
+    async def test_approve_with_the_device_issues_the_key(self, server, db, monkeypatch):
+        """The dashboard's approve does what the admin's button does
+        (AGENTS.md §72): the device came with the request — the key at once;
+        no device — the device row."""
+        from bot.handlers.callbacks import user as user_mod
+        issued = []
+        monkeypatch.setattr(user_mod, 'issue_key',
+                            lambda bot, db, cfg, chat_id: issued.append(str(chat_id)))
+        server.bot = Mock()
+        _seed(db, 'u1', 'pending_demo', platform='android')
+        _seed(db, 'u2', 'pending_demo')
+        assert (await _act(server, 'u1', 'approve')).status == 200
+        assert (await _act(server, 'u2', 'approve')).status == 200
+        assert db.get_user('u1').status == 'demo' and issued == ['u1']
+        assert db.get_user('u2').status == 'platform_select'
+
+    @pytest.mark.asyncio
     async def test_reject_persists_status_and_count(self, server, db):
         """Regression: the reject side effect must not roll the status
         back to pending_demo when it saves reject_count."""

@@ -150,8 +150,8 @@ class SubscriptionService:
         SINGLE profile because the app passes it 1:1 to the core; only
         the links list renders as separate switchable servers.
 
-        Reuses VPNService's own generators so the links are identical to
-        what /raw and try_alt emit. The DE fallback link for paid users
+        Reuses VPNService's own generators (the bot hands out no single
+        links since AGENTS.md §72). The DE fallback link for paid users
         is built here (no generator exists for it in VPNService).
         """
         from bot.services.vpn import VPNService

@@ -13,7 +13,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from bot.config.constants import PLATFORM_INSTRUCTIONS, Platform
 from bot.core.database import Database
 from bot.handlers.callbacks.user import build_key_delivery_message, clash_mi_text
 from bot.handlers.commands import CommandHandler
@@ -67,21 +66,29 @@ class TestTheLinks:
         assert link.startswith('clashmi://install-config?url=https%3A%2F%2F')
         assert link.endswith('%3Fformat%3Dclash&name=NekoVPN&overwrite=false')
 
-    @pytest.mark.parametrize('lang, label', [('ru', '📲 Добавить в Clash Mi'),
-                                             ('en', '📲 Add to Clash Mi')])
+    # The key card's «📲 Подключить» (§72): the app page on iPhone.
+    @pytest.mark.parametrize('lang, label', [('ru', '📲 Подключить'),
+                                             ('en', '📲 Connect')])
     def test_the_button_opens_the_app_page(self, lang, label):
-        assert nc.clash_mi_button_row(config(), user(lang=lang)) == [
+        assert nc.connect_button_row(config(), user(lang=lang)) == [
             {'text': label, 'url': f'{BASE}/app/{token()}'}]
 
+    def test_android_opens_nekovpn_instead(self):
+        assert nc.connect_button_row(config(), user(platform='android')) == [
+            {'text': '📲 Подключить', 'url': f'{BASE}/open/{token()}'}]
+
     @pytest.mark.parametrize('who', [
-        user(platform='android'), user(platform='windows'), user(platform=''),
         user(status='banned'), user(status='new'), user(uuid=None), None,
     ])
-    def test_no_button_for_anyone_else(self, who):
-        assert nc.clash_mi_button_row(config(), who) is None
+    def test_no_button_without_a_key(self, who):
+        assert nc.connect_button_row(config(), who) is None
 
     def test_no_button_without_a_public_address(self):
-        assert nc.clash_mi_button_row(config(SUB_PUBLIC_URL=''), user()) is None
+        assert nc.connect_button_row(config(SUB_PUBLIC_URL=''), user()) is None
+
+    def test_the_old_label_stays_for_the_iphone_message(self):
+        # scripts/ios_clash_mi_notify.py sent «📲 Добавить в Clash Mi»
+        assert nc.clash_mi_button_label('ru') == '📲 Добавить в Clash Mi'
 
 
 class TestTheCard:
@@ -94,29 +101,34 @@ class TestTheCard:
         assert f'<code>{plain()}</code>' not in text
         assert '/raw' not in text
         no_other_app(text)
-        assert kb['inline_keyboard'][0] == nc.clash_mi_button_row(config(), user(lang=lang))
-        platform_row = next(row for row in kb['inline_keyboard']
-                            if row[0].get('callback_data', '').startswith('setplat:'))
-        assert platform_row[0] == {'text': '🍎 iPhone', 'callback_data': 'setplat:ios'}
-        assert kb['inline_keyboard'][-1][0]['callback_data'] == 'report_failure'
+        assert kb['inline_keyboard'][0] == nc.connect_button_row(config(), user(lang=lang))
+        # one key card for every device (§72): mail, another device, 🆘
+        assert kb['inline_keyboard'][1] == [
+            {'text': '✉️ Ключ на почту' if lang == 'ru' else '✉️ Email me the key',
+             'callback_data': 'email_key'},
+            {'text': '📱 Другое устройство' if lang == 'ru' else '📱 Another device',
+             'callback_data': 'setplat'}]
+        # no «🆘 Не работает» in Telegram since 2026-12-01 (the app's SOS, /sos)
+        assert kb['inline_keyboard'][-1] == kb['inline_keyboard'][1]
+        assert 'report_failure' not in str(kb)
 
     def test_the_steps_name_the_button_the_card_has(self):
         text, _ = build_key_delivery_message(user(), config())
-        assert '«📲 Добавить в Clash Mi» ниже' in text
+        assert '«📲 Подключить» ниже' in text
         assert 'Профили → + → Импорт из буфера обмена → Сохранить' in text
 
     def test_without_the_button_the_steps_say_paste(self):
         text = clash_mi_text(plain(), 'ru', with_button=False)
-        assert 'Добавить в Clash Mi' not in text
+        assert '📲' not in text
         assert '2. Скопируй ссылку ниже' in text
         assert f'<code>{plain()}?format=clash</code>' in text
         en = clash_mi_text(plain(), 'en', with_button=False)
-        assert 'Add to Clash Mi' not in en and '2. Copy the link below' in en
+        assert '📲' not in en and '2. Copy the link below' in en
 
-    def test_android_keeps_its_card(self):
+    def test_android_gets_nekovpn(self):
         text, kb = build_key_delivery_message(user(platform='android'), config())
-        assert 'Clash Mi' not in text and 'Hiddify' in text
-        assert all('Clash Mi' not in b['text'] for row in kb['inline_keyboard'] for b in row)
+        assert 'Clash Mi' not in text and 'NekoVPN' in text and 'Hiddify' not in text
+        assert kb['inline_keyboard'][0][0]['url'] == f'{BASE}/open/{token()}'
 
 
 class TestTheSubCommand:
@@ -135,14 +147,14 @@ class TestTheSubCommand:
         text, rows = kw['text'], kw['reply_markup']['inline_keyboard']
         assert 'Clash Mi' in text and f'<code>{plain()}?format=clash</code>' in text
         no_other_app(text)
-        assert rows[0] == [{'text': nc.clash_mi_button_label(lang),
+        assert rows[0] == [{'text': nc.connect_button_label(lang),
                             'url': f'{BASE}/app/{token()}'}]
         assert all('/open/' not in b.get('url', '') for row in rows for b in row)
-        assert rows[1][0] == {'text': '🍎 iPhone', 'callback_data': 'setplat:ios'}
+        assert [b['callback_data'] for b in rows[1]] == ['email_key', 'setplat']
 
     def test_android_unchanged(self, tmp_path):
         kw = self._sub(tmp_path, 'android')
-        assert 'Clash Mi' not in kw['text'] and 'Hiddify' in kw['text']
+        assert 'Clash Mi' not in kw['text'] and 'NekoVPN' in kw['text']
 
 
 class TestSos:
@@ -191,24 +203,20 @@ class TestTheLetter:
 
     @pytest.mark.parametrize('lang', ['ru', 'en'])
     def test_the_general_letter_gives_iphone_its_own_link(self, lang):
+        # §72: the general letter's key is the Clash profile, for every app
         _subject, body = _key_email(plain(), lang, None)
-        assert f'{plain()}\n' in body                      # the key, for Hiddify
-        assert f'{plain()}?format=clash\n' in body         # Clash Mi's form of it
+        assert f'{plain()}\n' not in body
+        assert f'{plain()}?format=clash\n' in body
         assert nc.CLASH_MI_URL in body and 'Karing' not in body
 
 
 class TestNothingElseForApple:
     """Every text an iPhone user reads names Clash Mi only."""
 
-    def test_platform_instructions(self):
-        for lang in ('ru', 'en'):
-            text = PLATFORM_INSTRUCTIONS[lang][Platform.IOS]
-            assert 'Clash Mi' in text and 'Karing' not in text
-
     def test_the_app_page_offers_clash_mi_alone_for_iphone(self):
         page = nc.render_download_page(
             platform='ios', lang='ru', release=None, apk_url=f'{BASE}/apk',
-            demo_gb=None, plain_url=plain(), profile_url=f'{plain()}?format=clash',
+            demo_gb=None, profile_url=f'{plain()}?format=clash',
             self_url=f'{BASE}/app/{token()}')
         ios = page.split('<details id="ios" open>')[1].split('</details>')[0]
         assert ios.count('<div class="app">') == 1 and 'Clash Mi' in ios

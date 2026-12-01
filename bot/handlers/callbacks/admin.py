@@ -87,9 +87,11 @@ class ApproveUserHandler(BaseCallbackHandler):
         sm = StateMachine(self.db)
         sm.transition(target_id, UserState.PLATFORM_SELECT)
 
-        # Notify user
+        # The user: the key right away when the device came with the
+        # request, otherwise the device row (AGENTS.md §72).
+        from bot.handlers.callbacks.user import proceed_after_approval
+        proceed_after_approval(self.bot, self.db, self.config, target_id, user.lang)
         notifier = NotificationService(self.bot, self.db, self.config)
-        notifier.notify_approved(target_id, user.lang)
 
         if digest:
             # Digest card: re-render with the remaining pending users and

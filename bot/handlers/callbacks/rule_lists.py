@@ -1,4 +1,4 @@
-"""«📝 Другой сайт» — a user's "this site does not open" becomes a rule
+"""«🌐 Не открывается сайт» — a user's "this site does not open" becomes a rule
 (IMPROVEMENT_PLAN E2 + E9, storage in ``bot/services/rule_lists.py``).
 
   user taps 📝 in the 🆘 picker  → ReportSiteHandler arms PENDING_SITE
@@ -33,8 +33,8 @@ MAX_DOMAINS_PER_MESSAGE = 3
 
 
 def site_button(lang: str) -> dict:
-    """The «📝 Другой сайт» row of the 🆘 picker."""
-    text = '📝 Другой сайт' if lang == 'ru' else '📝 Another website'
+    """The «🌐 Не открывается сайт» row of the 🆘 picker."""
+    text = '🌐 A website does not open' if lang == 'en' else '🌐 Не открывается сайт'
     return {'text': text, 'callback_data': REPORT_SITE_CALLBACK}
 
 
@@ -185,7 +185,7 @@ class SiteReportFlow:
 
 
 class ReportSiteHandler(BaseCallbackHandler):
-    """«📝 Другой сайт» in the 🆘 picker: ask for the address and arm
+    """«🌐 Не открывается сайт» in the 🆘 picker: ask for the address and arm
     the pending prompt (keyed by the PRESSER — in a group chat_id is
     the group). Only key holders: a crafted callback must not let an
     outsider feed the queue."""

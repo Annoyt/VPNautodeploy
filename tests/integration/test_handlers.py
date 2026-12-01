@@ -117,7 +117,7 @@ class TestHandlerIntegration:
         
         handler.handle(update)
         call_args = mock_bot.send_message.call_args
-        assert 'Доступные команды' in call_args[1]['text']
+        assert 'Команды' in call_args[1]['text'] and '/raw' not in call_args[1]['text']
     
     def test_command_handler_help_en(self, mock_bot, mock_config):
         """Test /help command returns English text for en user"""
@@ -134,7 +134,7 @@ class TestHandlerIntegration:
         
         handler.handle(update)
         call_args = mock_bot.send_message.call_args
-        assert 'Available Commands' in call_args[1]['text']
+        assert 'Commands' in call_args[1]['text'] and '/raw' not in call_args[1]['text']
     
     def test_command_handler_mykey_no_key(self, mock_bot, mock_config):
         """Test /mykey when user has no key shows localized error"""

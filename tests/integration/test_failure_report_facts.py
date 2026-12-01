@@ -79,7 +79,7 @@ def handler(db):
 
 def user(**kw):
     fields = dict(
-        chat_id=CID, username='ziriki', email=EMAIL, uuid='uuid-1',
+        chat_id=CID, username='ziriki', email=EMAIL, uuid='uuid-1', status='demo',
         last_country='RU', last_asn='AS31133', last_city=None,
         last_lat=None, last_lon=None,
         # the mirror just ran — exactly the value that used to leak out

@@ -2119,9 +2119,9 @@ class WebAppServer:
 
     async def handle_app(self, request: web.Request) -> web.Response:
         """``GET /app`` and ``GET /app/<token>`` — the app chooser
-        (bot/services/neko_client.py): Android (NekoVPN, Hiddify, FlClash),
-        iPhone (Clash Mi, §69) and computer (FlClash, Hiddify), the visitor's own
-        platform opened. With the /sub token every app also gets «Добавить
+        (bot/services/neko_client.py): Android (NekoVPN, FlClash), iPhone
+        (Clash Mi, §69) and computer (FlClash), the visitor's own platform
+        opened; Clash apps only (§72). With the /sub token every app also gets «Добавить
         подписку» in the form it reads (its 404 and 410 are /sub's).
         Never cached, no referrer, not indexed, no script."""
         from bot.services import neko_client
@@ -2152,8 +2152,6 @@ class WebAppServer:
             release=release,
             apk_url=f'{base}/apk',
             demo_gb=demo_gb,
-            plain_url=(self.subscription.build_subscription_url(user)
-                       if user else None),
             profile_url=neko_client.profile_url(self.config, user) if user else None,
             self_url=neko_client.download_page_url(self.config, user) if user else None,
         )
@@ -5064,10 +5062,21 @@ class WebAppServer:
                 user = fresh
 
             if action == 'approve':
-                await asyncio.to_thread(
-                    self.notification_service.notify_approved,
-                    chat_id, user.lang
-                )
+                # The key right away when the device came with the request,
+                # otherwise the device row (AGENTS.md §72), as the admin's
+                # button and /approve do. Without the bot (a bare test
+                # server) only the device row.
+                if self.bot is not None:
+                    from bot.handlers.callbacks.user import proceed_after_approval
+                    await asyncio.to_thread(
+                        proceed_after_approval, self.bot, self.db, self.config,
+                        chat_id, user.lang
+                    )
+                else:
+                    await asyncio.to_thread(
+                        self.notification_service.notify_approved,
+                        chat_id, user.lang
+                    )
             elif action == 'reject':
                 # Increment reject counter
                 user.reject_count = (user.reject_count or 0) + 1

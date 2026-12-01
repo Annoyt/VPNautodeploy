@@ -285,9 +285,10 @@ class TestNotificationsNewMethods:
         notifier.notify_main_menu('12345', 'ru')
 
         keyboard = bot.send_message.call_args[1]['reply_markup']
-        buttons = keyboard['inline_keyboard'][0] + keyboard['inline_keyboard'][1]
+        buttons = [btn for row in keyboard['inline_keyboard'] for btn in row]
+        assert buttons
         for btn in buttons:
-            assert '12345' not in btn['callback_data'], f"IDOR leak in {btn['callback_data']}"
+            assert '12345' not in btn.get('callback_data', ''), f"IDOR leak in {btn}"
 
 
 class TestDatabaseMigration:
