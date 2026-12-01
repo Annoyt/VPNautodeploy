@@ -221,7 +221,7 @@ flowchart TD
 | C12 | «Invalid transition: статус → paid», ничего не записано. | `bot/core/web_server.py` · `WebAppServer.handle_user_action` |
 | C13 | Новая активная строка subscriptions (monthly), срок = max(сейчас, текущий срок) + 30 дней. | `bot/core/web_server.py` · `WebAppServer.handle_user_action`; `bot/core/database.py` · `Database.create_subscription` |
 | C14 | grant_paid_access (часть 2); статус уже paid. panel_ok = false — только запись в лог, дашборд показывает успех. | `bot/core/web_server.py` · `WebAppServer.handle_user_action`; `bot/services/billing.py` · `grant_paid_access` |
-| C15 | «⭐ Вам выдан полный доступ! / Теперь доступны все протоколы (включая Hysteria2 Turbo) и резервный сервер в Германии. Обновите подписку в приложении, чтобы изменения подтянулись.» (ru/en); юзеру ext_* — письмом. Без сервиса уведомлений не уходит ничего, хотя доступ уже выдан. | `bot/core/web_server.py` · `WebAppServer._execute_action_side_effects`; `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
+| C15 | «⭐ Вам выдан полный доступ! / Теперь доступны все протоколы и резервный сервер в Германии. Обновите подписку в приложении, чтобы изменения подтянулись.» (ru/en); юзеру ext_* — письмом. Без сервиса уведомлений не уходит ничего, хотя доступ уже выдан. Turbo текст не называет: он выключен с 21.09 (до 01.12 обещал «включая Hysteria2 Turbo», §76). | `bot/core/web_server.py` · `WebAppServer._execute_action_side_effects`; `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
 | C16 | Аудит webapp_grant_paid, событие user_update по WebSocket, ответ JSON с новым статусом. | `bot/core/web_server.py` · `WebAppServer.handle_user_action`; `bot/core/web_server.py` · `WebAppServer._broadcast_ws` |
 | D1 | Планировщик бота раз в час запускает проверку в своём потоке. | `bot/services/notifications.py` · `NotificationService.start_scheduler`; `bot/services/notifications.py` · `NotificationService._check_expiring_subscriptions_sync`; `bot/services/notifications.py` · `NotificationService.check_expiring_subscriptions` |
 | D2 | Активные строки subscriptions, чей срок в ближайшие 24 ч. Читается только эта таблица, не срок в users: строки создают /approve_payment и дашборд (C4, C13), оплата звёздами — нет (B8). | `bot/core/database.py` · `Database.get_expiring_subscriptions` |
@@ -293,7 +293,7 @@ flowchart TD
 | C12 | `tests/unit/test_web_server.py::TestWebAppServer::test_user_action_grant_paid_invalid_transition_400`; `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_grant_paid_invalid_from_banned` |
 | C13 | `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_grant_paid_full_grant`; `tests/unit/test_web_server.py::TestWebAppServer::test_user_action_grant_paid_runs_billing_grant` |
 | C14 | `tests/unit/test_web_server.py::TestWebAppServer::test_user_action_grant_paid_runs_billing_grant`; `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_grant_paid_full_grant`; `tests/integration/test_web_actions_integration.py::TestUserActionsRealDb::test_grant_paid_never_lowers_hand_raised_quota` |
-| C15 | — |
+| C15 | `tests/integration/test_admin_request_handlers.py::TestDashboard::test_the_grant_promises_no_turbo` |
 | C16 | `tests/e2e/test_dashboard_playwright.py::TestDashboardSmoke::test_confirm_flow_grant_paid` |
 | D1 | `tests/unit/test_async_db_calls.py::TestNotificationsAsyncDB::test_check_expiring_subscriptions_uses_to_thread` |
 | D2 | — |
@@ -326,7 +326,7 @@ flowchart TD
 - C6, C7 — предупреждение админу «⚠️ x-ui sync failed» не проверено.
 - C9 — ответы /approve_payment без номера топика (в форуме — в общий топик) не проверены.
 - C13 — продление от текущего срока в дашборде не проверено, только что срок записан.
-- C15 — уведомление «⭐ Вам выдан полный доступ!» не проверено: ни текст, ни письмо для ext_*, ни пропуск без сервиса уведомлений.
+- C15 — письмо для ext_* и пропуск без сервиса уведомлений не проверены; проверен только текст (без Turbo).
 - D2 — выборка истекающих подписок на настоящей SQLite (окно 24 ч, is_active, связь с users) не проверена: в тестах она Mock.
 - D5 — текст напоминания и отметка «напомнили» без доставки для ext_* не проверены.
 - D6 — выключение ключа делает панель exit; со стороны бота проверена только строка меню «⌛ Подписка закончилась».
