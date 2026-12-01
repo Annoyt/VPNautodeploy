@@ -259,6 +259,7 @@ class TestMonthlyReset:
         xui = Mock()
         xui.api = Mock()
         xui.renew_client_sync.side_effect = panel_renew
+        xui.renewal_problems_sync.return_value = {}
         with patch('bot.services.xui_service.XUIService', return_value=xui), \
                 patch('time.sleep'):
             svc._reset_demo_quota_sync()
@@ -301,7 +302,7 @@ class TestQuotaWarnings:
         svc.db.mark_notified = Mock()
         svc._send_quota_threshold_alerts(
             {'u@x': {'upload': 0, 'download': used_gb * GB, 'total': total_gb * GB}},
-            {'u@x': ('42', status)})
+            {'u@x': ('42', status)}, now=datetime(2026, 12, 15, 12, 0))
         return svc.bot.send_message.call_args.kwargs['text']
 
     def test_a_demo_key_under_the_app_allowance_hears_of_the_app(self):
