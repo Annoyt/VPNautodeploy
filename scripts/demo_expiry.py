@@ -6,8 +6,8 @@ the expiry the renewal gives now: 00:00 UTC on the 8th of next month
 The renewal of 2026-12-01 still wrote "now + 30 days": the demo keys it
 renewed run out on 2026-12-31 around 00:03 UTC, a day before the next
 renewal, and the panel turns a key off at its expiry. A key granted on
-the 1st of a 31-day month after the renewal (DEMO_DAYS, 30) runs out on
-the 31st the same way.
+the 1st of a 31-day month after the renewal ran out on the 31st the same
+way, until grants got the same floor (DEMO_DAYS alone, before §74).
 
 Runs inside the vpn-bot container:
 

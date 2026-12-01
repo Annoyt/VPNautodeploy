@@ -2347,7 +2347,13 @@ class AdminOpsMixin(AdminHandlerBase):
         limit_ip = user.limit_ip = tier_limit(user, self.config)
 
         vpn = VPNService(self.config)
-        expiry_ms = int((datetime.now() + timedelta(days=days)).timestamp() * 1000)
+        if status == 'demo':
+            # Past the next monthly renewal too: the days alone ran out on
+            # the 31st for a key granted on the 1st of a 31-day month.
+            from bot.services.monthly_renewal import demo_grant_expiry_ms
+            expiry_ms = demo_grant_expiry_ms(days)
+        else:
+            expiry_ms = int((datetime.now() + timedelta(days=days)).timestamp() * 1000)
         if not user.uuid:
             client = vpn.create_client_config(
                 chat_id=target_chat, username=None,
@@ -2355,6 +2361,7 @@ class AdminOpsMixin(AdminHandlerBase):
                 comment=email,
             )
             client['limitIp'] = limit_ip
+            client['expiryTime'] = expiry_ms
             user.uuid = client['id']
             user.email = client['email']
         else:

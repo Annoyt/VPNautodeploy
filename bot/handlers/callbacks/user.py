@@ -578,9 +578,12 @@ class GetKeyHandler(BaseCallbackHandler):
             chat_id=chat_id,
             username=user.username,
             traffic_gb=demo_gb,
-            expiry_days=self.config.DEMO_DAYS,
             comment=getattr(user, 'contact_email', None) or ''
         )
+        # DEMO_DAYS, and past the next monthly renewal: the days alone ran
+        # out on the 31st for a key granted on the 1st of a 31-day month.
+        from bot.services.monthly_renewal import demo_days, demo_grant_expiry_ms
+        client['expiryTime'] = demo_grant_expiry_ms(demo_days(self.config))
 
         from bot.services.billing import demo_limit_ip
         client['limitIp'] = user.limit_ip = demo_limit_ip(user, self.config)

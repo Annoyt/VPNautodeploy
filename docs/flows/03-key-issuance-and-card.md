@@ -15,7 +15,7 @@ flowchart TD
     A2 -->|нет| A4{"Статус с ключом?"}
     A4 -->|нет| A5["«Нужно пройти одобрение» /start"]
     A4 -->|да| A6{"Ключ уже есть?"}
-    A6 -->|нет| A7["Новый клиент: демо-квота, лимит адресов"]
+    A6 -->|нет| A7["Новый клиент: демо-квота, лимит адресов, срок до продления"]
     A7 --> A8["Панель: добавить клиента, 3 попытки"]
     A8 --> A9{"Панель приняла?"}
     A9 -->|нет| A10["«Не удалось создать VPN-ключ»"]
@@ -66,10 +66,10 @@ flowchart TD
 | A2, A3 | Двойное нажатие не создаёт второго клиента | `bot/handlers/callbacks/user.py` · `GetKeyHandler._claim_inflight` |
 | A4, A5 | Ключ только у `demo`, `paid`, `support_topic` | `bot/handlers/callbacks/user.py` · `GetKeyHandler._process_key_request` |
 | A6 | Ключа нет — создать; есть — проверить, на месте ли клиент на панели | `bot/handlers/callbacks/user.py` · `GetKeyHandler._process_key_request` |
-| A7 | Демо-квота «других приложений» (NekoVPN потом поднимает её, схема 10), лимит адресов | `bot/handlers/callbacks/user.py` · `GetKeyHandler._create_new_key`; `bot/services/vpn.py` · `VPNService.create_client_config`; `bot/services/billing.py` · `demo_limit_ip` |
+| A7 | Демо-квота «других приложений» (NekoVPN потом поднимает её, схема 10), лимит адресов. Срок — DEMO_DAYS (30) дней, но не раньше 00:00 UTC 8-го следующего месяца, даты месячного продления: ключ, выданный 1-го в 31-дневном месяце после продления, раньше гас 31-го, за часы до следующего (§74). DEMO_DAYS = 0 — без срока. | `bot/handlers/callbacks/user.py` · `GetKeyHandler._create_new_key`; `bot/services/vpn.py` · `VPNService.create_client_config`; `bot/services/monthly_renewal.py` · `demo_grant_expiry_ms`; `bot/services/billing.py` · `demo_limit_ip` |
 | A8–A10 | Панель на exit, до трёх попыток с паузой | `bot/handlers/callbacks/user.py` · `GetKeyHandler._sync_to_xui` |
 | A11 | uuid и email пишутся только после ответа панели | `bot/handlers/callbacks/user.py` · `GetKeyHandler._create_new_key` |
-| A12–A15 | Панель потеряла клиента: вернуть с квотой и сроком тарифа; у истёкшей оплаты — нет | `bot/handlers/callbacks/user.py` · `GetKeyHandler._resync_existing_key`; `bot/services/billing.py` · `tier_client_values`; `bot/services/billing.py` · `readd_client` |
+| A12–A15 | Панель потеряла клиента: вернуть с квотой и сроком тарифа (демо-ключу — срок нового ключа, A7); у истёкшей оплаты — нет | `bot/handlers/callbacks/user.py` · `GetKeyHandler._resync_existing_key`; `bot/services/billing.py` · `tier_client_values`; `bot/services/billing.py` · `readd_client` |
 | A14 | Сообщение о конце оплаты с кнопкой «💳 Продлить подписку» | `bot/handlers/callbacks/user.py` · `GetKeyHandler._send_lapsed_notice` |
 | A16 | Отправка карточки | `bot/handlers/callbacks/user.py` · `GetKeyHandler._send_key_to_user` |
 | B1 | Одна карточка: шаги, ссылка для ручной вставки, условия демо | `bot/handlers/callbacks/user.py` · `build_key_delivery_message` |
@@ -89,8 +89,8 @@ flowchart TD
 | Шаг | Тесты |
 |---|---|
 | A1–A5 | `tests/unit/test_user_callbacks.py::TestGetKeyHandler`; `tests/unit/test_get_key_handler_phase1.py::TestDoubleClickProtection`; `tests/unit/test_get_key_handler_phase1.py::TestStatusGuard` |
-| A7–A11 | `tests/unit/test_get_key_handler_phase1.py::TestSyncRetry`; `tests/unit/test_get_key_handler_phase1.py::TestSendKeyValidation` |
-| A12–A15 | `tests/integration/test_mykey_lost_key.py::TestPayer`; `tests/integration/test_mykey_lost_key.py::TestLapsedPayer`; `tests/integration/test_mykey_lost_key.py::TestDemo`; `tests/integration/test_mykey_lost_key.py::TestFailures`; `tests/unit/test_get_key_handler_phase1.py::TestLostKeyReaddIsOneAttempt` |
+| A7–A11 | `tests/unit/test_get_key_handler_phase1.py::TestSyncRetry`; `tests/unit/test_get_key_handler_phase1.py::TestSendKeyValidation`; `tests/integration/test_demo_first_grant.py::TestNewTelegramKey`; `tests/unit/test_monthly_renewal.py::TestDemoGrantExpiry` |
+| A12–A15 | `tests/integration/test_mykey_lost_key.py::TestPayer`; `tests/integration/test_mykey_lost_key.py::TestLapsedPayer`; `tests/integration/test_mykey_lost_key.py::TestDemo`; `tests/integration/test_demo_first_grant.py::TestLostKeyPutBack`; `tests/integration/test_mykey_lost_key.py::TestFailures`; `tests/unit/test_get_key_handler_phase1.py::TestLostKeyReaddIsOneAttempt` |
 | B1–B5 | `tests/integration/test_clash_profile.py::TestClientChoice`; `tests/integration/test_ios_clash_mi.py::TestTheCard`; `tests/integration/test_demo_tiers.py::TestTexts` |
 | B6–B9 | `tests/integration/test_neko_client.py::TestButton`; `tests/integration/test_neko_client.py::TestPlacement`; `tests/integration/test_ios_clash_mi.py::TestTheLinks`; `tests/integration/test_neko_download.py::TestPages` |
 | B10, B11 | `tests/unit/test_email_service.py::TestEmailKeyCallback`; `tests/integration/test_email_link.py::TestFlow::test_the_key_button_mails_the_key_after_the_code` |
