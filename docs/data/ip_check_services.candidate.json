@@ -1,0 +1,2697 @@
+{
+ "about": "Services an app can ask for its own public IP ('what is my IP', geo-IP, VPN-detection APIs) and the hosts Russian apps probe. Candidate for the bot's DIRECT list at the top of the profile's rules (owner's decision 01.12.2026, ТЗ question 9): an app inside the tunnel then learns the user's real IP, not the exit's. Nothing here is in the profile yet.",
+ "checked": "2026-12-01",
+ "sources": {
+  "habr-1006394": "https://habr.com/ru/articles/1006394/",
+  "habr-1006666": "https://habr.com/ru/articles/1006666/",
+  "rks-global": "https://rks.global/ru/research/vpn-detection/ (the hosts are in the PDF report, update of 16.04.2026)",
+  "interseclab-max": "InterSecLab, «The Max Messenger», v1.2, October 2026 (with RKS Global)",
+  "v2fly": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect"
+ },
+ "max_ip_sources": {
+  "hosts": [
+   "api.ipify.org",
+   "checkip.amazonaws.com",
+   "ifconfig.me",
+   "ip.mail.ru",
+   "ipv4-internet.yandex.net",
+   "ipv6-internet.yandex.net"
+  ],
+  "notes": "MAX shuffles its six hardcoded sources, asks them at once with a 3 s timeout and keeps the first IP that answers (Habr 1006666; the RKS PDF lists the same six for MAX's DPS SDK). The three Russian ones already go DIRECT through category-ru; the three foreign ones fall to MATCH,VPN today, so part of MAX's reports carry the exit IP."
+ },
+ "placement": "Above 'NETWORK,UDP,<calls group>' in _clash_rules and above {'network': 'udp'} in the sing-box rules, so HTTP/3 to these hosts goes direct too. The bot's rule_lists render a list entry as '+.<host>' (the host and its subdomains). Every entry is safe that way: none is a parent of a host NekoVPN asks, which is why ip.sb, ipinfo.io and ident.me are not in.",
+ "direct_rule_entries": [
+  {
+   "host": "api.ipify.org",
+   "service": "ipify",
+   "category": "ip_echo",
+   "source": "https://habr.com/ru/articles/1006394/",
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api4.ipify.org",
+   "service": "ipify",
+   "category": "ip_echo",
+   "source": "https://habr.com/ru/articles/1006394/",
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api6.ipify.org",
+   "service": "ipify",
+   "category": "ip_echo",
+   "source": "https://habr.com/ru/articles/1006394/",
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api64.ipify.org",
+   "service": "ipify",
+   "category": "ip_echo",
+   "source": "https://habr.com/ru/articles/1006394/",
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "geo.ipify.org",
+   "service": "ipify IP Geolocation API",
+   "category": "geo_ip",
+   "source": "https://www.ipify.org/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "checkip.amazonaws.com",
+   "service": "AWS checkip",
+   "category": "ip_echo",
+   "source": "https://habr.com/ru/articles/1006394/",
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "checkip.global.api.aws",
+   "service": "AWS checkip",
+   "category": "ip_echo",
+   "source": "https://habr.com/ru/articles/1006394/",
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ifconfig.me",
+   "service": "ifconfig.me",
+   "category": "ip_echo",
+   "source": "https://habr.com/ru/articles/1006394/",
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ifconfig.co",
+   "service": "ifconfig.co (echoip)",
+   "category": "ip_echo",
+   "source": "https://ifconfig.co/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "icanhazip.com",
+   "service": "icanhazip (Cloudflare)",
+   "category": "ip_echo",
+   "source": "https://major.io/p/a-new-future-for-icanhazip/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv4.icanhazip.com",
+   "service": "icanhazip (Cloudflare)",
+   "category": "ip_echo",
+   "source": "https://major.io/p/a-new-future-for-icanhazip/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv6.icanhazip.com",
+   "service": "icanhazip (Cloudflare)",
+   "category": "ip_echo",
+   "source": "https://major.io/p/a-new-future-for-icanhazip/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "4.ident.me",
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "source": "https://api.ident.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "6.ident.me",
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "source": "https://api.ident.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "a.ident.me",
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "source": "https://api.ident.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "any.ident.me",
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "source": "https://api.ident.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "v4.ident.me",
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "source": "https://api.ident.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "tnedi.me",
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "source": "https://api.ident.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "4.tnedi.me",
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "source": "https://api.ident.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "6.tnedi.me",
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "source": "https://api.ident.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipa.tnedi.me",
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "source": "https://api.ident.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv4.ip.sb",
+   "service": "IP.SB (site and curl hosts)",
+   "category": "ip_echo",
+   "source": "https://ip.sb/api/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv6.ip.sb",
+   "service": "IP.SB (site and curl hosts)",
+   "category": "ip_echo",
+   "source": "https://ip.sb/api/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipecho.net",
+   "service": "ipecho.net",
+   "category": "ip_echo",
+   "source": "https://ipecho.net/developers.html",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "myexternalip.com",
+   "service": "MyExternalIP",
+   "category": "ip_echo",
+   "source": "https://myexternalip.com/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv4.myexternalip.com",
+   "service": "MyExternalIP",
+   "category": "ip_echo",
+   "source": "https://myexternalip.com/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv6.myexternalip.com",
+   "service": "MyExternalIP",
+   "category": "ip_echo",
+   "source": "https://myexternalip.com/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "wtfismyip.com",
+   "service": "WTF is my IP",
+   "category": "ip_echo",
+   "source": "https://wtfismyip.com/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv4.wtfismyip.com",
+   "service": "WTF is my IP",
+   "category": "ip_echo",
+   "source": "https://wtfismyip.com/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv6.wtfismyip.com",
+   "service": "WTF is my IP",
+   "category": "ip_echo",
+   "source": "https://wtfismyip.com/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "myip.wtf",
+   "service": "WTF is my IP",
+   "category": "ip_echo",
+   "source": "https://wtfismyip.com/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ifconfig.io",
+   "service": "ifconfig.io",
+   "category": "ip_echo",
+   "source": "https://ifconfig.io/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "eth0.me",
+   "service": "eth0.me",
+   "category": "ip_echo",
+   "source": "https://eth0.me/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "l2.io",
+   "service": "l2.io",
+   "category": "ip_echo",
+   "source": "https://l2.io/ip",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "whatismyip.akamai.com",
+   "service": "Akamai whatismyip",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv4.whatismyip.akamai.com",
+   "service": "Akamai whatismyip",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv6.whatismyip.akamai.com",
+   "service": "Akamai whatismyip",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "myip.dnsomatic.com",
+   "service": "DNS-O-Matic (OpenDNS/Cisco)",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "checkip.dyndns.org",
+   "service": "Dyn checkip (Oracle)",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "checkip.dyndns.com",
+   "service": "Dyn checkip (Oracle)",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "checkip.dyn.com",
+   "service": "Dyn checkip (Oracle)",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ip.hetzner.com",
+   "service": "Hetzner IP echo",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv6-ip.hetzner.com",
+   "service": "Hetzner IP echo",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.bigdatacloud.net",
+   "service": "BigDataCloud client-ip",
+   "category": "ip_echo",
+   "source": "https://api.bigdatacloud.net/data/client-ip",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.seeip.org",
+   "service": "SeeIP",
+   "category": "ip_echo",
+   "source": "https://seeip.org/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv4.seeip.org",
+   "service": "SeeIP",
+   "category": "ip_echo",
+   "source": "https://seeip.org/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipv6.seeip.org",
+   "service": "SeeIP",
+   "category": "ip_echo",
+   "source": "https://seeip.org/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ip.seeip.org",
+   "service": "SeeIP",
+   "category": "ip_echo",
+   "source": "https://seeip.org/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api-ipv4.ip.sb",
+   "service": "IP.SB API",
+   "category": "geo_ip",
+   "source": "https://ip.sb/api/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api-ipv6.ip.sb",
+   "service": "IP.SB API",
+   "category": "geo_ip",
+   "source": "https://ip.sb/api/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "v6.ipinfo.io",
+   "service": "IPinfo",
+   "category": "geo_ip",
+   "source": "https://ipinfo.io/developers",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.ipinfo.io",
+   "service": "IPinfo",
+   "category": "geo_ip",
+   "source": "https://ipinfo.io/developers",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "v4.api.ipinfo.io",
+   "service": "IPinfo",
+   "category": "geo_ip",
+   "source": "https://ipinfo.io/developers",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "v6.api.ipinfo.io",
+   "service": "IPinfo",
+   "category": "geo_ip",
+   "source": "https://ipinfo.io/developers",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ip-api.com",
+   "service": "ip-api.com",
+   "category": "geo_ip",
+   "source": "https://ip-api.com/docs/api:json",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": true
+  },
+  {
+   "host": "ipapi.co",
+   "service": "ipapi.co",
+   "category": "geo_ip",
+   "source": "https://ipapi.co/api/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipwhois.app",
+   "service": "ipwhois.io (ipwho.is)",
+   "category": "geo_ip",
+   "source": "https://ipwhois.io/documentation",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ipwhois.pro",
+   "service": "ipwhois.io (ipwho.is)",
+   "category": "geo_ip",
+   "source": "https://ipwhois.io/documentation",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.myip.com",
+   "service": "myip.com API",
+   "category": "geo_ip",
+   "source": "https://www.myip.com/api-docs/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "ip.guide",
+   "service": "ip.guide",
+   "category": "geo_ip",
+   "source": "https://ip.guide/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.ipgeolocation.io",
+   "service": "ipgeolocation.io",
+   "category": "geo_ip",
+   "source": "https://ipgeolocation.io/documentation/ip-geolocation-api.html",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.db-ip.com",
+   "service": "DB-IP",
+   "category": "geo_ip",
+   "source": "https://db-ip.com/api/doc.php",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "freeipapi.com",
+   "service": "FreeIPAPI",
+   "category": "geo_ip",
+   "source": "https://freeipapi.com/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "free.freeipapi.com",
+   "service": "FreeIPAPI",
+   "category": "geo_ip",
+   "source": "https://freeipapi.com/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.2ip.io",
+   "service": "2IP API",
+   "category": "ru_ip_check",
+   "source": "https://2ip.ru/free/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.sypexgeo.net",
+   "service": "Sypex Geo",
+   "category": "ru_ip_check",
+   "source": "https://sypexgeo.net/ru/api/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "iplocate.io",
+   "service": "IPLocate",
+   "category": "vpn_detection",
+   "source": "https://iplocate.io/docs",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": true
+  },
+  {
+   "host": "www.iplocate.io",
+   "service": "IPLocate",
+   "category": "vpn_detection",
+   "source": "https://iplocate.io/docs",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.ipapi.is",
+   "service": "ipapi.is",
+   "category": "vpn_detection",
+   "source": "https://ipapi.is/developers.html",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": true
+  },
+  {
+   "host": "proxycheck.io",
+   "service": "proxycheck.io",
+   "category": "vpn_detection",
+   "source": "https://proxycheck.io/api/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": true
+  },
+  {
+   "host": "api.ip2location.io",
+   "service": "IP2Location.io",
+   "category": "vpn_detection",
+   "source": "https://www.ip2location.io/ip2location-documentation",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.ip2proxy.com",
+   "service": "IP2Proxy Web Service (legacy)",
+   "category": "vpn_detection",
+   "source": "https://www.ip2location.com/web-service/ip2proxy",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.ipdata.co",
+   "service": "ipdata",
+   "category": "vpn_detection",
+   "source": "https://docs.ipdata.co/docs/getting-started",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "eu-api.ipdata.co",
+   "service": "ipdata",
+   "category": "vpn_detection",
+   "source": "https://docs.ipdata.co/docs/getting-started",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "api.ipregistry.co",
+   "service": "Ipregistry",
+   "category": "vpn_detection",
+   "source": "https://ipregistry.co/docs/endpoints",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "geoip.maxmind.com",
+   "service": "MaxMind GeoIP / GeoLite web services",
+   "category": "vpn_detection",
+   "source": "https://dev.maxmind.com/geoip/docs/web-services/requests/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "geolite.info",
+   "service": "MaxMind GeoIP / GeoLite web services",
+   "category": "vpn_detection",
+   "source": "https://dev.maxmind.com/geoip/docs/web-services/requests/",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "am.i.mullvad.net",
+   "service": "Mullvad connection check",
+   "category": "vpn_detection",
+   "source": "https://am.i.mullvad.net/json",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  },
+  {
+   "host": "check.torproject.org",
+   "service": "Tor check",
+   "category": "vpn_detection",
+   "source": "https://check.torproject.org/api/ip",
+   "seen_in": [],
+   "nekovpn_lookup_by_ip": false
+  }
+ ],
+ "conflict_nekovpn_ip_card": {
+  "hosts": [
+   {
+    "host": "ident.me",
+    "service": "ident.me / tnedi.me",
+    "category": "ip_echo",
+    "source": "https://api.ident.me/",
+    "seen_in": [],
+    "why": "NekoVPN shows the exit IP and country from it, through the rules"
+   },
+   {
+    "host": "api.ip.sb",
+    "service": "IP.SB API",
+    "category": "geo_ip",
+    "source": "https://ip.sb/api/",
+    "seen_in": [],
+    "why": "NekoVPN shows the exit IP and country from it, through the rules"
+   },
+   {
+    "host": "ipinfo.io",
+    "service": "IPinfo",
+    "category": "geo_ip",
+    "source": "https://ipinfo.io/developers",
+    "seen_in": [],
+    "why": "NekoVPN shows the exit IP and country from it, through the rules"
+   },
+   {
+    "host": "ipwho.is",
+    "service": "ipwhois.io (ipwho.is)",
+    "category": "geo_ip",
+    "source": "https://ipwhois.io/documentation",
+    "seen_in": [],
+    "why": "NekoVPN shows the exit IP and country from it, through the rules"
+   },
+   {
+    "host": "get.geojs.io",
+    "service": "GeoJS",
+    "category": "geo_ip",
+    "source": "https://www.geojs.io/docs/v1/endpoints/geo/",
+    "seen_in": [],
+    "why": "NekoVPN shows the exit IP and country from it, through the rules"
+   },
+   {
+    "host": "api.country.is",
+    "service": "country.is",
+    "category": "geo_ip",
+    "source": "https://country.is/",
+    "seen_in": [],
+    "why": "NekoVPN shows the exit IP and country from it, through the rules"
+   },
+   {
+    "host": "api.ipquery.io",
+    "service": "ipquery.io",
+    "category": "vpn_detection",
+    "source": "https://ipquery.io/",
+    "seen_in": [],
+    "why": "NekoVPN shows the exit IP and country from it, through the rules"
+   }
+  ],
+  "notes": "NekoVPN's main screen (country flag) and the Panel's IP card ask these through the profile's rules (routedOutbound, lib/providers/outbound_ip.dart); DIRECT would show the user's real IP and country. The probe is dialled by the core itself, so a PROCESS-NAME rule for NekoVPN would not catch it. Options: keep these out of the list, or make the client probe through the selected proxy group (a client release). www.cloudflare.com/cdn-cgi/trace is also asked, but a path cannot be a host rule."
+ },
+ "conflict_runbook": "docs/runbooks/flclash_field_test.md steps 1 and 7 open https://ifconfig.me to see the exit IP; with ifconfig.me DIRECT the check would show the real IP. 2ip.io is not in the list and can take its place.",
+ "ru_already_direct": [
+  {
+   "host": "ipv4-internet.yandex.net",
+   "service": "Yandex Internetometer IP API",
+   "category": "ru_ip_check",
+   "source": "https://habr.com/ru/articles/1006666/",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "ipv6-internet.yandex.net",
+   "service": "Yandex Internetometer IP API",
+   "category": "ru_ip_check",
+   "source": "https://habr.com/ru/articles/1006666/",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "ipv4.internet.yandex.net",
+   "service": "Yandex Internetometer IP API",
+   "category": "ru_ip_check",
+   "source": "https://habr.com/ru/articles/1006666/",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "ipv6.internet.yandex.net",
+   "service": "Yandex Internetometer IP API",
+   "category": "ru_ip_check",
+   "source": "https://habr.com/ru/articles/1006666/",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "ip.mail.ru",
+   "service": "Mail.ru 'Узнай свой ip'",
+   "category": "ru_ip_check",
+   "source": "https://habr.com/ru/articles/1006666/",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "v6ip.mail.ru",
+   "service": "Mail.ru 'Узнай свой ip'",
+   "category": "ru_ip_check",
+   "source": "https://habr.com/ru/articles/1006666/",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "ipv6.ip.mail.ru",
+   "service": "Mail.ru 'Узнай свой ip'",
+   "category": "ru_ip_check",
+   "source": "https://habr.com/ru/articles/1006666/",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "2ip.ru",
+   "service": "2ip.ru website",
+   "category": "ru_ip_check",
+   "source": "https://2ip.ru/",
+   "seen_in": [],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "myip.ru",
+   "service": "myip.ru (NetUP)",
+   "category": "ru_ip_check",
+   "source": "https://myip.ru/",
+   "seen_in": [],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "ip.nic.ru",
+   "service": "RU-CENTER 'Мой IP'",
+   "category": "ru_ip_check",
+   "source": "https://ip.nic.ru/",
+   "seen_in": [],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "geoip.noc.gov.ru",
+   "service": "ЦМУ ССОП Geo IP",
+   "category": "ru_ip_check",
+   "source": "https://noc.gov.ru/ru/",
+   "seen_in": [],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "suggestions.dadata.ru",
+   "service": "DaData iplocate",
+   "category": "ru_ip_check",
+   "source": "https://dadata.ru/api/iplocate/",
+   "seen_in": [],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "ip-ping.ru",
+   "service": "ip-ping.ru",
+   "category": "ru_ip_check",
+   "source": "https://ip-ping.ru/",
+   "seen_in": [],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com)"
+  },
+  {
+   "host": "api.oneme.ru",
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "api-gost.oneme.ru",
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "trace-flow.ru",
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "sdk-api.apptracer.ru",
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "apptracer.ru",
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "tracker-api.vk-analytics.ru",
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "vk-analytics.ru",
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "top-fwz1.mail.ru",
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "mcs.mail.ru",
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "mobileproxy.passport.yandex.net",
+   "service": "Yandex Passport VPN check",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "rks-global"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  },
+  {
+   "host": "relay-api.eu.2gis.com",
+   "service": "2GIS VPN detection endpoint",
+   "category": "vpn_detection",
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "seen_in": [
+    "rks-global"
+   ],
+   "why": "already DIRECT: GEOSITE,category-ru (TCP) and the RU QUIC:443 rule cover it (category-ru takes in every .ru name, yandex.net, mail.ru, 2gis.com); an app's VPN-report endpoint"
+  }
+ ],
+ "left_out": [
+  {
+   "host": "ip.sb",
+   "service": "IP.SB (site and curl hosts)",
+   "category": "ip_echo",
+   "source": "https://ip.sb/api/",
+   "seen_in": [],
+   "why": "as '+.ip.sb' it would cover api.ip.sb, which NekoVPN asks; ipv4.ip.sb and ipv6.ip.sb stay"
+  },
+  {
+   "host": "ip-check-perf.radar.cloudflare.com",
+   "service": "Cloudflare Radar IP check",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "why": "path and answer not verified"
+  },
+  {
+   "host": "ipv4-check-perf.radar.cloudflare.com",
+   "service": "Cloudflare Radar IP check",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "why": "path and answer not verified"
+  },
+  {
+   "host": "ipv6-check-perf.radar.cloudflare.com",
+   "service": "Cloudflare Radar IP check",
+   "category": "ip_echo",
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "seen_in": [],
+   "why": "path and answer not verified"
+  },
+  {
+   "host": "yandex.ru",
+   "service": "Yandex Internetometer page (yandex.ru/internet)",
+   "category": "ru_ip_check",
+   "source": "https://yandex.ru/internet/",
+   "seen_in": [],
+   "why": "a general website; the Internetometer page calls ipv4-/ipv6-internet.yandex.net"
+  }
+ ],
+ "not_direct": {
+  "ip_echo": [
+   {
+    "service": "httpbin",
+    "hosts": [
+     "httpbin.org"
+    ],
+    "source": "https://httpbin.org/",
+    "seen_in": [],
+    "notes": "General HTTP testing service (also /headers, /get…), used by developers and proxy checkers rather than consumer apps. Left out of DIRECT: it would change every httpbin test made through the VPN. /ip checked 2026-12-01."
+   },
+   {
+    "service": "Cloudflare /cdn-cgi/trace",
+    "hosts": [
+     "www.cloudflare.com",
+     "cloudflare.com",
+     "1.1.1.1",
+     "1.0.0.1",
+     "one.one.one.one",
+     "2606:4700:4700::1111"
+    ],
+    "source": "https://developers.cloudflare.com/fundamentals/reference/cdn-cgi-endpoint/",
+    "seen_in": [],
+    "notes": "A path, not a host: /cdn-cgi/trace answers on (nearly) every Cloudflare-proxied hostname, and HTTPS hides the path from the router, so no host rule can catch it. A DIRECT rule for 1.1.1.1 / 1.0.0.1 / one.one.one.one would also move DoH to those resolvers; www.cloudflare.com is a general website. NekoVPN main screen uses www.cloudflare.com/cdn-cgi/trace. 1.1.1.1 and www.cloudflare.com checked 2026-12-01."
+   },
+   {
+    "service": "ipleak.net (AirVPN)",
+    "hosts": [
+     "ipleak.net",
+     "ipv4.ipleak.net",
+     "ipv6.ipleak.net"
+    ],
+    "source": "https://ipleak.net/",
+    "seen_in": [],
+    "notes": "Human leak-test site; a DIRECT rule would make users think the VPN leaks. Catching it fully would need DOMAIN-SUFFIX (random subdomains) and the extra ports."
+   },
+   {
+    "service": "BrowserLeaks",
+    "hosts": [
+     "browserleaks.com"
+    ],
+    "source": "https://browserleaks.com/ip",
+    "seen_in": [],
+    "notes": "Human-facing; no JSON API seen. Its MTU / TCP fingerprint shows a tunnel whatever the routing (RKS: Mail.ru and Dzen use an MTU<1400 heuristic too)."
+   }
+  ],
+  "geo_ip": [
+   {
+    "service": "Ookla Speedtest",
+    "hosts": [
+     "www.speedtest.net"
+    ],
+    "source": "https://www.speedtest.net/speedtest-config.php",
+    "seen_in": [],
+    "notes": "Legacy config endpoint still answered checked 2026-12-01. Keep in the tunnel: under DIRECT a speed test would measure the direct line, not the VPN."
+   }
+  ],
+  "ru_ip_check": [
+   {
+    "service": "2ip.io website",
+    "hosts": [
+     "2ip.io"
+    ],
+    "source": "https://2ip.io/",
+    "seen_in": [],
+    "notes": "Kept false: docs/runbooks/flclash_field_test.md step 1 uses https://2ip.io to confirm the tunnel shows the exit IP. If apps turn out to call 2ip.io, revisit together with the runbook. Plain-text answer checked 2026-12-01."
+   },
+   {
+    "service": "Whoer",
+    "hosts": [
+     "whoer.net"
+    ],
+    "source": "https://whoer.net/",
+    "seen_in": [],
+    "notes": "No documented public API found. Human-facing VPN check site: under DIRECT users would see their real IP. Behind Cloudflare. v2fly also lists whoer.ru."
+   },
+   {
+    "service": "hidemy.name anonymity checker",
+    "hosts": [
+     "hidemyna.me",
+     "hidxx.name",
+     "hmy.name",
+     "hide-my-name.app"
+    ],
+    "source": "https://hidemyna.me/en/anonymity-checker/",
+    "seen_in": [],
+    "notes": "Mirror domains rotate to dodge blocking (more exist). Human-facing; no app use found in our sources."
+   }
+  ],
+  "vpn_detection": [
+   {
+    "service": "vpnapi.io",
+    "hosts": [
+     "vpnapi.io"
+    ],
+    "source": "https://vpnapi.io/api-documentation",
+    "seen_in": [],
+    "notes": "No caller lookup documented: the app must send an IP, so routing does not change the answer."
+   },
+   {
+    "service": "IPHub",
+    "hosts": [
+     "v2.api.iphub.info"
+    ],
+    "source": "https://iphub.info/api",
+    "seen_in": [],
+    "notes": "IP required; routing does not change the answer."
+   },
+   {
+    "service": "IPQualityScore proxy/VPN API",
+    "hosts": [
+     "ipqualityscore.com",
+     "www.ipqualityscore.com"
+    ],
+    "source": "https://www.ipqualityscore.com/documentation/proxy-detection-api/overview",
+    "seen_in": [],
+    "notes": "IP required, so routing does not change the answer. IPQS also sells a client-side device-fingerprint script; its host was not checked."
+   },
+   {
+    "service": "GetIPIntel",
+    "hosts": [
+     "check.getipintel.net"
+    ],
+    "source": "https://getipintel.net/free-proxy-vpn-tor-detection-api/",
+    "seen_in": [],
+    "notes": "ip and contact required; 500/day free. Routing does not change the answer."
+   },
+   {
+    "service": "Spur Context API",
+    "hosts": [
+     "api.spur.us"
+    ],
+    "source": "https://docs.spur.us/context-api",
+    "seen_in": [],
+    "notes": "No caller lookup documented. Spur's client-side product (Monocle) was not examined."
+   }
+  ],
+  "dns_echo": [
+   {
+    "service": "OpenDNS myip",
+    "hosts": [
+     "myip.opendns.com",
+     "resolver1.opendns.com",
+     "resolver2.opendns.com",
+     "resolver3.opendns.com",
+     "resolver4.opendns.com"
+    ],
+    "source": "https://www.howtogeek.com/839170/how-to-get-your-public-ip-in-a-linux-bash-script/",
+    "seen_in": [],
+    "notes": "The app sends DNS (UDP/TCP 53) straight to a resolver IP; the router sees an IP, not a hostname, and the sniffer does not parse DNS, so a domain rule never fires. Catch with dns-hijack any:53 on the TUN or IP-CIDR rules for these IPs (port 53). Verified with dig, 2026-12-01."
+   },
+   {
+    "service": "Google myaddr",
+    "hosts": [
+     "o-o.myaddr.l.google.com",
+     "ns1.google.com",
+     "ns2.google.com",
+     "ns3.google.com",
+     "ns4.google.com"
+    ],
+    "source": "https://www.bushart.org/resource/public-ip-using-dns/",
+    "seen_in": [],
+    "notes": "Same routing problem as OpenDNS. Verified with dig (direct and via 8.8.8.8), 2026-12-01; Google's FAQ does not document this name."
+   },
+   {
+    "service": "Akamai whoami",
+    "hosts": [
+     "whoami.akamai.net",
+     "ns1-1.akamaitech.net",
+     "whoami.ds.akahelp.net",
+     "whoami.ipv4.akahelp.net",
+     "whoami.ipv6.akahelp.net"
+    ],
+    "source": "https://www.akamai.com/blog/developers/introducing-new-whoami-tool-dns-resolver-information",
+    "seen_in": [],
+    "notes": "Cloudflare's resolver forwards ECS for whoami.ds.akahelp.net as a debugging exception: over DoH (cloudflare-dns.com) it returned the caller's subnet on 2026-12-01. Direct query to ns1-1.akamaitech.net verified the same day."
+   },
+   {
+    "service": "Cloudflare whoami (CHAOS)",
+    "hosts": [
+     "whoami.cloudflare"
+    ],
+    "source": "https://news.ycombinator.com/item?id=41090569",
+    "seen_in": [],
+    "notes": "Community-documented, no official doc found. Verified with dig, 2026-12-01."
+   },
+   {
+    "service": "ident.me over DNS",
+    "hosts": [
+     "ident.me",
+     "ns.ident.me",
+     "ns4.ident.me",
+     "ns6.ident.me"
+    ],
+    "source": "https://api.ident.me/",
+    "seen_in": [],
+    "notes": "Verified 2026-12-01: an A query sent to ident.me's server over IPv6 came back as an AAAA record with the querier's IPv6. The HTTP side of ident.me is in the ip_echo entry."
+   },
+   {
+    "service": "DNS-over-HTTPS echo",
+    "hosts": [
+     "dns.google",
+     "cloudflare-dns.com"
+    ],
+    "source": "https://developers.google.com/speed/public-dns/faq",
+    "seen_in": [],
+    "notes": "A host rule could catch these, but they are general DoH resolvers (also reachable by IP, e.g. 8.8.8.8 / 1.1.1.1 on 443); routing them DIRECT changes DNS for every client that uses them. The leak is the exit's subnet, not the full IP. Verified 2026-12-01."
+   }
+  ],
+  "stun": [
+   {
+    "service": "Google public STUN",
+    "hosts": [
+     "stun.l.google.com",
+     "stun1.l.google.com",
+     "stun2.l.google.com",
+     "stun3.l.google.com",
+     "stun4.l.google.com"
+    ],
+    "source": "https://github.com/webrtc/samples/blob/gh-pages/src/content/peerconnection/trickle-ice/js/main.js",
+    "seen_in": [],
+    "notes": "Default STUN of the WebRTC samples; stun1–4 resolve to the same addresses (2026-12-01). Not proposed for DIRECT (calls). UDP STUN goes to an IP:port; a domain rule only applies if the app resolved the name through the client's fake-ip DNS."
+   },
+   {
+    "service": "Cloudflare Realtime STUN/TURN",
+    "hosts": [
+     "stun.cloudflare.com",
+     "turn.cloudflare.com"
+    ],
+    "source": "https://developers.cloudflare.com/realtime/turn/",
+    "seen_in": [],
+    "notes": "TURN needs credentials; the docs do not say whether STUN does. Not proposed for DIRECT."
+   },
+   {
+    "service": "Twilio STUN",
+    "hosts": [
+     "global.stun.twilio.com"
+    ],
+    "source": "https://www.twilio.com/docs/stun-turn",
+    "seen_in": [],
+    "notes": "Geo-DNS (resolves to a nearby region). Not proposed for DIRECT."
+   }
+  ],
+  "probe_target": [
+   {
+    "service": "Telegram (MAX reachability probe)",
+    "hosts": [
+     "main.telegram.org"
+    ],
+    "source": "https://habr.com/ru/articles/1006394/",
+    "seen_in": [
+     "habr-1006394",
+     "habr-1006666"
+    ],
+    "notes": "Blocked in Russia (mass blocking from mid-March 2026 per InterSecLab): keep in the tunnel. Habr 1006666 update: the request code was disabled in build 26.7.1, but the probe classes remain; InterSecLab says Telegram/WhatsApp left the active list after the March 2026 reports. A 'reachable' result next to a Russian carrier code is the tell. For a phone-side detector: watch for connections to it from apps other than Telegram."
+   },
+   {
+    "service": "WhatsApp media host (MAX reachability probe)",
+    "hosts": [
+     "mmg.whatsapp.net"
+    ],
+    "source": "https://habr.com/ru/articles/1006394/",
+    "seen_in": [
+     "habr-1006394",
+     "habr-1006666"
+    ],
+    "notes": "Blocked in Russia (WhatsApp blocked February 2026 per InterSecLab): keep in the tunnel. Habr 1006394 suggests MAX also uses it to see whether content loads past the ~16 KB block threshold. Same removal history as main.telegram.org."
+   },
+   {
+    "service": "Google static content (MAX probe)",
+    "hosts": [
+     "gstatic.com"
+    ],
+    "source": "https://habr.com/ru/articles/1006666/",
+    "seen_in": [
+     "habr-1006666"
+    ],
+    "notes": "Reachable from Russia, but listed among the domains hit by the 2024 YouTube slowdown (Habr news 834792). Not in category-ru, so it goes through the tunnel in our profile (MATCH,VPN). InterSecLab describes it as 'Google's static content delivery servers' without the hostname."
+   },
+   {
+    "service": "Google FCM / Cloud Messaging (MAX probe)",
+    "hosts": [
+     "mtalk.google.com"
+    ],
+    "source": "https://habr.com/ru/articles/1006666/",
+    "seen_in": [
+     "habr-1006666"
+    ],
+    "notes": "Reachable from Russia; goes through the tunnel in our profile (MATCH,VPN). InterSecLab: 'Google Cloud Messaging'."
+   },
+   {
+    "service": "Gosuslugi (MAX probe)",
+    "hosts": [
+     "gosuslugi.ru"
+    ],
+    "source": "https://habr.com/ru/articles/1006666/",
+    "seen_in": [
+     "habr-1006666",
+     "interseclab-max"
+    ],
+    "notes": "Reachable from Russia. Already DIRECT via category-ru; no change needed. Listed for the detector only."
+   },
+   {
+    "service": "MAX's own API and OK/VK calls infrastructure (MAX probe)",
+    "hosts": [
+     "api.oneme.ru",
+     "calls.okcdn.ru"
+    ],
+    "source": "https://habr.com/ru/articles/1006666/",
+    "seen_in": [
+     "habr-1006666"
+    ],
+    "notes": "Reachable from Russia. Already DIRECT via category-ru (tld-ru); no change needed. InterSecLab: the trace-flow.ru channel also tested 'Max's own API and calls infrastructure' and push endpoints of Google, Apple and Huawei (hostnames not given)."
+   }
+  ]
+ },
+ "research": [
+  {
+   "hosts": [
+    "api.ipify.org",
+    "api4.ipify.org",
+    "api6.ipify.org",
+    "api64.ipify.org"
+   ],
+   "service": "ipify",
+   "category": "ip_echo",
+   "returns": "Caller's IP as plain text; ?format=json gives {\"ip\"}, ?format=jsonp a callback. api6 is IPv6-only, api64 dual-stack.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "source": "https://habr.com/ru/articles/1006394/",
+   "notes": "MAX hardcodes api.ipify.org (Habr 1006394 traffic capture; Habr 1006666 and the RKS PDF list it among MAX's six IP endpoints). Docs: https://www.ipify.org/ (api, api6, api64). api4.ipify.org resolves (A only) but is not in the docs. The website is www.ipify.org/ipify.org, not these hosts."
+  },
+  {
+   "hosts": [
+    "geo.ipify.org"
+   ],
+   "service": "ipify IP Geolocation API",
+   "category": "geo_ip",
+   "returns": "Paid geolocation API (apiKey).",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.ipify.org/",
+   "notes": "Linked from ipify as a separate product (docs at geo.ipify.org/docs). Not checked whether it answers for the caller when ipAddress is omitted."
+  },
+  {
+   "hosts": [
+    "checkip.amazonaws.com",
+    "checkip.global.api.aws"
+   ],
+   "service": "AWS checkip",
+   "category": "ip_echo",
+   "returns": "Caller's IP as plain text.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "source": "https://habr.com/ru/articles/1006394/",
+   "notes": "MAX hardcodes checkip.amazonaws.com. AWS documents both hosts (https://docs.aws.amazon.com/cli/v1/userguide/cli-services-ec2-sg.html); checkip.global.api.aws is not in the articles. Some AWS ranges are restricted from Russia (Habr 1003852); the answer is a few bytes, so the ~16 KB throttling pattern does not matter. Use an exact DOMAIN rule, never DOMAIN-SUFFIX amazonaws.com."
+  },
+  {
+   "hosts": [
+    "ifconfig.me"
+   ],
+   "service": "ifconfig.me",
+   "category": "ip_echo",
+   "returns": "Caller's IP as text for curl-like clients (/ and /ip); /ua, /all, /all.json (IP + request headers); an HTML 'What is my IP' page for browsers.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666",
+    "rks-global"
+   ],
+   "source": "https://habr.com/ru/articles/1006394/",
+   "notes": "MAX requests ifconfig.me/ip (Habr 1006666). Docs: https://ifconfig.me/ (sister service of ipinfo.io). Conflict: docs/runbooks/flclash_field_test.md steps 1 and 7 tell testers to open ifconfig.me and expect the exit IP; with a DIRECT rule it shows the real IP, so the runbook needs another check."
+  },
+  {
+   "hosts": [
+    "ifconfig.co"
+   ],
+   "service": "ifconfig.co (echoip)",
+   "category": "ip_echo",
+   "returns": "Caller's IP as text; /json adds country, city, lat/lon, time zone, ASN, user agent; also /country, /country-iso, /city, /asn.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ifconfig.co/",
+   "notes": "Software: github.com/mpolden/echoip. The v4./v6. subdomains were discontinued on 2018-07-25. Asks automated clients to stay under 1 request/minute. /json checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "icanhazip.com",
+    "ipv4.icanhazip.com",
+    "ipv6.icanhazip.com"
+   ],
+   "service": "icanhazip (Cloudflare)",
+   "category": "ip_echo",
+   "returns": "Caller's IP as plain text; ipv4./ipv6. force the address family.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://major.io/p/a-new-future-for-icanhazip/",
+   "notes": "Transferred to Cloudflare in June 2021. The ipv4. subdomain has a history of returning IPv6 (github.com/major/icanhaz issues). Bare-IP answer checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "ident.me",
+    "4.ident.me",
+    "6.ident.me",
+    "a.ident.me",
+    "any.ident.me",
+    "v4.ident.me",
+    "tnedi.me",
+    "4.tnedi.me",
+    "6.tnedi.me",
+    "ipa.tnedi.me"
+   ],
+   "service": "ident.me / tnedi.me",
+   "category": "ip_echo",
+   "returns": "Caller's IP as text; /json gives IP plus aso, asn, type, continent, cc, country, city, latitude, longitude, tz, weather.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://api.ident.me/",
+   "notes": "NekoVPN main screen uses ident.me/json; its IP-quality check also starts from ident.me (so a DIRECT ident.me would make both show the real IP). tnedi.me is the documented fallback mirror, ipa.tnedi.me another datacenter, v4.ident.me a legacy name that still resolves. Web UI is www.ident.me, docs api.ident.me / api.tnedi.me. The service also answers over DNS, SSH, telnet (23; TLS on 992) and STUN: those go to its IP and are not caught by a domain rule (see the ident.me dns_echo entry). /json fields checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "ip.sb",
+    "ipv4.ip.sb",
+    "ipv6.ip.sb"
+   ],
+   "service": "IP.SB (site and curl hosts)",
+   "category": "ip_echo",
+   "returns": "Caller's IP as text for curl; ip.sb itself is a full website (GeoIP, WHOIS, speed test, WebRTC leak test).",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ip.sb/api/",
+   "notes": "Curl hosts from the IP.SB API page's shell examples. A user opening ip.sb to check the VPN would see the real IP under a DIRECT rule. The API hosts are a separate entry (api.ip.sb, used by NekoVPN)."
+  },
+  {
+   "hosts": [
+    "ipecho.net"
+   ],
+   "service": "ipecho.net",
+   "category": "ip_echo",
+   "returns": "/plain gives the caller's IP as text; the root is a web page.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ipecho.net/developers.html",
+   "notes": "The developers page recommends /plain for applications and asks for caching."
+  },
+  {
+   "hosts": [
+    "myexternalip.com",
+    "ipv4.myexternalip.com",
+    "ipv6.myexternalip.com"
+   ],
+   "service": "MyExternalIP",
+   "category": "ip_echo",
+   "returns": "/raw gives IP text, /json the IP in JSON, HEAD returns it in a my-external-ip header; ipv4./ipv6. answer only over that family.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://myexternalip.com/",
+   "notes": "30 requests/minute, then HTTP 429."
+  },
+  {
+   "hosts": [
+    "wtfismyip.com",
+    "ipv4.wtfismyip.com",
+    "ipv6.wtfismyip.com",
+    "myip.wtf"
+   ],
+   "service": "WTF is my IP",
+   "category": "ip_echo",
+   "returns": "/text gives IP text; /json gives IP, location, hostname, ISP, Tor-exit flag, city, country, country code; also /xml, /yaml, /headers.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://wtfismyip.com/",
+   "notes": "ipv6.wtfismyip.com resolves (AAAA) but is not listed on the page; myip.wtf is the alternate name. Policy: 1 request/minute, non-commercial. /json keys checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "httpbin.org"
+   ],
+   "service": "httpbin",
+   "category": "ip_echo",
+   "returns": "/ip gives {\"origin\": \"<caller IP>\"}.",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://httpbin.org/",
+   "notes": "General HTTP testing service (also /headers, /get…), used by developers and proxy checkers rather than consumer apps. Left out of DIRECT: it would change every httpbin test made through the VPN. /ip checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "ifconfig.io"
+   ],
+   "service": "ifconfig.io",
+   "category": "ip_echo",
+   "returns": "Caller's IP as text (/ and /ip); /country_code, /host, /port, /ua, /all, /all.json, /all.js.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ifconfig.io/",
+   "notes": "Browsable site on the same host. checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "eth0.me"
+   ],
+   "service": "eth0.me",
+   "category": "ip_echo",
+   "returns": "Caller's IP as plain text.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://eth0.me/",
+   "notes": "No documentation found; bare-IP answer checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "l2.io"
+   ],
+   "service": "l2.io",
+   "category": "ip_echo",
+   "returns": "/ip gives the caller's IP as plain text.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://l2.io/ip",
+   "notes": "No documentation found; /ip answered with a bare IP checked 2026-12-01; other paths not checked."
+  },
+  {
+   "hosts": [
+    "whatismyip.akamai.com",
+    "ipv4.whatismyip.akamai.com",
+    "ipv6.whatismyip.akamai.com"
+   ],
+   "service": "Akamai whatismyip",
+   "category": "ip_echo",
+   "returns": "Caller's IP as plain text.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "notes": "No official docs found. whatismyip.akamai.com answered with a bare IP checked 2026-12-01; the ipv4./ipv6. names come from the v2fly list and were not checked."
+  },
+  {
+   "hosts": [
+    "myip.dnsomatic.com"
+   ],
+   "service": "DNS-O-Matic (OpenDNS/Cisco)",
+   "category": "ip_echo",
+   "returns": "Caller's IP as plain text.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "notes": "Used by DDNS updaters. checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "checkip.dyndns.org",
+    "checkip.dyndns.com",
+    "checkip.dyn.com"
+   ],
+   "service": "Dyn checkip (Oracle)",
+   "category": "ip_echo",
+   "returns": "Tiny HTML page 'Current IP Address: <ip>'.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "notes": "Used by many routers and DDNS clients. checkip.dyndns.org checked 2026-12-01; the other two names are from the v2fly list."
+  },
+  {
+   "hosts": [
+    "ip.hetzner.com",
+    "ipv6-ip.hetzner.com"
+   ],
+   "service": "Hetzner IP echo",
+   "category": "ip_echo",
+   "returns": "Caller's IP as plain text.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "notes": "ip.hetzner.com checked 2026-12-01; ipv6-ip.hetzner.com from the v2fly list."
+  },
+  {
+   "hosts": [
+    "api.bigdatacloud.net"
+   ],
+   "service": "BigDataCloud client-ip",
+   "category": "ip_echo",
+   "returns": "/data/client-ip gives {ipString, ipType}; the same host serves the free reverse-geocode-client (locality by caller IP) and keyed APIs.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://api.bigdatacloud.net/data/client-ip",
+   "notes": "Vendor docs not fetched; /data/client-ip checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "api.seeip.org",
+    "ipv4.seeip.org",
+    "ipv6.seeip.org",
+    "ip.seeip.org"
+   ],
+   "service": "SeeIP",
+   "category": "ip_echo",
+   "returns": "IP as text; /jsonip gives {\"ip\"}; /geoip gives geolocation; ipv4./ipv6. force the family.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://seeip.org/",
+   "notes": "Hosts from the SeeIP page (ip.seeip.org only in its bash example). Connection to api.seeip.org failed from our test network on 2026-12-01: current status unknown."
+  },
+  {
+   "hosts": [
+    "www.cloudflare.com",
+    "cloudflare.com",
+    "1.1.1.1",
+    "1.0.0.1",
+    "one.one.one.one",
+    "2606:4700:4700::1111"
+   ],
+   "service": "Cloudflare /cdn-cgi/trace",
+   "category": "ip_echo",
+   "returns": "/cdn-cgi/trace gives key=value text: ip, loc (country), colo, warp, gateway, tls, http, sni, uag, ts.",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://developers.cloudflare.com/fundamentals/reference/cdn-cgi-endpoint/",
+   "notes": "A path, not a host: /cdn-cgi/trace answers on (nearly) every Cloudflare-proxied hostname, and HTTPS hides the path from the router, so no host rule can catch it. A DIRECT rule for 1.1.1.1 / 1.0.0.1 / one.one.one.one would also move DoH to those resolvers; www.cloudflare.com is a general website. NekoVPN main screen uses www.cloudflare.com/cdn-cgi/trace. 1.1.1.1 and www.cloudflare.com checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "ip-check-perf.radar.cloudflare.com",
+    "ipv4-check-perf.radar.cloudflare.com",
+    "ipv6-check-perf.radar.cloudflare.com"
+   ],
+   "service": "Cloudflare Radar IP check",
+   "category": "ip_echo",
+   "returns": "Not checked (listed as IP-detection hosts in v2fly).",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://github.com/v2fly/domain-list-community/blob/master/data/category-ip-geo-detect",
+   "notes": "Hosts resolve; path and response format not verified."
+  },
+  {
+   "hosts": [
+    "ipleak.net",
+    "ipv4.ipleak.net",
+    "ipv6.ipleak.net"
+   ],
+   "service": "ipleak.net (AirVPN)",
+   "category": "ip_echo",
+   "returns": "Website; /json/ gives the caller's IP and geo (/json/<ip>, /json/<domain> for lookups); DNS leak test on random *.ipleak.net subdomains; alternative ports 8000 and 62222; torrent IP detection.",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ipleak.net/",
+   "notes": "Human leak-test site; a DIRECT rule would make users think the VPN leaks. Catching it fully would need DOMAIN-SUFFIX (random subdomains) and the extra ports."
+  },
+  {
+   "hosts": [
+    "browserleaks.com"
+   ],
+   "service": "BrowserLeaks",
+   "category": "ip_echo",
+   "returns": "Website: IP, geo, ISP, TCP/IP fingerprint (OS guess, MTU, hop count, JA4T), TLS/HTTP2 fingerprints, WebRTC and DNS leak tests.",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://browserleaks.com/ip",
+   "notes": "Human-facing; no JSON API seen. Its MTU / TCP fingerprint shows a tunnel whatever the routing (RKS: Mail.ru and Dzen use an MTU<1400 heuristic too)."
+  },
+  {
+   "hosts": [
+    "api.ip.sb",
+    "api-ipv4.ip.sb",
+    "api-ipv6.ip.sb"
+   ],
+   "service": "IP.SB API",
+   "category": "geo_ip",
+   "returns": "/ip text; /jsonip JSON; /geoip gives IP, country, region, city, postal, lat/lon, time zone, ASN, ASN organization, ISP, organization; /geoip/<ip> for lookups.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://ip.sb/api/",
+   "notes": "NekoVPN main screen uses api.ip.sb/geoip. On 2026-12-01 api.ip.sb/geoip answered HTTP 403 to a curl user agent (likely UA/WAF filtering)."
+  },
+  {
+   "hosts": [
+    "ipinfo.io",
+    "v6.ipinfo.io",
+    "api.ipinfo.io",
+    "v4.api.ipinfo.io",
+    "v6.api.ipinfo.io"
+   ],
+   "service": "IPinfo",
+   "category": "geo_ip",
+   "returns": "ipinfo.io/json without a token: IP, hostname, city, region, country, loc, org (ASN), postal, time zone; /ip text. api.ipinfo.io/lite/me (token): IP, ASN, country, continent. VPN/proxy/Tor/relay/hosting flags only on paid plans.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://ipinfo.io/developers",
+   "notes": "NekoVPN main screen uses ipinfo.io/json. Very common in SDKs and scripts. ipinfo.io is also the marketing website (same host). Privacy flags: ipinfo.io/<ip>/privacy (enterprise, https://ipinfo.io/developers/privacy-standard-api) and api.ipinfo.io/lookup/<ip>/anonymous (Plus). Tokenless /json checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "ip-api.com"
+   ],
+   "service": "ip-api.com",
+   "category": "geo_ip",
+   "returns": "http://ip-api.com/json/ with no query answers for the caller: country, region, city, zip, lat/lon, time zone, ISP, org, AS; optional fields proxy (proxy/VPN/Tor), hosting, mobile.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://ip-api.com/docs/api:json",
+   "notes": "Free endpoint is HTTP only (HTTPS only on the paid service; accounts at members.ip-api.com), 45 requests/minute, no commercial use. NekoVPN uses it for IP quality by a given IP: the answer then does not depend on the route, only on reachability. Plain HTTP: the URL is visible to the network."
+  },
+  {
+   "hosts": [
+    "ipapi.co"
+   ],
+   "service": "ipapi.co",
+   "category": "geo_ip",
+   "returns": "/json/, /ip/, /country/ etc. for the caller (city, region, country, ASN, org).",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ipapi.co/api/",
+   "notes": "Not verified: on 2026-12-01 the docs page failed (ENOTFOUND) and ipapi.co did not resolve/connect from our test network. Paths and fields from prior knowledge."
+  },
+  {
+   "hosts": [
+    "ipwho.is",
+    "ipwhois.app",
+    "ipwhois.pro"
+   ],
+   "service": "ipwhois.io (ipwho.is)",
+   "category": "geo_ip",
+   "returns": "ipwho.is/ without an IP answers for the caller: IP, type, continent, country, region, city, lat/lon, postal, calling code, capital, borders, flag, connection (ASN, org, ISP, domain), time zone. 'security' (VPN/proxy/Tor/hosting) only on paid plans.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://ipwhois.io/documentation",
+   "notes": "NekoVPN main screen uses ipwho.is (JSON keys checked 2026-12-01 with a curl user agent; browser behaviour not checked). ipwhois.app, the legacy free endpoint, answered HTTP 429 on 2026-12-01. ipwhois.pro resolves (paid endpoint, not named on the fetched page). Marketing site: ipwhois.io."
+  },
+  {
+   "hosts": [
+    "get.geojs.io"
+   ],
+   "service": "GeoJS",
+   "category": "geo_ip",
+   "returns": "/v1/ip.json|.txt (IP), /v1/ip/geo.json (IP, country, region, city, lat/lon, accuracy, time zone, ASN, organization), /v1/ip/country.json; /v1/ip/geo/<ip>.json for lookups.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://www.geojs.io/docs/v1/endpoints/geo/",
+   "notes": "NekoVPN main screen uses get.geojs.io/v1/ip/geo.json. Website: www.geojs.io. checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "api.country.is"
+   ],
+   "service": "country.is",
+   "category": "geo_ip",
+   "returns": "{\"ip\", \"country\"}; ?fields= adds city, continent, subdivision, postal, location, asn; /<ip> for lookups.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://country.is/",
+   "notes": "NekoVPN main screen uses api.country.is. Open source (Docker image lineofflight/country, MaxMind data). Website: country.is. checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "api.myip.com"
+   ],
+   "service": "myip.com API",
+   "category": "geo_ip",
+   "returns": "{\"ip\", \"country\", \"cc\"}.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.myip.com/api-docs/",
+   "notes": "Docs say no request limit. The connection failed from our test network on 2026-12-01: status unknown."
+  },
+  {
+   "hosts": [
+    "ip.guide"
+   ],
+   "service": "ip.guide",
+   "category": "geo_ip",
+   "returns": "JSON for the caller: IP, network CIDR, ASN (number, name, organisation, country, RIR), location (city, country, time zone, lat/lon).",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ip.guide/",
+   "notes": "Response to a curl user agent checked 2026-12-01; browser behaviour not checked."
+  },
+  {
+   "hosts": [
+    "api.ipgeolocation.io"
+   ],
+   "service": "ipgeolocation.io",
+   "category": "geo_ip",
+   "returns": "/v3/ipgeo (apiKey) answers for the caller when ip is omitted: geo, ASN, time zone; security (is_vpn, is_proxy, is_tor, threat_score) via include=security on paid plans or /v3/security.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ipgeolocation.io/documentation/ip-geolocation-api.html",
+   "notes": "Key required."
+  },
+  {
+   "hosts": [
+    "api.db-ip.com"
+   ],
+   "service": "DB-IP",
+   "category": "geo_ip",
+   "returns": "/v2/free/self gives IP, continent, country, region, city (free tier, HTTP only); isProxy/threatLevel only in the paid Extended API.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://db-ip.com/api/doc.php",
+   "notes": "Free tier uses 'free' in place of the key."
+  },
+  {
+   "hosts": [
+    "freeipapi.com",
+    "free.freeipapi.com"
+   ],
+   "service": "FreeIPAPI",
+   "category": "geo_ip",
+   "returns": "/api/json for the caller (format not verified).",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://freeipapi.com/",
+   "notes": "Not verified: both hosts answered with a Cloudflare 307 redirect to our curl test on 2026-12-01."
+  },
+  {
+   "hosts": [
+    "www.speedtest.net"
+   ],
+   "service": "Ookla Speedtest",
+   "category": "geo_ip",
+   "returns": "/speedtest-config.php gives XML <client ip lat lon isp country …>; the site shows IP and ISP.",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.speedtest.net/speedtest-config.php",
+   "notes": "Legacy config endpoint still answered checked 2026-12-01. Keep in the tunnel: under DIRECT a speed test would measure the direct line, not the VPN."
+  },
+  {
+   "hosts": [
+    "ipv4-internet.yandex.net",
+    "ipv6-internet.yandex.net",
+    "ipv4.internet.yandex.net",
+    "ipv6.internet.yandex.net"
+   ],
+   "service": "Yandex Internetometer IP API",
+   "category": "ru_ip_check",
+   "returns": "/api/v0/ip (also /internet/api/v0/ip) gives the caller's IP as a JSON string.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006666",
+    "rks-global"
+   ],
+   "source": "https://habr.com/ru/articles/1006666/",
+   "notes": "MAX hardcodes ipv4-/ipv6-internet.yandex.net/api/v0/ip (Habr 1006666; RKS PDF). They are the backend of yandex.ru/internet (the page references both hosts, checked 2026-12-01). The dotted ipv4./ipv6.internet.yandex.net are the 2016–17 names and still resolve. Already DIRECT via GEOSITE,category-ru (v2fly 'yandex' list includes yandex.net)."
+  },
+  {
+   "hosts": [
+    "yandex.ru"
+   ],
+   "service": "Yandex Internetometer page (yandex.ru/internet)",
+   "category": "ru_ip_check",
+   "returns": "yandex.ru/internet shows IPv4/IPv6, region and browser data; it calls the hosts above plus /internet/api/v0/get-probes and /internet/api/v0/csrf on yandex.ru.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://yandex.ru/internet/",
+   "notes": "Listed for completeness; the path cannot be told apart from the rest of yandex.ru, which is already DIRECT (category-ru)."
+  },
+  {
+   "hosts": [
+    "ip.mail.ru",
+    "v6ip.mail.ru",
+    "ipv6.ip.mail.ru"
+   ],
+   "service": "Mail.ru 'Узнай свой ip'",
+   "category": "ru_ip_check",
+   "returns": "HTML page with the caller's IP rendered server-side (in a noscript block) plus a JS template for IPv4/IPv6, 'proxy' addresses and a speed test.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006666",
+    "rks-global"
+   ],
+   "source": "https://habr.com/ru/articles/1006666/",
+   "notes": "MAX takes the first IP its regex finds in the response, so an HTML page is enough. Only ip.mail.ru is in the articles; v6ip.mail.ru (CNAME to ipv6.ip.mail.ru, IPv6-only) is from the v2fly list. checked 2026-12-01. Already DIRECT in our Clash profile via GEOSITE,category-ru (v2fly category-ru includes tld-ru, so every *.ru)."
+  },
+  {
+   "hosts": [
+    "api.2ip.io"
+   ],
+   "service": "2IP API",
+   "category": "ru_ip_check",
+   "returns": "GET / without a token gives JSON: ip, city, region, country, code, lat, lon, timezone, asn {id, name, hosting}; more methods (geo, provider, hosting, domains, abuse…) with ?token=.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://2ip.ru/free/",
+   "notes": "Tokenless answer checked 2026-12-01. The 2ip.io terms name Barzmann Internet Solutions GmbH as operator. Not in category-ru, so it currently goes through the tunnel."
+  },
+  {
+   "hosts": [
+    "2ip.ru"
+   ],
+   "service": "2ip.ru website",
+   "category": "ru_ip_check",
+   "returns": "Website (IP, provider, location, anonymity checks). A curl user agent gets HTTP 404 'Moved to 2ip.io'.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://2ip.ru/",
+   "notes": "Already DIRECT via category-ru (tld-ru). Whether the page now hands browsers over to 2ip.io (which goes through the tunnel) was not checked; non-browser fetches got a JS loader or 503 on 2026-12-01."
+  },
+  {
+   "hosts": [
+    "2ip.io"
+   ],
+   "service": "2ip.io website",
+   "category": "ru_ip_check",
+   "returns": "Website; a curl user agent gets the caller's IP as plain text.",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://2ip.io/",
+   "notes": "Kept false: docs/runbooks/flclash_field_test.md step 1 uses https://2ip.io to confirm the tunnel shows the exit IP. If apps turn out to call 2ip.io, revisit together with the runbook. Plain-text answer checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "myip.ru"
+   ],
+   "service": "myip.ru (NetUP)",
+   "category": "ru_ip_check",
+   "returns": "Website 'Ваш IP-адрес'.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://myip.ru/",
+   "notes": "No API found; the IP is not in the static HTML (probably rendered by script). Already DIRECT in our Clash profile via GEOSITE,category-ru (v2fly category-ru includes tld-ru, so every *.ru)."
+  },
+  {
+   "hosts": [
+    "ip.nic.ru"
+   ],
+   "service": "RU-CENTER 'Мой IP'",
+   "category": "ru_ip_check",
+   "returns": "HTML with the caller's IPv4 (REMOTE_ADDR), user agent and server time.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ip.nic.ru/",
+   "notes": "From the v2fly list; checked 2026-12-01. Already DIRECT in our Clash profile via GEOSITE,category-ru (v2fly category-ru includes tld-ru, so every *.ru)."
+  },
+  {
+   "hosts": [
+    "geoip.noc.gov.ru"
+   ],
+   "service": "ЦМУ ССОП Geo IP",
+   "category": "ru_ip_check",
+   "returns": "Plain text: the caller's IP, country code and city (in Russian).",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://noc.gov.ru/ru/",
+   "notes": "'Geo IP' service in the menu of noc.gov.ru, the Center for Monitoring and Management of the Public Communications Network (ЦМУ ССОП, Roskomnadzor/GRFC). From the v2fly list; checked 2026-12-01. No app was seen using it. Already DIRECT in our Clash profile via GEOSITE,category-ru (v2fly category-ru includes tld-ru, so every *.ru)."
+  },
+  {
+   "hosts": [
+    "api.sypexgeo.net"
+   ],
+   "service": "Sypex Geo",
+   "category": "ru_ip_check",
+   "returns": "/json/ (or /xml/, /jsonp/) without an IP answers for the caller: IP, city, region, country (names in several languages, lat/lon, ISO codes, time zone, OKATO).",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://sypexgeo.net/ru/api/",
+   "notes": "Russian GeoIP common on Russian sites; keyless 10,000 requests/day per IP. Regional mirrors (e.g. ru.sxgeo.city) not checked. Not in category-ru (.net), so it currently goes through the tunnel. checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "suggestions.dadata.ru"
+   ],
+   "service": "DaData iplocate",
+   "category": "ru_ip_check",
+   "returns": "/suggestions/api/4_1/rs/iplocate/address gives city/region (FIAS/KLADR) for a Russian IP; token required.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://dadata.ru/api/iplocate/",
+   "notes": "Docs say it uses the caller's IP, the ip parameter or X-Forwarded-For; behaviour without ip is unclear. The same host serves DaData address suggestions used by many Russian shops. Already DIRECT in our Clash profile via GEOSITE,category-ru (v2fly category-ru includes tld-ru, so every *.ru)."
+  },
+  {
+   "hosts": [
+    "whoer.net"
+   ],
+   "service": "Whoer",
+   "category": "ru_ip_check",
+   "returns": "Website: IP, country, city, ISP, ASN, an 'anonymity' score, VPN/proxy check, DNS and WebRTC leak tests.",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://whoer.net/",
+   "notes": "No documented public API found. Human-facing VPN check site: under DIRECT users would see their real IP. Behind Cloudflare. v2fly also lists whoer.ru."
+  },
+  {
+   "hosts": [
+    "hidemyna.me",
+    "hidxx.name",
+    "hmy.name",
+    "hide-my-name.app"
+   ],
+   "service": "hidemy.name anonymity checker",
+   "category": "ru_ip_check",
+   "returns": "Page /anonymity-checker/: IP, ISP and a % likelihood of anonymiser use (DNS/WebRTC leaks, proxy headers, Tor list, two-way ping, hosting database, hostname keywords, open VPN/proxy ports).",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://hidemyna.me/en/anonymity-checker/",
+   "notes": "Mirror domains rotate to dodge blocking (more exist). Human-facing; no app use found in our sources."
+  },
+  {
+   "hosts": [
+    "ip-ping.ru"
+   ],
+   "service": "ip-ping.ru",
+   "category": "ru_ip_check",
+   "returns": "Website (IP check).",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ip-ping.ru/",
+   "notes": "Resolves but did not answer from our test network on 2026-12-01. Already DIRECT in our Clash profile via GEOSITE,category-ru (v2fly category-ru includes tld-ru, so every *.ru)."
+  },
+  {
+   "hosts": [
+    "api.ipquery.io"
+   ],
+   "service": "ipquery.io",
+   "category": "vpn_detection",
+   "returns": "/?format=json for the caller: IP, isp (asn, org, isp), location, and risk {is_mobile, is_vpn, is_tor, is_proxy, is_datacenter, risk_score}; /<ip> for lookups. No key.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://ipquery.io/",
+   "notes": "NekoVPN uses it on the main screen (?format=json) and for IP quality. The default answer for the caller already carries a VPN flag. Keys checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "iplocate.io",
+    "www.iplocate.io"
+   ],
+   "service": "IPLocate",
+   "category": "vpn_detection",
+   "returns": "/api/lookup/<ip>; with no IP it answered for the caller (keyless) on 2026-12-01: geo, ASN, company, abuse, and privacy {is_vpn, is_proxy, is_tor, is_hosting, is_icloud_relay, is_abuser, is_anonymous, is_bogon}.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://iplocate.io/docs",
+   "notes": "NekoVPN uses it for IP quality by a given IP (the route does not change that answer). Docs live on www.iplocate.io, the API on the apex; whether the apex also serves the site to browsers was not checked."
+  },
+  {
+   "hosts": [
+    "api.ipapi.is"
+   ],
+   "service": "ipapi.is",
+   "category": "vpn_detection",
+   "returns": "Without q answers for the caller. Without a key (30/day per IP) the answer is minimal (no detection flags); with a key: is_vpn, is_proxy, is_tor, is_datacenter, is_abuser, and a vpn {service…} object.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://ipapi.is/developers.html",
+   "notes": "NekoVPN uses it for IP quality by a given IP. Website ipapi.is is a separate host. Minimal keyless answer checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "proxycheck.io"
+   ],
+   "service": "proxycheck.io",
+   "category": "vpn_detection",
+   "returns": "/v3/<ip> (or legacy /v2/<ip>?vpn=1): proxy/VPN/Tor/hosting detections, provider, risk 0–100. A blank address checks the requester only with a (public) key; without a key and IP the v3 path redirected (302) on 2026-12-01.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://proxycheck.io/api/",
+   "notes": "NekoVPN uses it for IP quality by a given IP. 100 keyless queries/day per IP, 1,000 with a free key. The website is the same host."
+  },
+  {
+   "hosts": [
+    "api.ip2location.io"
+   ],
+   "service": "IP2Location.io",
+   "category": "vpn_detection",
+   "returns": "ip optional (caller used): geo, ASN, and is_proxy in every plan, keyless included (1,000/day); proxy object (is_vpn, is_tor, is_data_center, residential, provider…) on the Security plan.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.ip2location.io/ip2location-documentation",
+   "notes": "Keyless caller answer with is_proxy checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "api.ip2proxy.com"
+   ],
+   "service": "IP2Proxy Web Service (legacy)",
+   "category": "vpn_detection",
+   "returns": "ip optional (the server uses the caller's IP): isProxy, proxyType (VPN, TOR, DCH, PUB, WEB, SES, RES), provider, threat by package.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.ip2location.com/web-service/ip2proxy",
+   "notes": "No new registrations; IP2Location.io is the successor."
+  },
+  {
+   "hosts": [
+    "api.ipdata.co",
+    "eu-api.ipdata.co"
+   ],
+   "service": "ipdata",
+   "category": "vpn_detection",
+   "returns": "A GET without an IP answers for the caller (api-key): geo, ASN, carrier, and threat {is_tor, is_vpn (Business+), is_icloud_relay, is_proxy, is_datacenter, is_anonymous, is_known_attacker, is_known_abuser, is_threat, is_bogon, blocklists, scores}.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://docs.ipdata.co/docs/getting-started",
+   "notes": "eu-api routes through EU servers only. Threat field list from ipdata docs/clients via search."
+  },
+  {
+   "hosts": [
+    "api.ipregistry.co"
+   ],
+   "service": "Ipregistry",
+   "category": "vpn_detection",
+   "returns": "Origin lookup GET /?key= answers for the caller (meant for client-side use): geo, connection, user agent, and a security object (VPN/proxy/Tor/relay/cloud-provider/abuser flags per vendor docs).",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://ipregistry.co/docs/endpoints",
+   "notes": "Key required for every request. Exact security field names not checked."
+  },
+  {
+   "hosts": [
+    "geoip.maxmind.com",
+    "geolite.info"
+   ],
+   "service": "MaxMind GeoIP / GeoLite web services",
+   "category": "vpn_detection",
+   "returns": "/geoip/v2.1/{country|city|insights}/me answers for the caller; Insights (geoip.maxmind.com only) adds anonymizer flags (is_anonymous_vpn, is_public_proxy, is_residential_proxy, is_tor_exit_node, is_hosting_provider).",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://dev.maxmind.com/geoip/docs/web-services/requests/",
+   "notes": "Account required. geolite.info has country/city only. maxmind.com (the website) is a different host; the v2fly list matches all of maxmind.com."
+  },
+  {
+   "hosts": [
+    "am.i.mullvad.net"
+   ],
+   "service": "Mullvad connection check",
+   "category": "vpn_detection",
+   "returns": "/json gives ip, country, city, lat/lon, organization, mullvad_exit_ip (true for Mullvad exits) and blacklisted.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://am.i.mullvad.net/json",
+   "notes": "Human page is mullvad.net/check. Reachability of mullvad.net hosts from Russia not checked. Keys checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "check.torproject.org"
+   ],
+   "service": "Tor check",
+   "category": "vpn_detection",
+   "returns": "/api/ip gives {\"IsTor\", \"IP\"}.",
+   "general_website_on_same_host": true,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://check.torproject.org/api/ip",
+   "notes": "Tor Browser traffic reaches it over Tor, not through our rules, so DIRECT only affects plain apps. torproject.org is blocked in Russia (Habr news 995512), so under DIRECT the check would fail rather than answer — still no exit IP. checked 2026-12-01."
+  },
+  {
+   "hosts": [
+    "vpnapi.io"
+   ],
+   "service": "vpnapi.io",
+   "category": "vpn_detection",
+   "returns": "/api/<ip>?key= gives security {vpn, proxy, tor, relay}, location, network.",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://vpnapi.io/api-documentation",
+   "notes": "No caller lookup documented: the app must send an IP, so routing does not change the answer."
+  },
+  {
+   "hosts": [
+    "v2.api.iphub.info"
+   ],
+   "service": "IPHub",
+   "category": "vpn_detection",
+   "returns": "/ip/<ip> with X-Key header gives block 0 (residential), 1 (hosting/proxy), 2 (uncertain).",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://iphub.info/api",
+   "notes": "IP required; routing does not change the answer."
+  },
+  {
+   "hosts": [
+    "ipqualityscore.com",
+    "www.ipqualityscore.com"
+   ],
+   "service": "IPQualityScore proxy/VPN API",
+   "category": "vpn_detection",
+   "returns": "/api/json/ip/<key>/<ip> gives proxy, vpn, active_vpn, tor, active_tor, fraud_score, recent_abuse, bot_status, mobile…",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.ipqualityscore.com/documentation/proxy-detection-api/overview",
+   "notes": "IP required, so routing does not change the answer. IPQS also sells a client-side device-fingerprint script; its host was not checked."
+  },
+  {
+   "hosts": [
+    "check.getipintel.net"
+   ],
+   "service": "GetIPIntel",
+   "category": "vpn_detection",
+   "returns": "/check.php?ip=&contact= gives a 0–1 proxy/VPN probability (flags m, b, f).",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://getipintel.net/free-proxy-vpn-tor-detection-api/",
+   "notes": "ip and contact required; 500/day free. Routing does not change the answer."
+  },
+  {
+   "hosts": [
+    "api.spur.us"
+   ],
+   "service": "Spur Context API",
+   "category": "vpn_detection",
+   "returns": "/v2/context/<ip> (Token header) gives tunnels (type, operator, anonymous), client behaviours, risks (TUNNEL, GEO_MISMATCH…), AS, location.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://docs.spur.us/context-api",
+   "notes": "No caller lookup documented. Spur's client-side product (Monocle) was not examined."
+  },
+  {
+   "hosts": [
+    "api.oneme.ru",
+    "api-gost.oneme.ru",
+    "trace-flow.ru",
+    "sdk-api.apptracer.ru",
+    "apptracer.ru",
+    "tracker-api.vk-analytics.ru",
+    "vk-analytics.ru",
+    "top-fwz1.mail.ru",
+    "mcs.mail.ru"
+   ],
+   "service": "MAX (VK) report and telemetry receivers",
+   "category": "vpn_detection",
+   "returns": "Receive MAX's reports: VPN flag (TRANSPORT_VPN), the public IP from the echo services, carrier (MCC+MNC), connection type and reachability codes; trace-flow.ru also gets per-target DNS/TCP/TLS results for a server-supplied target list.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006666",
+    "rks-global",
+    "interseclab-max"
+   ],
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "notes": "RKS PDF names four exfiltration channels: trace-flow.ru/api/v1/report (DPS SDK ru.trace_flow.dps), api.oneme.ru, vk-analytics.ru, apptracer.ru. Habr 1006666: HOST_REACHABILITY report over MAX's binary protocol to api.oneme.ru. InterSecLab (Sept–Oct 2026, build 26.12.0): primary server api-gost.oneme.ru, plus sdk-api.apptracer.ru, tracker-api.vk-analytics.ru, top-fwz1.mail.ru, mcs.mail.ru; trace-flow.ru resolves into AS47764 (VK). All VK-owned and Russian-hosted. Already DIRECT in our Clash profile via GEOSITE,category-ru (v2fly category-ru includes tld-ru, so every *.ru). Through the tunnel the server would see the exit IP next to vpn=1."
+  },
+  {
+   "hosts": [
+    "mobileproxy.passport.yandex.net"
+   ],
+   "service": "Yandex Passport VPN check",
+   "category": "vpn_detection",
+   "returns": "POST /tmgrdfrend/checkvpn with GPS, SIM region and device ID gives allow/deny; deny opens a full-screen VpnChallengeActivity; remote flag android_block_vpn.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "rks-global"
+   ],
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "notes": "Shared by 7 Yandex apps (Browser, Maps, Market, Food, Kinopoisk, Music, Go) via the Passport SDK CheckVpnStatusUseCase (RKS update of 16 Apr 2026; Yandex Food got 'Allowed false' with VPN on). Already DIRECT via category-ru (yandex.net)."
+  },
+  {
+   "hosts": [
+    "relay-api.eu.2gis.com"
+   ],
+   "service": "2GIS VPN detection endpoint",
+   "category": "vpn_detection",
+   "returns": "/v1/vpn-detection-free — called four times in 15 s with VPN on in RKS's dynamic test; response format not published.",
+   "general_website_on_same_host": false,
+   "direct_candidate": true,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "rks-global"
+   ],
+   "source": "https://rks.global/files/research/russian_apps_search_for_vpn_ru.pdf",
+   "notes": "2GIS logs 'Detected via TRANSPORT_VPN'. In the v2fly category-ru (via the 2gis list), so already DIRECT; where the 'eu' relay is hosted was not checked."
+  },
+  {
+   "hosts": [
+    "myip.opendns.com",
+    "resolver1.opendns.com",
+    "resolver2.opendns.com",
+    "resolver3.opendns.com",
+    "resolver4.opendns.com"
+   ],
+   "service": "OpenDNS myip",
+   "category": "dns_echo",
+   "returns": "A/AAAA answer = the querier's public IP, only when asked directly at OpenDNS resolvers (208.67.222.222, 208.67.220.220, 208.67.222.220, 208.67.220.222, 2620:119:35::35, 2620:119:53::53). A only over IPv4 transport, AAAA only over IPv6.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.howtogeek.com/839170/how-to-get-your-public-ip-in-a-linux-bash-script/",
+   "notes": "The app sends DNS (UDP/TCP 53) straight to a resolver IP; the router sees an IP, not a hostname, and the sniffer does not parse DNS, so a domain rule never fires. Catch with dns-hijack any:53 on the TUN or IP-CIDR rules for these IPs (port 53). Verified with dig, 2026-12-01."
+  },
+  {
+   "hosts": [
+    "o-o.myaddr.l.google.com",
+    "ns1.google.com",
+    "ns2.google.com",
+    "ns3.google.com",
+    "ns4.google.com"
+   ],
+   "service": "Google myaddr",
+   "category": "dns_echo",
+   "returns": "TXT asked at ns1–ns4.google.com (216.239.32.10, .34.10, .36.10, .38.10; 2001:4860:4802:32::a, :34::a, :36::a, :38::a) gives the querier's IP; via a recursive resolver it gives the resolver's egress IP plus 'edns0-client-subnet <client /24 or /56>' when the resolver sends ECS (Google Public DNS does).",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.bushart.org/resource/public-ip-using-dns/",
+   "notes": "Same routing problem as OpenDNS. Verified with dig (direct and via 8.8.8.8), 2026-12-01; Google's FAQ does not document this name."
+  },
+  {
+   "hosts": [
+    "whoami.akamai.net",
+    "ns1-1.akamaitech.net",
+    "whoami.ds.akahelp.net",
+    "whoami.ipv4.akahelp.net",
+    "whoami.ipv6.akahelp.net"
+   ],
+   "service": "Akamai whoami",
+   "category": "dns_echo",
+   "returns": "whoami.akamai.net A asked at Akamai's authoritative ns1-1.akamaitech.net (193.108.88.1) gives the querier's IP (via a resolver: the resolver's IP). akahelp TXT gives 'ns' (resolver IP), 'ecs' (client subnet if sent) and 'ip' (a representative address from it).",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.akamai.com/blog/developers/introducing-new-whoami-tool-dns-resolver-information",
+   "notes": "Cloudflare's resolver forwards ECS for whoami.ds.akahelp.net as a debugging exception: over DoH (cloudflare-dns.com) it returned the caller's subnet on 2026-12-01. Direct query to ns1-1.akamaitech.net verified the same day."
+  },
+  {
+   "hosts": [
+    "whoami.cloudflare"
+   ],
+   "service": "Cloudflare whoami (CHAOS)",
+   "category": "dns_echo",
+   "returns": "CH-class TXT asked at 1.1.1.1, 1.0.0.1 or 2606:4700:4700::1111 gives the querier's IP; 'id.server' CH TXT gives the colo.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://news.ycombinator.com/item?id=41090569",
+   "notes": "Community-documented, no official doc found. Verified with dig, 2026-12-01."
+  },
+  {
+   "hosts": [
+    "ident.me",
+    "ns.ident.me",
+    "ns4.ident.me",
+    "ns6.ident.me"
+   ],
+   "service": "ident.me over DNS",
+   "category": "dns_echo",
+   "returns": "Any query sent directly to ident.me's nameserver answers with the querier's IP; resolving ns/ns4/ns6.ident.me (NS records) shows the public IP of your DNS resolver; lit4/lit6.ident.me encode an IP in the name.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": true,
+   "seen_in": [],
+   "source": "https://api.ident.me/",
+   "notes": "Verified 2026-12-01: an A query sent to ident.me's server over IPv6 came back as an AAAA record with the querier's IPv6. The HTTP side of ident.me is in the ip_echo entry."
+  },
+  {
+   "hosts": [
+    "dns.google",
+    "cloudflare-dns.com"
+   ],
+   "service": "DNS-over-HTTPS echo",
+   "category": "dns_echo",
+   "returns": "Over DoH the same TXT names answer for the DoH caller: dns.google/resolve?name=o-o.myaddr.l.google.com&type=TXT gives 'edns0-client-subnet <caller /24 or /56>' and the resolver IP; cloudflare-dns.com for whoami.ds.akahelp.net gives 'ecs' with the caller's subnet.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://developers.google.com/speed/public-dns/faq",
+   "notes": "A host rule could catch these, but they are general DoH resolvers (also reachable by IP, e.g. 8.8.8.8 / 1.1.1.1 on 443); routing them DIRECT changes DNS for every client that uses them. The leak is the exit's subnet, not the full IP. Verified 2026-12-01."
+  },
+  {
+   "hosts": [
+    "stun.l.google.com",
+    "stun1.l.google.com",
+    "stun2.l.google.com",
+    "stun3.l.google.com",
+    "stun4.l.google.com"
+   ],
+   "service": "Google public STUN",
+   "category": "stun",
+   "returns": "STUN Binding response (XOR-MAPPED-ADDRESS = public IP:port) on UDP 19302.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://github.com/webrtc/samples/blob/gh-pages/src/content/peerconnection/trickle-ice/js/main.js",
+   "notes": "Default STUN of the WebRTC samples; stun1–4 resolve to the same addresses (2026-12-01). Not proposed for DIRECT (calls). UDP STUN goes to an IP:port; a domain rule only applies if the app resolved the name through the client's fake-ip DNS."
+  },
+  {
+   "hosts": [
+    "stun.cloudflare.com",
+    "turn.cloudflare.com"
+   ],
+   "service": "Cloudflare Realtime STUN/TURN",
+   "category": "stun",
+   "returns": "STUN on 3478/udp; TURN on 3478/udp (alt 443/udp), 3478/tcp (alt 80/tcp), 5349/tcp TLS (alt 443/tcp).",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://developers.cloudflare.com/realtime/turn/",
+   "notes": "TURN needs credentials; the docs do not say whether STUN does. Not proposed for DIRECT."
+  },
+  {
+   "hosts": [
+    "global.stun.twilio.com"
+   ],
+   "service": "Twilio STUN",
+   "category": "stun",
+   "returns": "STUN on 3478 (no credentials in the sample ICE config).",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [],
+   "source": "https://www.twilio.com/docs/stun-turn",
+   "notes": "Geo-DNS (resolves to a nearby region). Not proposed for DIRECT."
+  },
+  {
+   "hosts": [
+    "main.telegram.org"
+   ],
+   "service": "Telegram (MAX reachability probe)",
+   "category": "probe_target",
+   "returns": "Not an echo: MAX probes it with ICMP (InetAddress.isReachable) and TCP 443, 3 s timeouts, and reports 0 none / 1 ping / 2 TCP / 3 both.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666"
+   ],
+   "source": "https://habr.com/ru/articles/1006394/",
+   "notes": "Blocked in Russia (mass blocking from mid-March 2026 per InterSecLab): keep in the tunnel. Habr 1006666 update: the request code was disabled in build 26.7.1, but the probe classes remain; InterSecLab says Telegram/WhatsApp left the active list after the March 2026 reports. A 'reachable' result next to a Russian carrier code is the tell. For a phone-side detector: watch for connections to it from apps other than Telegram."
+  },
+  {
+   "hosts": [
+    "mmg.whatsapp.net"
+   ],
+   "service": "WhatsApp media host (MAX reachability probe)",
+   "category": "probe_target",
+   "returns": "Not an echo: probed like main.telegram.org.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006394",
+    "habr-1006666"
+   ],
+   "source": "https://habr.com/ru/articles/1006394/",
+   "notes": "Blocked in Russia (WhatsApp blocked February 2026 per InterSecLab): keep in the tunnel. Habr 1006394 suggests MAX also uses it to see whether content loads past the ~16 KB block threshold. Same removal history as main.telegram.org."
+  },
+  {
+   "hosts": [
+    "gstatic.com"
+   ],
+   "service": "Google static content (MAX probe)",
+   "category": "probe_target",
+   "returns": "Not an echo: ICMP + TCP 443 probe.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006666"
+   ],
+   "source": "https://habr.com/ru/articles/1006666/",
+   "notes": "Reachable from Russia, but listed among the domains hit by the 2024 YouTube slowdown (Habr news 834792). Not in category-ru, so it goes through the tunnel in our profile (MATCH,VPN). InterSecLab describes it as 'Google's static content delivery servers' without the hostname."
+  },
+  {
+   "hosts": [
+    "mtalk.google.com"
+   ],
+   "service": "Google FCM / Cloud Messaging (MAX probe)",
+   "category": "probe_target",
+   "returns": "Not an echo: ICMP + TCP 443 probe.",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006666"
+   ],
+   "source": "https://habr.com/ru/articles/1006666/",
+   "notes": "Reachable from Russia; goes through the tunnel in our profile (MATCH,VPN). InterSecLab: 'Google Cloud Messaging'."
+  },
+  {
+   "hosts": [
+    "gosuslugi.ru"
+   ],
+   "service": "Gosuslugi (MAX probe)",
+   "category": "probe_target",
+   "returns": "Not an echo: ICMP + TCP 443 probe; also a target of the server-driven trace-flow.ru channel.",
+   "general_website_on_same_host": true,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006666",
+    "interseclab-max"
+   ],
+   "source": "https://habr.com/ru/articles/1006666/",
+   "notes": "Reachable from Russia. Already DIRECT via category-ru; no change needed. Listed for the detector only."
+  },
+  {
+   "hosts": [
+    "api.oneme.ru",
+    "calls.okcdn.ru"
+   ],
+   "service": "MAX's own API and OK/VK calls infrastructure (MAX probe)",
+   "category": "probe_target",
+   "returns": "Not an echo: ICMP + TCP 443 probe (api.oneme.ru also receives the report).",
+   "general_website_on_same_host": false,
+   "direct_candidate": false,
+   "nekovpn_client_uses": false,
+   "seen_in": [
+    "habr-1006666"
+   ],
+   "source": "https://habr.com/ru/articles/1006666/",
+   "notes": "Reachable from Russia. Already DIRECT via category-ru (tld-ru); no change needed. InterSecLab: the trace-flow.ru channel also tested 'Max's own API and calls infrastructure' and push endpoints of Google, Apple and Huawei (hostnames not given)."
+  }
+ ]
+}

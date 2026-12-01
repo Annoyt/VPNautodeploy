@@ -1,0 +1,2145 @@
+{
+ "about": "Executable names of the Russian apps' desktop versions, for 'PROCESS-NAME,<name>,DIRECT' in the Clash profile FlClash reads on Windows and macOS (owner's decision 01.12.2026, ТЗ question 12). On Android the same rule matches the package name, so bypass_apps can be used as is. Nothing here is in the profile yet.",
+ "checked": "2026-12-01",
+ "matching": {
+  "compare": "PROCESS-NAME compares metadata.Process with strings.EqualFold: case-insensitive, no Unicode normalisation. PROCESS-NAME-REGEX matches the same string, case-insensitive and unanchored (write ^…$).",
+  "windows": "the image file name with its extension: browser.exe (QueryFullProcessImageNameW, filepath.Base)",
+  "macos": "the last part of the executable path from proc_pidpath, not the 16-character name top shows: 'Yandex Helper (Renderer)' is compared in full. Chromium and Electron helpers are separate executables; the network service runs in '<Name> Helper', so it must be listed next to the main name.",
+  "android": "FlClash's mihomo fork sets metadata.Process to the package that owns the connection (getConnectionOwnerUid → getPackagesForUid), so PROCESS-NAME,ru.oneme.app,DIRECT matches; an app excluded from the VPN never reaches the core anyway.",
+  "sources": [
+   "https://github.com/MetaCubeX/mihomo/blob/0455d0d28c4526937380505153e65a843d8612e8/rules/common/process.go#L32-L68",
+   "https://github.com/MetaCubeX/mihomo/blob/0455d0d28c4526937380505153e65a843d8612e8/component/process/process_windows.go#L64-L104",
+   "https://github.com/MetaCubeX/mihomo/blob/0455d0d28c4526937380505153e65a843d8612e8/component/process/process_darwin.go#L36-L127",
+   "https://github.com/chen08209/Clash.Meta/blob/5b453f80dbcee6b3ecfb0415bcace24a48c88707/tunnel/tunnel.go#L352-L378",
+   "vpnautodeploy_client: android/service/src/main/java/com/follow/clash/service/VpnService.kt L46-66"
+  ]
+ },
+ "rules_pin": {
+  "windows": [
+   "PROCESS-NAME,browser.exe,DIRECT",
+   "PROCESS-NAME,yupdate-exec.exe,DIRECT",
+   "PROCESS-NAME,service_update.exe,DIRECT",
+   "PROCESS-NAME,YandexDisk2.exe,DIRECT",
+   "PROCESS-NAME,YandexDisk4.exe,DIRECT",
+   "PROCESS-NAME,Yandex Music.exe,DIRECT",
+   "PROCESS-NAME,Яндекс Музыка.exe,DIRECT",
+   "PROCESS-NAME,YandexTelemost.exe,DIRECT",
+   "PROCESS-NAME,MAX.exe,DIRECT",
+   "PROCESS-NAME,MAX-service.exe,DIRECT",
+   "PROCESS-NAME,vkcalls.exe,DIRECT",
+   "PROCESS-NAME,VK Мессенджер.exe,DIRECT",
+   "PROCESS-NAME,DiskO.exe,DIRECT",
+   "PROCESS-NAME,MyOffice Text.exe,DIRECT",
+   "PROCESS-NAME,grym.exe,DIRECT",
+   "PROCESS-NAME,2GISUpdateService.exe,DIRECT",
+   "PROCESS-NAME,2GISTrayNotifier.exe,DIRECT",
+   "PROCESS-NAME,TrueConf.exe,DIRECT",
+   "PROCESS-NAME,ktalk.exe,DIRECT",
+   "PROCESS-NAME,Толк.exe,DIRECT"
+  ],
+  "macos": [
+   "PROCESS-NAME,Yandex,DIRECT",
+   "PROCESS-NAME,Yandex Helper,DIRECT",
+   "PROCESS-NAME,Yandex.Disk.2,DIRECT",
+   "PROCESS-NAME,Яндекс Музыка Helper,DIRECT",
+   "PROCESS-NAME,Яндекс Музыка,DIRECT",
+   "PROCESS-NAME,TrueConf Client,DIRECT",
+   "PROCESS-NAME,Толк,DIRECT",
+   "PROCESS-NAME,Толк Helper (Renderer),DIRECT"
+  ],
+  "notes": "Names with vendor, third-party or rule-set evidence, of apps on the preinstall lists or whose Android twin is in bypass_apps. Most of these apps' TCP already goes DIRECT through GEOSITE,category-ru; a process rule at the top adds their UDP (calls go to the calls group today) and their foreign hosts (MAX asks api.ipify.org)."
+ },
+ "check_on_a_machine": {
+  "windows": [
+   "Cloud.exe",
+   "pcnsl.exe",
+   "pcnsl_free.exe",
+   "MyText.exe",
+   "MySpreadsheet.exe",
+   "MyPresentation.exe",
+   "MyOffice Text Home Edition.exe",
+   "MyOffice Spreadsheet Home Edition.exe",
+   "MyOffice Presentation Home Edition.exe",
+   "MyOffice Spreadsheet.exe",
+   "MyOffice Presentation.exe",
+   "2GIS.exe"
+  ],
+  "macos": [
+   "Yandex Helper (Renderer)",
+   "Yandex Helper (GPU)",
+   "Яндекс Музыка Helper (Renderer)",
+   "Яндекс Музыка Helper (GPU)",
+   "Яндекс Музыка Helper (Plugin)",
+   "MAX",
+   "max-service",
+   "VK Calls",
+   "VK Мессенджер",
+   "VK Мессенджер Helper",
+   "VK Мессенджер Helper (Renderer)",
+   "VK Мессенджер Helper (GPU)",
+   "VK Мессенджер Helper (Plugin)",
+   "TrueConf",
+   "Толк Helper",
+   "Толк Helper (GPU)",
+   "Толк Helper (Plugin)"
+  ],
+  "notes": "Derived from naming rules (Electron and Qt helpers, renamed 26.x editors), not seen anywhere. Check with 'ps -axo pid,comm' on a Mac or 'Get-Process | Select Name,Path' on Windows (Name has no .exe; the rule needs it)."
+ },
+ "kaspersky_not_needed": {
+  "windows": [
+   "avpui.exe"
+  ],
+  "macos": [
+   "kavd",
+   "kav_agent",
+   "sysextctrld",
+   "Kaspersky System Extension Daemon",
+   "kav"
+  ],
+  "notes": "Kaspersky's home products need no process rule: their update and KSN traffic already goes DIRECT by domain (category-ru includes Kaspersky's domains), and avp.exe and the macOS network extension must not be pinned at all (do_not_pin)."
+ },
+ "do_not_pin": {
+  "names": [
+   {
+    "name": "avp.exe",
+    "platform": "windows",
+    "sources": [
+     "https://www.advanceduninstaller.com/Kaspersky-Endpoint-Security-for-Windows-d464c8a088f1644fa296a5315f32e88c-application.htm",
+     "https://support.kaspersky.com/kaspersky-for-windows/21.8/diagnostics/8006",
+     "https://support.kaspersky.ru/kess/4.0/281449",
+     "https://github.com/Kavis1/DiagnostikVPN/blob/f675a2bf03a275600d0d281e7362531df0c8db18/antivirus_windows.go",
+     "https://github.com/FourCoreLabs/EDRHunt/blob/4e1f5c8765ab556bbbebad2c55be918d566d3ca9/pkg/scanners/scan_kaspersky.go"
+    ]
+   },
+   {
+    "name": "com.kaspersky.kav.sysext",
+    "platform": "macos",
+    "sources": [
+     "https://discussions.apple.com/thread/253775473",
+     "https://forum.kaspersky.com/topic/full-disk-access-required-for-kaspersky-system-extension-comkasperskykavsysextsystemextension-on-macos-13-35535/",
+     "https://support.kaspersky.ru/kes-for-mac/11.0/settings/15647"
+    ]
+   }
+  ],
+  "notes": "Kaspersky's web and encrypted-traffic scanning re-opens browser connections from avp.exe (Windows) and the com.kaspersky.kav.sysext network extension (macOS): a DIRECT rule would send every scanned connection, blocked sites included, past the VPN. Kaspersky's own update and KSN traffic already goes DIRECT by domain: category-ru includes Kaspersky's domains."
+ },
+ "collisions": [
+  {
+   "name": "browser.exe",
+   "risk": "generic: any program whose image is browser.exe goes DIRECT. Narrower: PROCESS-PATH-REGEX on \\\\Yandex\\\\YandexBrowser(Beta)?\\\\Application\\\\browser\\.exe$"
+  },
+  {
+   "name": "service_update.exe",
+   "risk": "fairly generic; Yandex's copy is in …\\Yandex\\YandexBrowser\\<version>\\"
+  },
+  {
+   "name": "MAX.exe / MAX",
+   "risk": "other programs are called max.exe; on macOS 'MAX' also matches Cycling '74 Max"
+  },
+  {
+   "name": "Cloud.exe",
+   "risk": "short and generic; prefer a path rule on the Диск-О folder"
+  },
+  {
+   "name": "2GIS.exe",
+   "risk": "seen only in third-party bypass lists; the 3.x shell is grym.exe"
+  }
+ ],
+ "no_desktop_app": [
+  {
+   "app": "VK Музыка",
+   "source": "https://vk.ru/faq23118"
+  },
+  {
+   "app": "VK Видео",
+   "source": "https://www.bluestacks.com/ru/apps/entertainment/vk-video-on-pc.html",
+   "notes": "no native app found, only the website; no statement from VK"
+  },
+  {
+   "app": "Почта Mail.ru",
+   "source": "https://help.mail.ru/mail/account/app/"
+  },
+  {
+   "app": "Яндекс Мессенджер",
+   "source": "https://yandex.ru/support/messenger/",
+   "notes": "merged into Телемост (YandexTelemost.exe)"
+  },
+  {
+   "app": "Алиса",
+   "source": "https://alice.yandex.ru/",
+   "notes": "lives inside Yandex Browser"
+  },
+  {
+   "app": "ЛитРес",
+   "source": "https://apps.apple.com/ru/app/id438441429?platform=mac",
+   "notes": "the old Windows Store app is no longer supported"
+  },
+  {
+   "app": "2ГИС for macOS",
+   "source": "https://info.2gis.ru/en/perm/products/download",
+   "notes": "Windows and Linux only; the Windows version lost support in November 2026"
+  },
+  {
+   "app": "Кинопоиск",
+   "source": "https://m.yandex.ru/support/kinopoisk/ru/online/viewing/where"
+  },
+  {
+   "app": "Okko",
+   "source": "https://feedback.okko.tv/"
+  },
+  {
+   "app": "Wink (Windows)",
+   "source": "https://wink.ru/faq/116"
+  },
+  {
+   "app": "PREMIER",
+   "source": "https://premier.one/info/faq"
+  },
+  {
+   "app": "START",
+   "source": "https://start.ru/start"
+  },
+  {
+   "app": "RuStore",
+   "source": "https://www.rustore.ru/prostore/kak-i-otkuda-skachat-i-ustanovit-rustore-na-telefon"
+  },
+  {
+   "app": "Госключ (Windows)",
+   "source": "https://ebs.ru/goskey/"
+  },
+  {
+   "app": "Госуслуги",
+   "source": "https://apps.apple.com/ru/app/id1367959794?platform=mac",
+   "notes": "no Store or Mac app; no statement from the vendor"
+  }
+ ],
+ "name_not_found": [
+  {
+   "app": "Яндекс Телемост (macOS)",
+   "rule": "PROCESS-PATH-WILDCARD,*/Yandex?Telemost.app/Contents/*,DIRECT",
+   "source": "https://formulae.brew.sh/cask/yandextelemost"
+  },
+  {
+   "app": "Яндекс Документы (Windows, macOS)",
+   "rule": null,
+   "source": "https://360.yandex.ru/documents/desktop/"
+  },
+  {
+   "app": "MAX, VK Мессенджер, VK Звонки (macOS)",
+   "rule": "PROCESS-PATH-WILDCARD,*/MAX.app/Contents/*,DIRECT (likewise VK Мессенджер.app, VK Calls.app)",
+   "source": null,
+   "notes": "the names in the research are inferred"
+  },
+  {
+   "app": "Облако Mail / Диск-О (macOS)",
+   "rule": null,
+   "source": "https://cloud.mail.ru/promo/desktop/"
+  },
+  {
+   "app": "МойОфис editors and МойОфис Почта (26.x)",
+   "rule": null,
+   "source": "https://support.myoffice.ru/PDF/Desktop/26.2.0/MyOffice_Documents_Desktop_26.2.0_Admin_Guide.pdf"
+  },
+  {
+   "app": "ivi (Windows, Microsoft Store)",
+   "rule": "PROCESS-PATH-WILDCARD,*\\WindowsApps\\ivi.ru.ivi-xbox_*,DIRECT",
+   "source": "https://apps.microsoft.com/detail/9nblggh43kx3"
+  }
+ ],
+ "left_out_generic": [
+  "QtWebEngineProcess(.exe)",
+  "crashpad_handler(.exe)",
+  "notification_helper.exe",
+  "chrome_pwa_launcher.exe",
+  "chrome_proxy.exe",
+  "setup.exe",
+  "Update.exe",
+  "UpdateService.exe",
+  "Up2Date.exe",
+  "msiexec.exe",
+  "elevate.exe",
+  "mox.exe",
+  "lua.exe",
+  "explorer.exe",
+  "utility.exe",
+  "WWAHost.exe",
+  "ksde.exe",
+  "ksdeui.exe"
+ ],
+ "apps": [
+  {
+   "app": "Яндекс Браузер (Yandex Browser; also Браузер для организаций, Beta)",
+   "family": "yandex",
+   "platform": "windows",
+   "process_names": [
+    "browser.exe"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://browser.yandex.ru/help/en/working-with-files/video",
+    "https://browser.yandex.ru/support/browser-corporate/ru/deployment/windows/deployment",
+    "https://browser.yandex.ru/support/browser-corporate/ru/deployment/windows/installation",
+    "https://www.advanceduninstaller.com/Yandex-8757e481a6037332d59a0f7a2b6b7eaa-application.htm",
+    "https://github.com/cezaraugusto/yandex-location/blob/75d6c7eddb6fb0e89098b3c13c9c8001cac8236b/src/scan-windows-path.ts#L16-L19"
+   ],
+   "notes": "Vendor help: 'Default path: C:\\Users\\<username>\\AppData\\Local\\Yandex\\YandexBrowser\\Application\\browser.exe'; corporate deployment guide: end the browser.exe process before installing. The organizations (MSI) build goes to Program Files (C:\\Program Files\\Yandex\\YandexBrowser), Beta to ...\\YandexBrowserBeta\\Application\\browser.exe - same process name. 2025 file list (25.8.2.904): browser.exe, browser_proxy.exe, clidmgr.exe, notification_helper.exe, service_update.exe, setup.exe. All Chromium child processes on Windows (renderer, GPU, Network Service utility) run from this same browser.exe, so one name covers the browser's traffic. COLLISION: 'browser.exe' is a generic file name; any other program with an image named browser.exe also goes DIRECT. Narrower alternative: PROCESS-PATH-REGEX matching \\\\Yandex\\\\YandexBrowser(Beta)?\\\\Application\\\\browser\\.exe$.",
+   "group": "on_lists",
+   "android_twin": "com.yandex.browser",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "browser.exe": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Браузер - Yandex updater (older builds)",
+   "family": "yandex",
+   "platform": "windows",
+   "process_names": [
+    "yupdate-exec.exe"
+   ],
+   "role": "updater",
+   "evidence": "third_party",
+   "sources": [
+    "https://systemexplorer.net/file-database/file/yupdate-exec-exe",
+    "https://lumpics.ru/how-to-disable-upgrade-in-yandex-browser/",
+    "https://vms.drweb.com/virus/?i=24426956"
+   ],
+   "notes": "'Yandex updater' by Yandex LLC; seen in %LOCALAPPDATA%\\Yandex\\Updater\\ and in YandexBrowser\\Application\\<version>\\ (Dr.Web file list of 20.11.3.179); guides on disabling updates delete service_update.exe and yupdate-exec.exe. Not in the (partial) 2025 Advanced Uninstaller file lists - may be gone in 25.x/26.x; harmless to keep for older installs.",
+   "group": "on_lists",
+   "android_twin": "com.yandex.browser",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "yupdate-exec.exe": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Браузер - служба обновления (Yandex.Browser Update Service, YandexBrowserService)",
+   "family": "yandex",
+   "platform": "windows",
+   "process_names": [
+    "service_update.exe"
+   ],
+   "role": "updater",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.freefixer.com/library/file/service_update.exe-321336/",
+    "https://www.file.net/process/service_update.exe.html",
+    "https://vms.drweb.com/virus/?i=24426956",
+    "https://www.advanceduninstaller.com/Yandex-8757e481a6037332d59a0f7a2b6b7eaa-application.htm"
+   ],
+   "notes": "Windows service YandexBrowserService ('Yandex.Browser Update Service'), started as '%ProgramFiles(x86)%\\Yandex\\YandexBrowser\\<version>\\service_update.exe --run-as-service' (Dr.Web sandbox of 20.11.3.179; file version 25.4.0.1973 signed YANDEX LLC in C:\\Program Files (x86)\\Yandex\\YandexBrowser\\25.4.0.1973\\ per FreeFixer). Downloads updates and posts install statistics to api.browser.yandex.ru; its crashpad sends to crash-reports.browser.yandex.net. Runs as SYSTEM: mihomo can only name it if the core may open the process (PROCESS_QUERY_LIMITED_INFORMATION). Moderately generic name - other vendors could ship a service_update.exe.",
+   "group": "on_lists",
+   "android_twin": "com.yandex.browser",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "service_update.exe": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Диск 3.x (Yandex Disk desktop, classic)",
+   "family": "yandex",
+   "platform": "windows",
+   "process_names": [
+    "YandexDisk2.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://github.com/magicsword-io/LOLRMM/blob/3d74b1d211ac840c448ab4e02fcb9b802e6d864d/yaml/yandex.disk.yaml",
+    "https://www.freefixer.com/library/file/312503/",
+    "https://www.file.net/process/yandexdisk2.exe.html",
+    "https://www.advanceduninstaller.com/Yandex_Disk-395f19ebc4002842745e9c6840e53e5f-application.htm",
+    "https://teletype.in/@ttach/reg_query"
+   ],
+   "notes": "%APPDATA%\\Yandex\\YandexDisk2\\<version>\\YandexDisk2.exe (e.g. ...\\YandexDisk2\\3.2.17.4580\\), signed YANDEX LLC; registry HKCU\\Software\\Yandex\\Yandex.Disk.2 value SyncManPath holds the full path. Yandex still offers 3.0 as the 'classic' version next to Disk 4.0. Older 3.x builds also bundled Telemost as YandexDisk2\\<ver>\\Telemost\\YandexTelemost.exe.",
+   "group": "on_lists",
+   "android_twin": "ru.yandex.disk",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "YandexDisk2.exe": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Диск 4.0 (Yandex Disk desktop, Explorer-integrated, since 2025-05-22)",
+   "family": "yandex",
+   "platform": "windows",
+   "process_names": [
+    "YandexDisk4.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.outsidethebox.ms/22664/",
+    "https://github.com/senyasdt/dotfiles/blob/7da54af4a722ed575132436cfe146d55bd23ad1b/dot_config/desktop-customization/startup/policy.json#L6",
+    "https://yandex.ru/support/yandex-360/customers/disk/desktop/windows/ru/installation"
+   ],
+   "notes": "'runas /profile /user:User \"C:\\Users\\User\\AppData\\Local\\Programs\\Yandex\\YandexDisk4\\YandexDisk4.exe\"' (outsidethebox.ms, updated 2025-09-03; 4.0 released 2025-05-22, MSI WinDisk4Setup_x64.msi, ALLUSERS=1 installs to C:\\Program Files\\Yandex\\YandexDisk4\\). A startup config names the Run entry 'Yandex.Disk.4' with exe YandexDisk4.exe. No separate updater or sync-service exe was found for 4.x (not checked on a real install).",
+   "group": "on_lists",
+   "android_twin": "ru.yandex.disk",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "YandexDisk4.exe": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Музыка (Yandex Music desktop) - fallback name checked by launchers",
+   "family": "yandex",
+   "platform": "windows",
+   "process_names": [
+    "Yandex Music.exe"
+   ],
+   "role": "main",
+   "evidence": "rule_set",
+   "sources": [
+    "https://github.com/redheadesign/music-island/blob/87b69a1ad60cbf0980152ed991fc4e84f74dca80/src-tauri/src/yandex/launch/windows.rs#L93",
+    "https://github.com/IvanTolkach/yandex-pc-controller/blob/fa4f7a54332155e9e3b5bd091df6ab484c4c9ed7/src/main/java/dev/tolkach/music/launcher/YandexMusicExecutableLocator.java#L35",
+    "https://github.com/mindst0rm/yamusic-launcher/blob/c7c7a2557cfcd50386c9a496954442e3b135379e/YaLauncher/Services/ExecutableFinder.cs#L7"
+   ],
+   "notes": "Third-party launchers also look for 'Yandex Music.exe' as a second candidate; no install with this name was observed. Harmless extra.",
+   "group": "on_lists",
+   "android_twin": "ru.yandex.music",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Yandex Music.exe": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Музыка (Yandex Music desktop, Electron)",
+   "family": "yandex",
+   "platform": "windows",
+   "process_names": [
+    "Яндекс Музыка.exe"
+   ],
+   "role": "main",
+   "evidence": "rule_set",
+   "sources": [
+    "https://github.com/Judd1zzz/yandex-music-streamdeck/blob/9965f3a4cd846f8800c32afd3bb0a18db4d46a91/com.judd1.yandex_music.sdPlugin/src/crates/ym-launch/src/resolve.rs#L139-L142",
+    "https://github.com/redheadesign/music-island/blob/87b69a1ad60cbf0980152ed991fc4e84f74dca80/src-tauri/src/yandex/launch/windows.rs#L81-L93",
+    "https://github.com/IvanTolkach/yandex-pc-controller/blob/fa4f7a54332155e9e3b5bd091df6ab484c4c9ed7/src/main/java/dev/tolkach/music/launcher/YandexMusicExecutableLocator.java#L29-L36",
+    "https://github.com/mindst0rm/yamusic-launcher/blob/c7c7a2557cfcd50386c9a496954442e3b135379e/YaLauncher/Services/ExecutableFinder.cs#L7",
+    "https://github.com/NixOS/nixpkgs/blob/601dea17edcbe859e144288474ee6e9392429315/pkgs/by-name/ya/yandex-music/package.nix"
+   ],
+   "notes": "Cyrillic name, per-user electron-builder install: %LOCALAPPDATA%\\Programs\\YandexMusic\\Яндекс Музыка.exe (e.g. 'C:\\Users\\u\\AppData\\Local\\Programs\\YandexMusic\\Яндекс Музыка.exe'). Electron (nixpkgs unpacks resources/app.asar; update feed latest.yml), so renderer, GPU and network-service children and the in-process updater all run under this one exe. Write it as UTF-8 in the profile; no й/ё, so no Unicode-normalization issue.",
+   "group": "on_lists",
+   "android_twin": "ru.yandex.music",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Яндекс Музыка.exe": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Телемост (Yandex Telemost desktop, Qt WebEngine; also hosts the former Yandex Messenger chats)",
+   "family": "yandex",
+   "platform": "windows",
+   "process_names": [
+    "YandexTelemost.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/Yandex_Telemost-f202fffcd310675a865dd21cb98d7950-application.htm",
+    "https://www.spyshelter.com/exe/yandex-llc-yandextelemost-exe/",
+    "https://github.com/TywinLanni/telemost-theme-override/blob/1ea1126de2c90c0b261c9025d66ded4f225f630b/src/paths.ts#L43-L51",
+    "https://github.com/TywinLanni/telemost-theme-override/blob/1ea1126de2c90c0b261c9025d66ded4f225f630b/src/process.ts#L55-L59",
+    "https://yandex.com/support/telemost-desktop/settings.html",
+    "https://yandex.ru/support/messenger/"
+   ],
+   "notes": "Telemost 2.5.0.5828 in C:\\Users\\UserName\\AppData\\Roaming\\Yandex\\YandexTelemost\\2.5.0.5828 ships YandexTelemost.exe, QtWebEngineProcess.exe and TelemostInstaller.exe; current MSI installs go to C:\\Program Files\\Yandex\\YandexTelemost\\ (theme project verified against Telemost 3.0.1.9940 / QtWebEngine 6.8.3; it treats the app's processes as 'YandexTelemost' + 'QtWebEngineProcess'). Yandex help told users to allow 'yandextelemost.exe' in Windows Firewall (seen in search snippets of the Telemost desktop help on 2026-12-01; the re-fetched pages no longer show that text). Yandex Messenger 'no longer works' and merged into Telemost, so this exe also carries the old messenger chats. 'Telemost.exe' in some meeting detectors is a guess - not added. QtWebEngineProcess.exe is generic - not added.",
+   "group": "on_lists",
+   "android_twin": "ru.yandex.telemost",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "YandexTelemost.exe": "pin"
+   }
+  },
+  {
+   "app": "Яндекс.Строка / SearchBand (legacy taskbar search bundled with Yandex Browser installers)",
+   "family": "yandex",
+   "platform": "windows",
+   "process_names": [
+    "searchbandapp64.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://vms.drweb.com/virus/?i=24426956"
+   ],
+   "notes": "LEGACY. Dr.Web sandbox of a 2020 Yandex Browser installer: '%LOCALAPPDATA%\\yandex\\searchband\\application\\5.0.0.1903\\searchbandapp64.exe' with Run value YandexSearchBand ('... /auto'). From memory (not verified here) this component hosted the Alice voice assistant on Windows before Alice moved into Yandex Browser; no current standalone Alice desktop app was found. Current status unknown - optional.",
+   "group": "legacy",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "searchbandapp64.exe": "legacy"
+   }
+  },
+  {
+   "app": "Яндекс Браузер (Yandex Browser for macOS)",
+   "family": "yandex",
+   "platform": "macos",
+   "process_names": [
+    "Yandex"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://pastein.ru/t/it0",
+    "https://github.com/cezaraugusto/yandex-location/blob/75d6c7eddb6fb0e89098b3c13c9c8001cac8236b/src/scan-osx-path.ts#L13-L23",
+    "https://formulae.brew.sh/cask/yandex",
+    "https://browser.yandex.ru/c/browser-macos?from=browser_portal"
+   ],
+   "notes": "/Applications/Yandex.app/Contents/MacOS/Yandex (yandex-location; Homebrew cask 26.11.0.2030 installs Yandex.app, bundle id ru.yandex.desktop.yandex-browser). A Mac 'top -l 1' paste of 2026-09-10 shows process 'Yandex' (PID 456) as the parent of all 'Yandex Helper...' processes. The vendor macOS download page reportedly quotes the same path (seen in a search snippet; the fetched copy was truncated). No separate updater agent: the Homebrew cask removes no launchd job, so updates appear to run inside the browser (inferred).",
+   "group": "on_lists",
+   "android_twin": "com.yandex.browser",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Yandex": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Браузер (Yandex Browser for macOS) - Chromium helper / Network Service",
+   "family": "yandex",
+   "platform": "macos",
+   "process_names": [
+    "Yandex Helper"
+   ],
+   "role": "helper",
+   "evidence": "third_party",
+   "sources": [
+    "https://pastein.ru/t/it0",
+    "https://www.imaccanici.org/forum/viewtopic.php?t=44491"
+   ],
+   "notes": "Seen as 'Yandex Helper' (PID 521, PPID 456 = Yandex) in the 2026-09-10 'top' paste; a 2018 process list shows /Applications/Yandex.app/Contents/Versions/18.10.1.382/Yandex Helper.app/Contents/MacOS/Yandex Helper (iMaccanici, seen via search snippet - the forum blocks fetchers). On macOS Chromium runs its Network Service in this plain helper, so it carries the browser's connections: REQUIRED next to 'Yandex'.",
+   "group": "on_lists",
+   "android_twin": "com.yandex.browser",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Yandex Helper": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Браузер (Yandex Browser for macOS) - renderer / GPU helpers",
+   "family": "yandex",
+   "platform": "macos",
+   "process_names": [
+    "Yandex Helper (Renderer)",
+    "Yandex Helper (GPU)"
+   ],
+   "role": "helper",
+   "evidence": "inferred",
+   "sources": [
+    "https://pastein.ru/t/it0",
+    "https://www.imaccanici.org/forum/viewtopic.php?t=46620"
+   ],
+   "notes": "'top' and EtreCheck show only the 16-character kernel names 'Yandex Helper (R' and 'Yandex Helper (G'; the full names follow Chromium's '<Product> Helper (Renderer)/(GPU)' convention (inferred). mihomo reads the full path, so the full names are what it compares. Renderer and GPU processes do not open sockets themselves - optional. '(Plugin)' and '(Alerts)' variants: no evidence found, not listed.",
+   "group": "on_lists",
+   "android_twin": "com.yandex.browser",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Yandex Helper (Renderer)": "check_on_a_machine",
+    "Yandex Helper (GPU)": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "Яндекс Диск 3.x (Yandex Disk for macOS)",
+   "family": "yandex",
+   "platform": "macos",
+   "process_names": [
+    "Yandex.Disk.2"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://discussions.apple.com/thread/251698373",
+    "https://www.iboostup.com/how-to-uninstall/ru.yandex.desktop.disk2",
+    "https://formulae.brew.sh/cask/yandex-disk"
+   ],
+   "notes": "Crash report: 'Process: Yandex.Disk.2, Path: /Applications/Yandex.Disk.2.app/Contents/MacOS/Yandex.Disk.2, Identifier: ru.yandex.desktop.disk2, Version 3.1.21' (Apple Community; uninstall guide: 'killall Yandex.Disk.2'; both seen via search snippets, the pages refuse automated fetches). Homebrew cask: Yandex.Disk.2.app 3.2.53, Intel build (Rosetta on Apple Silicon). No Disk 4.x for macOS was found.",
+   "group": "on_lists",
+   "android_twin": "ru.yandex.disk",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Yandex.Disk.2": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Музыка (Yandex Music desktop for macOS) - Electron helper / Network Service",
+   "family": "yandex",
+   "platform": "macos",
+   "process_names": [
+    "Яндекс Музыка Helper"
+   ],
+   "role": "helper",
+   "evidence": "rule_set",
+   "sources": [
+    "https://github.com/Elate11/AuraSound/blob/8ff69e33039a54cffc45a70d84af6b324370d127/Sources/SoundBarBoost/AppVolumeManager.swift#L392",
+    "https://github.com/S4YN3X/F_ckCensor/blob/a000667879bd2bfb40f9e889183296acb9a92e91/internal/ym/ym_darwin.go#L113-L116"
+   ],
+   "notes": "A macOS audio tool looks the helper up as 'Яндекс Музыка Helper'; F_ckCensor notes the nested helpers keep Yandex's signature after it patches app.asar. Electron runs its network service in this plain helper: REQUIRED.",
+   "group": "on_lists",
+   "android_twin": "ru.yandex.music",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Яндекс Музыка Helper": "pin"
+   }
+  },
+  {
+   "app": "Яндекс Музыка (Yandex Music desktop for macOS) - renderer / GPU / plugin helpers",
+   "family": "yandex",
+   "platform": "macos",
+   "process_names": [
+    "Яндекс Музыка Helper (Renderer)",
+    "Яндекс Музыка Helper (GPU)",
+    "Яндекс Музыка Helper (Plugin)"
+   ],
+   "role": "helper",
+   "evidence": "inferred",
+   "sources": [
+    "https://github.com/Elate11/AuraSound/blob/8ff69e33039a54cffc45a70d84af6b324370d127/Sources/SoundBarBoost/AppVolumeManager.swift#L392",
+    "https://github.com/screenpipe/screenpipe/issues/7984"
+   ],
+   "notes": "Standard Electron helper names derived from the confirmed 'Яндекс Музыка Helper' (the screenpipe issue shows the same pattern live for another Electron app: 'Толк Helper (Renderer)'). They do not open sockets themselves - optional.",
+   "group": "on_lists",
+   "android_twin": "ru.yandex.music",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Яндекс Музыка Helper (Renderer)": "check_on_a_machine",
+    "Яндекс Музыка Helper (GPU)": "check_on_a_machine",
+    "Яндекс Музыка Helper (Plugin)": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "Яндекс Музыка (Yandex Music desktop for macOS, Electron)",
+   "family": "yandex",
+   "platform": "macos",
+   "process_names": [
+    "Яндекс Музыка"
+   ],
+   "role": "main",
+   "evidence": "rule_set",
+   "sources": [
+    "https://github.com/Judd1zzz/yandex-music-streamdeck/blob/9965f3a4cd846f8800c32afd3bb0a18db4d46a91/com.judd1.yandex_music.sdPlugin/src/crates/ym-launch/src/resolve.rs#L139-L140",
+    "https://github.com/S4YN3X/F_ckCensor/blob/a000667879bd2bfb40f9e889183296acb9a92e91/internal/ym/ym_darwin.go#L1-L18",
+    "https://github.com/Homebrew/homebrew-cask/blob/6927ebcce48c17407b9075f990d9755983cf714d/Casks/y/yandex-music.rb"
+   ],
+   "notes": "'/Applications/Яндекс Музыка.app/Contents/MacOS/Яндекс Музыка'. The DMG ships 'Яндекс Музыка.app' (bundle id ru.yandex.desktop.music); Homebrew renames the bundle to 'Yandex Music.app', which does not change the executable name inside. No й/ё in the name, so macOS NFD storage does not change it.",
+   "group": "on_lists",
+   "android_twin": "ru.yandex.music",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Яндекс Музыка": "pin"
+   }
+  },
+  {
+   "app": "MAX (VK national messenger, max.ru)",
+   "family": "max",
+   "platform": "windows",
+   "process_names": [
+    "MAX.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://habr.com/ru/articles/1080196/",
+    "https://www.anti-malware.ru/news/2026-09-10-111332/51359",
+    "https://win.ekzorchik.ru/2026/06/25/control-max-updates-with-centralized-deployment/",
+    "https://www.beit24.ru/blog/max-updates-block.php",
+    "https://www.bolshoyvopros.ru/questions/4692586-max-na-komp-ustanavlivaetsja-no-ne-otkryvaetsja-pishet-sm-nizhe-chto-delat.html",
+    "https://internet-lab.ru/max_not_admin",
+    "https://github.com/A-Zuro/Secret-Sing-Box/blob/da11b9e7d3f2c086d29844c5dddbb53e9917e5f0/Config-Templates/client.json",
+    "https://github.com/PavelLizunov/VPNRouter/blob/main/profiles/bypass-windows.json",
+    "https://github.com/zapret-discordyoutube/zapretgui/blob/3d4778f97cdb965fc82e34648a97c1325d942eae/src/windows_features/max_blocker.py"
+   ],
+   "notes": "Qt6/QML native app, not Electron/Tauri. Windows error report quotes 'C:\\Program Files\\MAX\\Qt6Core.dll' (bolshoyvopros); the Linux package is 'Qt6/QtWebEngine' (Gentoo ebuild), although the first Linux build (28.08.2025) was Electron ('/opt/MAX/LICENSE.electron.txt', habr.com/ru/news/941502). Installer MAX.msi (download.max.ru/win/release/MAX.msi; variant MAX+Yandex.msi also offers Yandex Browser). Per-machine C:\\Program Files\\MAX, per-user %LOCALAPPDATA%\\Programs\\MAX (internet-lab: msiexec ... ALLUSERS=2 MSIINSTALLPERUSER=1). Habr 1080196 (09.2026): 'После установки клиент запускает основной MAX.exe и отдельный MAX-service.exe.' Rule sets use lower-case 'max.exe' (matching is case-insensitive). Android package ru.oneme.app: https://www.rustore.ru/catalog/app/ru.oneme.app (linked from download.max.ru) and https://play.google.com/store/apps/details?id=ru.oneme.app. Small collision risk: other software named max.exe (file.net has a generic max.exe page).",
+   "group": "on_lists",
+   "android_twin": "ru.oneme.app",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "MAX.exe": "pin"
+   }
+  },
+  {
+   "app": "MAX (VK national messenger, max.ru)",
+   "family": "max",
+   "platform": "windows",
+   "process_names": [
+    "MAX-service.exe"
+   ],
+   "role": "service",
+   "evidence": "third_party",
+   "sources": [
+    "https://habr.com/ru/articles/1080196/",
+    "https://www.anti-malware.ru/news/2026-09-10-111332/51359",
+    "https://www.beit24.ru/blog/max-updates-block.php",
+    "https://github.com/AdguardTeam/CompatibilityIssues/issues/155",
+    "https://github.com/A-Zuro/Secret-Sing-Box/blob/da11b9e7d3f2c086d29844c5dddbb53e9917e5f0/Config-Templates/client.json",
+    "https://github.com/KosmiK2001/kosmik2001-overlay/blob/master/net-im/max/max-26.35.2_p80824-r24.ebuild"
+   ],
+   "notes": "Started by MAX.exe; listens on localhost (::1) port 61415 ('--rpc-port 61415', Habr). Carries calls: Linux packaging calls it 'max-service (313 МБ, RPC-сервер звонков)' (Gentoo ebuild). beit24: max-service.exe periodically checks download.max.ru for updates. AdGuard issue #155 (27.11.2026) names 'Application Executable Name: max-service.exe'. Must go DIRECT together with MAX.exe or calls and updates break.",
+   "group": "on_lists",
+   "android_twin": "ru.oneme.app",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "MAX-service.exe": "pin"
+   }
+  },
+  {
+   "app": "MAX (VK national messenger, max.ru)",
+   "family": "max",
+   "platform": "macos",
+   "process_names": [
+    "MAX"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://www.wikidata.org/wiki/Q135195814",
+    "https://github.com/KosmiK2001/kosmik2001-overlay/blob/master/net-im/max/max-26.35.2_p80824-r24.ebuild"
+   ],
+   "notes": "A Mac build exists (https://download.max.ru/mac/release/MAX.dmg, macOS 14+), but no page showing MAX.app/Contents/MacOS/<name> was found and there is no Homebrew cask. The name is inferred from the same Qt target on other OSes (Windows MAX.exe, Linux /usr/share/max/bin/max); matching is case-insensitive. Verify on a Mac: defaults read /Applications/MAX.app/Contents/Info CFBundleExecutable. COLLISION (macOS): matching is case-insensitive, so 'MAX' would also match Cycling '74 Max (Homebrew cask cycling74-max installs Max.app; its executable is presumably 'Max' - not verified). Narrower: PROCESS-PATH-WILDCARD,*/MAX.app/Contents/*.",
+   "group": "on_lists",
+   "android_twin": "ru.oneme.app",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "MAX": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "MAX (VK national messenger, max.ru)",
+   "family": "max",
+   "platform": "macos",
+   "process_names": [
+    "max-service"
+   ],
+   "role": "service",
+   "evidence": "inferred",
+   "sources": [
+    "https://github.com/KosmiK2001/kosmik2001-overlay/blob/master/net-im/max/max-26.35.2_p80824-r24.ebuild",
+    "https://habr.com/ru/articles/1080196/"
+   ],
+   "notes": "Inferred from Linux (/opt|/usr/share/max/bin/max-service/bin/max-service) and Windows (MAX-service.exe). The macOS name is unconfirmed.",
+   "group": "on_lists",
+   "android_twin": "ru.oneme.app",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "max-service": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "ICQ New (shut down 26.06.2024)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "icq.exe"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/icq/config.json",
+    "https://www.file.net/process/icq.exe.html",
+    "https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/MailRu/ICQNew/23.2.0.48119",
+    "https://en.wikipedia.org/wiki/ICQ"
+   ],
+   "notes": "Vendor open-source desktop (mail-ru-im/im-desktop, Qt5): 'installer_product_exe_win': 'icq.exe'. Usual path %APPDATA%\\ICQ\\bin\\icq.exe (file.net; last versions 23.2.0.48119 / 22.12.1.47798). Wikipedia: 'the service would be shutting down on June 26, 2024', with users told to move to VK Messenger and VK WorkSpace. Include only for leftover installs.",
+   "group": "legacy",
+   "android_twin": "com.icq.mobile.client",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "icq.exe": "legacy"
+   }
+  },
+  {
+   "app": "ICQ New (shut down 26.06.2024)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "icqsetup.exe"
+   ],
+   "role": "updater",
+   "evidence": "vendor",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/icq/config.json",
+    "https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/MailRu/ICQNew/23.2.0.48119"
+   ],
+   "notes": "'installer_exe_win': 'icqsetup.exe' (installer and uninstaller; winget URL icq-www.hb.bizmrg.com/win/x32/icqsetup.exe). Its role as the updater is by analogy with VK Teams, which keeps vkteamssetup.exe in bin\\. Not verified.",
+   "group": "legacy",
+   "android_twin": "com.icq.mobile.client",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "icqsetup.exe": "legacy"
+   }
+  },
+  {
+   "app": "Mail.Ru Updater (legacy updater of Mail.ru desktop software)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "MailRuUpdater.exe"
+   ],
+   "role": "updater",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.file.net/process/mailruupdater.exe.html",
+    "https://www.freefixer.com/library/file/MailRuUpdater.exe-296136/"
+   ],
+   "notes": "%LOCALAPPDATA%\\Mail.Ru\\MailRuUpdater.exe (also ...\\Mail.Ru\\MailRuUpdater\\...). Talks to binupdate.mail.ru and xmlbinupdate.mail.ru. Seen in the Amigo/Mail.ru Agent era (2011–2019). Its link to Atom or Disk-O updates is NOT confirmed. Legacy.",
+   "group": "legacy",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "MailRuUpdater.exe": "legacy"
+   }
+  },
+  {
+   "app": "Mail.ru Агент (legacy messenger, same im-desktop codebase)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "magent.exe"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/agent/config.json"
+   ],
+   "notes": "'installer_product_exe_win': 'magent.exe' (installer magentsetup.exe). Legacy; a user on otvet.mail.ru said it closed in 2024 alongside ICQ (unverified). Include only for leftovers.",
+   "group": "legacy",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "magent.exe": "legacy"
+   }
+  },
+  {
+   "app": "VK Messenger (legacy desktop 1.x–5.3.2, 2017–2020)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "vk.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.file.net/process/vk.exe.html",
+    "https://www.processchecker.com/file/VK.exe.html",
+    "https://github.com/microsoft/winget-pkgs/tree/master/manifests/v/VKontakte/VKMessenger/5.3.2"
+   ],
+   "notes": "Old client: C:\\Program Files\\VK\\vk.exe (file.net, processchecker); installer vk_setup.exe from desktop.userapi.com (winget VKontakte.VKMessenger 5.3.2). Replaced by the 6.x 'VK Мессенджер' in 2023. Collision: processchecker also lists 'VT Messenger\\vk.exe' (GitHub-made VTM).",
+   "group": "legacy",
+   "android_twin": "com.vk.im",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "vk.exe": "legacy"
+   }
+  },
+  {
+   "app": "VK Play / Игровой центр (GameCenter launcher)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "GameCenter.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.file.net/process/gamecenter.exe.html",
+    "https://github.com/PavelLizunov/VPNRouter/blob/main/profiles/bypass-windows.json"
+   ],
+   "notes": "Optional item. %LOCALAPPDATA%\\GameCenter\\GameCenter.exe; file.net lists products 'MY.GAMES GameCenter', 'VK Play GameCenter', 'VK Play'. Its helper processes were not researched. Moderate collision risk: other vendors' 'Game Center' tools may use the same name.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "GameCenter.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "VK Play / Игровой центр (GameCenter launcher)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "VKPlay.exe"
+   ],
+   "role": "main",
+   "evidence": "rule_set",
+   "sources": [
+    "https://github.com/PavelLizunov/VPNRouter/blob/main/profiles/bypass-windows.json"
+   ],
+   "notes": "UNVERIFIED. Appears only in an AI-assisted rule list (commit co-authored by Codex) that also contains names that do not match reality ('VK Messenger.exe', 'VK.exe'). Keep only as a harmless extra.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "VKPlay.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "VK WorkSpace Суперапп (ex-VK Teams, ex-Myteam) — corporate",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "vkteams.exe"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/myteam/config.json",
+    "https://www.advanceduninstaller.com/VK-Teams-a19e5afe38c4e1743f8039702ede514f-application.htm",
+    "https://www.advanceduninstaller.com/VK-Teams-22_11_1_24687--03947ab604572ec1c56f685555e7ce0a-application.htm",
+    "https://github.com/sserebrinka/VK-task-2/blob/main/utils/launch.py",
+    "https://github.com/PavelLizunov/VPNRouter/blob/main/profiles/bypass-windows.json"
+   ],
+   "notes": "CORPORATE. Vendor config: 'installer_product_exe_win': 'vkteams.exe'. Used up to 25.4.x (25.4.3.72306: %LOCALAPPDATA%\\Programs\\VK Teams\\vkteams.exe; 22.11 to 23.4: %APPDATA%\\VK Teams\\bin\\vkteams.exe). Keep it for older corporate installs. VPNRouter's 'VKTeams.exe' is the same name case-insensitively.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "vkteams.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "VK WorkSpace Суперапп (ex-VK Teams, ex-Myteam) — corporate",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "vkworkspace.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/VK-WorkSpace-26_1_10_79077-67b43d1abd40f4e037d6a8186fa2e1b8-application.htm",
+    "https://github.com/microsoft/winget-pkgs/tree/master/manifests/v/VK/VKWorkspace/26.4.40.148196",
+    "https://workspace.vk.ru/docs/on-premises/application/msi-installation-guide/index.html"
+   ],
+   "notes": "CORPORATE. Name changed in 2026: 26.1.10.79077 ships vkworkspace.exe (111 MB) in %LOCALAPPDATA%\\Programs\\VK WorkSpace (vendor docs: per-machine C:\\Program Files\\VK WorkSpace\\; winget DefaultInstallLocation %ProgramFiles%\\VK WorkSpace). MSI vkworkspace.msi. Qt app.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "vkworkspace.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "VK WorkSpace Суперапп (ex-VK Teams, ex-Myteam) — corporate",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "myteam.exe"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/myteam/config.json",
+    "https://workspace.vk.ru/docs/on-premises/application/app-faq/index.html"
+   ],
+   "notes": "Pre-2022 name of the product, derived from 'product_name_old': 'myteam' and the log folder AppData/Roaming/Mail.ru/Myteam (vendor FAQ). No literal 'myteam.exe' was found.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "myteam.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "VK WorkSpace Суперапп (ex-VK Teams, ex-Myteam) — corporate",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "vkgostproxyserver.exe"
+   ],
+   "role": "service",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/VK-WorkSpace-26_1_10_79077-67b43d1abd40f4e037d6a8186fa2e1b8-application.htm",
+    "https://www.advanceduninstaller.com/VK-Teams-a19e5afe38c4e1743f8039702ede514f-application.htm"
+   ],
+   "notes": "CORPORATE. Shipped next to the main exe in 25.4.x and 26.1.x (213 KB). Judging by the name it is a local GOST-TLS proxy, so it may carry the client's server traffic; the role is not documented.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "vkgostproxyserver.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "VK WorkSpace Суперапп (ex-VK Teams, ex-Myteam) — corporate",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "vkteamssetup.exe"
+   ],
+   "role": "updater",
+   "evidence": "vendor",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/myteam/config.json",
+    "https://www.advanceduninstaller.com/VK-Teams-22_11_1_24687--03947ab604572ec1c56f685555e7ce0a-application.htm",
+    "https://workspace.vk.ru/docs/on-premises/application/msi-installation-guide/index.html"
+   ],
+   "notes": "CORPORATE. 'installer_exe_win': 'vkteamssetup.exe'. In 22.x it lives in %APPDATA%\\VK Teams\\bin\\ and is the uninstaller (143 MB). Current MSI builds uninstall via MsiExec. Its updater role is not verified.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "vkteamssetup.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "VK Звонки (VK Calls desktop)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "vkcalls.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/VK-Calls-6eba16c7b3d5e1dfcd68a611764eb42c-application.htm",
+    "https://www.advanceduninstaller.com/VK-Calls-5f9d06fab8e6f6b0058c6622a8d14aad-application.htm",
+    "https://www.linux.org.ru/forum/desktop/17538442",
+    "https://github.com/sir1knight/meeting-agent/blob/main/meeting_agent/detect.py"
+   ],
+   "notes": "Path %APPDATA%\\VK Calls\\bin\\vkcalls.exe (MSI per-user; 1.40.29767 of 04.2025: vkcalls.exe 174 MB). It is a Qt5 app, not Electron: bin has Qt5Core/Gui/Multimedia/Network/Svg/Widgets/WinExtras.dll, and the Linux .deb depends on qt5-base, qt5-multimedia, qt5-svg and qt5-webengine. The update feed latest-mac.yml merely uses electron-builder format. The downloaded installer is vk-calls.exe (not a running process). meeting-agent rule set: 'vkcalls': ('vkcalls.exe',).",
+   "group": "on_lists",
+   "android_twin": "com.vk.calls",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "vkcalls.exe": "pin"
+   }
+  },
+  {
+   "app": "VK Мессенджер (VK Messenger desktop 6.x)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "VK Мессенджер.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/VK-6_0_27-bc20dbb85d9b3f358aff5dabd4b76765-application.htm",
+    "https://community.chocolatey.org/packages/vkme/6.0.12.23",
+    "https://upload.object2.vk-apps.com/vk-me-desktop-dev-5837a06d-5f28-484a-ac22-045903cb1b1a/latest/latest.yml"
+   ],
+   "notes": "Cyrillic name: write it as UTF-8 in the config. Electron app built with electron-builder: the uninstaller is 'Uninstall VK Мессенджер.exe', it ships elevate.exe, keeps an updater cache in %LOCALAPPDATA%\\vk messenger-updater\\ (pending\\vk-messenger-6.0.27-build.359-x64.exe), and publishes latest.yml/latest-mac.yml feeds. Install folder C:\\Program Files\\VK Messenger\\ (MuiCache: 'C:\\Program Files\\VK Messenger\\VK Мессенджер.exe'). On Windows all Electron children (renderer, GPU, network service) and electron-updater run under this same exe. The literal name comes from 6.0.27 (2023); current is 6.0.5x, not re-verified. Do not add elevate.exe (generic electron-builder helper). The rule set VPNRouter lists 'VK Messenger.exe'/'VK.exe' instead, which do not match the observed 6.x name.",
+   "group": "on_lists",
+   "android_twin": "com.vk.im",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "VK Мессенджер.exe": "pin"
+   }
+  },
+  {
+   "app": "Атом / Atom browser (VK, ex-Mail.ru; discontinued 13.09.2024)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "atom.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/Atom-9ea45b2613137f708d5e7ae44fb723d1-application.htm",
+    "https://www.advanceduninstaller.com/Atom-74299666e186ef930949a05eebd562af-application.htm",
+    "https://www.file.net/process/atom.exe.html",
+    "https://remontcompa.ru/internet/2770-brauzer-atom-ot-mailru-otkuda-beretsja-i-kak-ot-nego-izbavitsja.html",
+    "https://browsers-top.ru/all/atom-browser/"
+   ],
+   "notes": "Chromium-based. Path %LOCALAPPDATA%\\Mail.Ru\\Atom\\Application\\atom.exe; all Chromium child processes (renderer, GPU, network service) run as atom.exe. Closed: 'Браузер Atom закрыт с 13 сентября 2024 года!' (browsers-top; browser.ru now refuses connections), but installed copies keep running. Collision: GitHub's discontinued Atom editor also used atom.exe (%LOCALAPPDATA%\\atom\\app-*\\atom.exe).",
+   "group": "legacy",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "atom.exe": "legacy"
+   }
+  },
+  {
+   "app": "Атом / Atom browser (VK, ex-Mail.ru; discontinued 13.09.2024)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "atom_proxy.exe",
+    "eventer.exe"
+   ],
+   "role": "helper",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/Atom-9ea45b2613137f708d5e7ae44fb723d1-application.htm"
+   ],
+   "notes": "File list of 18.0.0.18. atom_proxy.exe (Chromium's chrome_proxy.exe renamed) and eventer.exe (34 MB, role unknown, likely the VK events/notifications service) sit in Application\\. notification_helper.exe and chrome_pwa_launcher.exe sit in Application\\<ver>\\ and are GENERIC Chromium names that Chrome also ships, so there is a collision risk. The same folder also has explorer.exe and utility.exe plus <ver>\\Installer\\setup.exe. Do NOT add those: explorer.exe would match Windows Explorer, and utility.exe and setup.exe are generic.",
+   "group": "legacy",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "atom_proxy.exe": "legacy",
+    "eventer.exe": "legacy"
+   }
+  },
+  {
+   "app": "Облако Mail / Диск-О (Disk-O, Mail.ru Cloud desktop)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "DiskO.exe",
+    "Cloud.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/Disk-O-ff5512afde150b3f1a6b71cbdad45281-application.htm",
+    "http://virtmachine.ru/disko-exe-chto-eto-za-protsess.html",
+    "https://any.run/report/f86d625cc17d2bfb5fffc1169f52cf594a06b8fe077ed8625c68cb0fbed5bfaf/67b0b420-47b2-4088-b567-32b14751c6d9",
+    "https://cloud.mail.ru/promo/desktop/"
+   ],
+   "notes": "Qt5 app. Disk-O installs to %LOCALAPPDATA%\\Mail.Ru\\Disk-O\\: a small DiskO.exe launcher (~210 KB) plus the main DiskO.exe (~31 MB) under vcurrent\\ (virtmachine: ...\\Disk-O\\vcurrent). The current official installer is https://cloud.mail.ru/download/CloudSetupFull.exe, a rebranded Disk-O ('Облако Mail' for Windows and macOS). In an any.run run of 25.12.2023 it spawned DiskO.exe AND Cloud.exe; a 4PDA user reports Cloud.exe in AppData\\Local\\Mail.Ru\\Disk-O (4PDA itself unfetchable, HTTP 429). 'Cloud.exe' is a GENERIC name: prefer PROCESS-PATH on %LOCALAPPDATA%\\Mail.Ru\\Disk-O. The old pre-2019 'Облако Mail.Ru' client (Mail.Ru_Cloud.exe installer) is deprecated.",
+   "group": "on_lists",
+   "android_twin": "ru.mail.cloud",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "DiskO.exe": "pin",
+    "Cloud.exe": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "Облако Mail / Диск-О (Disk-O, Mail.ru Cloud desktop)",
+   "family": "vk",
+   "platform": "windows",
+   "process_names": [
+    "pcnsl.exe",
+    "pcnsl_free.exe"
+   ],
+   "role": "helper",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/Disk-O-ff5512afde150b3f1a6b71cbdad45281-application.htm",
+    "https://any.run/report/f86d625cc17d2bfb5fffc1169f52cf594a06b8fe077ed8625c68cb0fbed5bfaf/67b0b420-47b2-4088-b567-32b14751c6d9"
+   ],
+   "notes": "Bundled helpers whose role is unknown; any.run saw pcnsl_free.exe running after install. Disk-O-Deps.exe (dependency installer, install time only) and unins000.exe are also in the folder; do not add them.",
+   "group": "on_lists",
+   "android_twin": "ru.mail.cloud",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "pcnsl.exe": "check_on_a_machine",
+    "pcnsl_free.exe": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "ICQ New (shut down 26.06.2024)",
+   "family": "vk",
+   "platform": "macos",
+   "process_names": [
+    "ICQ"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/icq/mac/Info.plist",
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/icq/project_settings.cmake"
+   ],
+   "notes": "Info.plist CFBundleExecutable 'ICQ', bundle id com.icq.macicq (vendor repo, last pushed 07.2022).",
+   "group": "legacy",
+   "android_twin": "com.icq.mobile.client",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "ICQ": "legacy"
+   }
+  },
+  {
+   "app": "Mail.ru Агент (legacy messenger, same im-desktop codebase)",
+   "family": "vk",
+   "platform": "macos",
+   "process_names": [
+    "Mail.ru Agent"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/agent/mac/Info.plist",
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/agent/project_settings.cmake"
+   ],
+   "notes": "CFBundleExecutable 'Mail.ru Agent' (bundle id ru.mail.macagent). Legacy.",
+   "group": "legacy",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "Mail.ru Agent": "legacy"
+   }
+  },
+  {
+   "app": "Mail.ru Агент (legacy messenger, same im-desktop codebase)",
+   "family": "vk",
+   "platform": "macos",
+   "process_names": [
+    "QtWebEngineProcess_agent"
+   ],
+   "role": "helper",
+   "evidence": "vendor",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/agent/project_settings.cmake"
+   ],
+   "notes": "The WebEngine helper is renamed: set(QT_WEBENGINE_PROCESS_NAME \"QtWebEngineProcess_agent\"), a unique name with no collision. Legacy.",
+   "group": "legacy",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "QtWebEngineProcess_agent": "legacy"
+   }
+  },
+  {
+   "app": "VK WorkSpace Суперапп (ex-VK Teams, ex-Myteam) — corporate",
+   "family": "vk",
+   "platform": "macos",
+   "process_names": [
+    "VK Teams"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/myteam/mac/Info.plist",
+    "https://github.com/mail-ru-im/im-desktop/blob/master/products/myteam/project_settings.cmake"
+   ],
+   "notes": "CORPORATE. CFBundleExecutable 'VK Teams' (APP_OUTPUT_NAME \"VK Teams\"), bundle id ru.mail.messenger-biz-avocado-desktop. Vendor repo state as of 07.2022.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "VK Teams": "not_on_lists"
+   }
+  },
+  {
+   "app": "VK WorkSpace Суперапп (ex-VK Teams, ex-Myteam) — corporate",
+   "family": "vk",
+   "platform": "macos",
+   "process_names": [
+    "VK WorkSpace"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://apps.apple.com/by/app/vk-teams-%D0%B1%D0%B8%D0%B7%D0%BD%D0%B5%D1%81-%D0%BC%D0%B5%D1%81%D1%81%D0%B5%D0%BD%D0%B4%D0%B6%D0%B5%D1%80/id1473826998?mt=12",
+    "https://www.advanceduninstaller.com/VK-WorkSpace-26_1_10_79077-67b43d1abd40f4e037d6a8186fa2e1b8-application.htm"
+   ],
+   "notes": "CORPORATE. The Mac app was renamed 'VK WorkSpace - Бизнес суперапп' ('VK Teams has been renamed to VK WorkSpace') and the Windows exe changed to vkworkspace.exe in 26.x, so the Mac executable likely changed too. Not confirmed; keep 'VK Teams' as well.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "VK WorkSpace": "not_on_lists"
+   }
+  },
+  {
+   "app": "VK Звонки (VK Calls desktop)",
+   "family": "vk",
+   "platform": "macos",
+   "process_names": [
+    "VK Calls"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://github.com/Homebrew/homebrew-cask/blob/main/Casks/v/vk-calls.rb",
+    "https://adaptiva.com/patch-library/1000002885_patch_for_vk_calls"
+   ],
+   "notes": "The bundle is literally 'VK Calls.app' (Homebrew cask 1.44.39190, bundle id com.vk.calls.native.1, data in ~/Library/Application Support/VK Calls). The executable name is inferred from the Qt pattern used by VK Teams (APP_OUTPUT_NAME = bundle name). As a Qt app it may also run 'QtWebEngineProcess' (generic). Latest Mac version 1.44.39190 (18.03.2026, Adaptiva).",
+   "group": "on_lists",
+   "android_twin": "com.vk.calls",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "VK Calls": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "VK Мессенджер (VK Messenger desktop 6.x)",
+   "family": "vk",
+   "platform": "macos",
+   "process_names": [
+    "VK Мессенджер"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://github.com/Homebrew/homebrew-cask/blob/main/Casks/v/vk-messenger.rb",
+    "https://formulae.brew.sh/cask/vk-messenger",
+    "https://upload.object2.vk-apps.com/vk-me-desktop-dev-5837a06d-5f28-484a-ac22-045903cb1b1a/latest/latest-mac.yml"
+   ],
+   "notes": "The bundle is literally 'VK Мессенджер.app' (Homebrew cask 6.0.57,41; bundle id com.vk.messages). The executable name is inferred: electron-builder sets CFBundleExecutable = productName, and productName 'VK Мессенджер' is confirmed by the Windows exe. A Mac App Store edition also exists (id6449223858, 'VK Мессенджер: Контакты и чат'), presumably with the same binary. The old Mac app 'VK Messenger' 4.2.0 (2019, id1265763895) executable was not found.",
+   "group": "on_lists",
+   "android_twin": "com.vk.im",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "VK Мессенджер": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "VK Мессенджер (VK Messenger desktop 6.x)",
+   "family": "vk",
+   "platform": "macos",
+   "process_names": [
+    "VK Мессенджер Helper",
+    "VK Мессенджер Helper (Renderer)",
+    "VK Мессенджер Helper (GPU)",
+    "VK Мессенджер Helper (Plugin)"
+   ],
+   "role": "helper",
+   "evidence": "inferred",
+   "sources": [
+    "https://github.com/Homebrew/homebrew-cask/blob/main/Casks/v/vk-messenger.rb"
+   ],
+   "notes": "Standard Electron helper names derived from productName. The Homebrew zap stanza includes '~/Library/Preferences/com.vk.messages.helper.plist', which is consistent with Electron's '<appId>.helper' helper bundles. The network service runs in the plain 'VK Мессенджер Helper'.",
+   "group": "on_lists",
+   "android_twin": "com.vk.im",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "VK Мессенджер Helper": "check_on_a_machine",
+    "VK Мессенджер Helper (Renderer)": "check_on_a_machine",
+    "VK Мессенджер Helper (GPU)": "check_on_a_machine",
+    "VK Мессенджер Helper (Plugin)": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "Kaspersky Endpoint Security for Windows (corporate)",
+   "family": "kaspersky",
+   "platform": "windows",
+   "process_names": [
+    "avp.exe",
+    "avpui.exe",
+    "avpsus.exe"
+   ],
+   "role": "service",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/Kaspersky-Endpoint-Security-for-Windows-d464c8a088f1644fa296a5315f32e88c-application.htm",
+    "https://support.kaspersky.com/kaspersky-for-windows/21.8/diagnostics/8006",
+    "https://support.kaspersky.ru/kess/4.0/281449",
+    "https://github.com/Kavis1/DiagnostikVPN/blob/f675a2bf03a275600d0d281e7362531df0c8db18/antivirus_windows.go",
+    "https://github.com/FourCoreLabs/EDRHunt/blob/4e1f5c8765ab556bbbebad2c55be918d566d3ca9/pkg/scanners/scan_kaspersky.go"
+   ],
+   "notes": "KES 12.6.0.438 in C:\\Program Files (x86)\\Kaspersky Lab\\KES.12.6.0 lists avp.exe, avpsus.exe, avpui.exe, kescli.exe, kldw.exe, klpsm.exe, remediation.exe and others. Vendor 8006 covers avp.exe for KES 12 and 14. Vendor (sibling product KESS 4.0) describes avpsus.exe as the process that installs/rolls back module updates. Same avp.exe proxy caveat as the home products. kescli.exe is the CLI (no own traffic expected).",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "avp.exe": "do_not_pin",
+    "avpui.exe": "not_on_lists",
+    "avpsus.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "Kaspersky Password Manager",
+   "family": "kaspersky",
+   "platform": "windows",
+   "process_names": [
+    "kpm.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.file.net/process/kpm.exe.html",
+    "https://file.info/windows/kpm_exe.html",
+    "https://forum.kaspersky.com/topic/kaspersky-password-manager-doesnt-even-open-31555/"
+   ],
+   "notes": "App (description 'Kaspersky Password Manager'); folder C:\\Program Files (x86)\\Kaspersky Lab\\Kaspersky Password Manager 9.0.2 / 24.0. Syncs the vault with My Kaspersky. Forum: kpm.exe shows briefly while kpm_service.exe keeps running.",
+   "group": "not_on_lists",
+   "android_twin": "com.kaspersky.passwordmanager",
+   "android_twin_state": "not in bypass_apps",
+   "name_tiers": {
+    "kpm.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "Kaspersky Password Manager",
+   "family": "kaspersky",
+   "platform": "windows",
+   "process_names": [
+    "kpm_service.exe"
+   ],
+   "role": "service",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.file.net/process/kpm_service.exe.html",
+    "https://file.info/windows/kpm_service_exe.html",
+    "https://www.freefixer.com/library/file/kpm_service.exe-318773/"
+   ],
+   "notes": "Service kpm_launch_service ('Kaspersky Password Manager Service'); file.net reports it uses network ports (LAN/Internet); a build (c) 2024 is listed.",
+   "group": "not_on_lists",
+   "android_twin": "com.kaspersky.passwordmanager",
+   "android_twin_state": "not in bypass_apps",
+   "name_tiers": {
+    "kpm_service.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "Kaspersky Safe Kids",
+   "family": "kaspersky",
+   "platform": "windows",
+   "process_names": [
+    "safekids.exe",
+    "safekidsui.exe"
+   ],
+   "role": "service",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/Kaspersky-Safe-Kids-7aeb6cbf1ca0e0bdc48eb16c8a4b37e9-application.htm",
+    "https://softwaretested.com/file-library/file/safekids.exe-ao-kaspersky-lab/"
+   ],
+   "notes": "Folder C:\\Program Files (x86)\\Kaspersky Lab\\Kaspersky Safe Kids 1.0.5 contains kldw.exe, safekids.exe, safekidsui.exe (v1.0.5.9008). safekids.exe = service (talks to My Kaspersky), safekidsui.exe = UI. Sources are old 1.0.5.x builds; current names not re-confirmed. kldw.exe (also in KES) is a local helper, not needed for rules.",
+   "group": "not_on_lists",
+   "android_twin": "com.kaspersky.safekids",
+   "android_twin_state": "not in bypass_apps",
+   "name_tiers": {
+    "safekids.exe": "not_on_lists",
+    "safekidsui.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "Kaspersky Security Center Network Agent (corporate)",
+   "family": "kaspersky",
+   "platform": "windows",
+   "process_names": [
+    "klnagent.exe"
+   ],
+   "role": "service",
+   "evidence": "vendor",
+   "sources": [
+    "https://support.kaspersky.com/KSC/CloudConsole/en-US/3305.htm",
+    "https://support.kaspersky.com/ksc/14/en-us/3305.htm"
+   ],
+   "notes": "Vendor states the process Network Agent starts is klnagent.exe. Talks to the company's Administration Server (ports 13000/14000/15000 on-prem, *.ksc.kaspersky.com for Cloud Console). Corporate machines only.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "klnagent.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "Kaspersky Security Center Network Agent (corporate) - other components",
+   "family": "kaspersky",
+   "platform": "windows",
+   "process_names": [
+    "vapm.exe",
+    "klnagwds.exe",
+    "klcsngtgui.exe"
+   ],
+   "role": "helper",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/Kaspersky-Security-Center-Network-Agent-a7b0600e6cf42e65633367d37ff3cedf-application.htm",
+    "https://windowsbulletin.com/files/exe/kaspersky-lab/kaspersky-security-center-network-agent/vapm-exe",
+    "https://github.com/FourCoreLabs/EDRHunt/blob/4e1f5c8765ab556bbbebad2c55be918d566d3ca9/pkg/scanners/scan_kaspersky.go"
+   ],
+   "notes": "Network Agent 10.1.249 in C:\\Program Files\\Kaspersky Lab\\NetworkAgent: AVPDTAgt.exe, klcsngtgui.exe, klmover.exe, klnagchk.exe, klnagent.exe, klnagwds.exe, Up2Date.exe, vapm.exe and others. vapm.exe = vulnerability/patch management (downloads patches), Up2Date.exe = bases update/retranslation. COLLISION: 'Up2Date.exe' is a generic name used by other software - avoid it in a DIRECT list. Old version (KSC 10); newer names not re-checked.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "vapm.exe": "not_on_lists",
+    "klnagwds.exe": "not_on_lists",
+    "klcsngtgui.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "Kaspersky Security for Windows Server (corporate)",
+   "family": "kaspersky",
+   "platform": "windows",
+   "process_names": [
+    "kavfs.exe",
+    "kavfswp.exe",
+    "kavfswh.exe"
+   ],
+   "role": "service",
+   "evidence": "rule_set",
+   "sources": [
+    "https://github.com/Kavis1/DiagnostikVPN/blob/f675a2bf03a275600d0d281e7362531df0c8db18/antivirus_windows.go"
+   ],
+   "notes": "Listed as Kaspersky in a Russian VPN-diagnostics AV list. Server product; only relevant if FlClash runs on a server.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "kavfs.exe": "not_on_lists",
+    "kavfswp.exe": "not_on_lists",
+    "kavfswh.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "Kaspersky Standard / Plus / Premium (also Anti-Virus, Internet Security, Total Security, Security Cloud, Free, Small Office Security)",
+   "family": "kaspersky",
+   "platform": "windows",
+   "process_names": [
+    "avp.exe"
+   ],
+   "role": "service",
+   "evidence": "vendor",
+   "sources": [
+    "https://support.kaspersky.com/kaspersky-for-windows/21.8/diagnostics/8006",
+    "https://support.kaspersky.com/us/11228",
+    "https://forum.kaspersky.com/topic/avpexe-hogging-most-of-the-upload-bandwidth-22271/",
+    "https://helpdesk.kaseya.com/hc/en-gb/articles/229015348-Detections-showing-avp-exe-blocked-URL",
+    "https://support.kaspersky.com/KESWin/12.1/en-US/229683.htm"
+   ],
+   "notes": "Main protection service (Windows service AVP); does updates, KSN cloud lookups, licensing and the web/mail traffic scanning. Vendor article 8006 (updated 2026-07-14) is titled 'How to get dump files of avp.exe process for a Kaspersky application' and lists 'Kaspersky Standard, Plus, Premium' plus KES 12/14. Install folder C:\\Program Files (x86)\\Kaspersky Lab\\<product> 21.x (64-bit). WARNING: avp.exe works as a local proxy for other apps' web traffic; a DIRECT rule for avp.exe would send browser traffic that Kaspersky intercepts straight past the VPN. || Forum moderator, 2021-12-27, Kaspersky Total Security: \"The avp.exe acts like a proxy server.\" Kaseya KB: Kaspersky hooks browsers and intercepts web traffic, so the OS attributes the site connection to avp.exe. Vendor docs on encrypted-connection scan: Kaspersky installs its own root certificate and re-signs TLS (MITM). Consequence for mihomo: connections that Web Anti-Virus / encrypted-connection scan intercepts are re-opened by avp.exe, so PROCESS-NAME,avp.exe,DIRECT would route those browser connections DIRECT; Kaspersky may also intercept the VPN client's own TLS. Safer: add the VPN client to Kaspersky trusted apps with 'Do not scan network traffic', and route Kaspersky update/KSN by domain rather than by avp.exe.",
+   "group": "on_lists",
+   "android_twin": "com.kms.free",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "avp.exe": "do_not_pin"
+   }
+  },
+  {
+   "app": "Kaspersky Standard / Plus / Premium (and older home products, Free, KSOS)",
+   "family": "kaspersky",
+   "platform": "windows",
+   "process_names": [
+    "avpui.exe"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://support.kaspersky.com/us/kscloud20/tasks/13825",
+    "https://support.kaspersky.com/de/12970"
+   ],
+   "notes": "GUI. Vendor: open C:\\Program Files (x86)\\Kaspersky Lab\\<application name> 21.x and run avpui.exe from there; article lists Standard/Plus/Premium, Security Cloud, KIS, KAV, KTS, Secure Connection, Free. Own network use unverified (account/news); real protection traffic is avp.exe.",
+   "group": "on_lists",
+   "android_twin": "com.kms.free",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "avpui.exe": "not_needed"
+   }
+  },
+  {
+   "app": "Kaspersky Endpoint Security for Mac + Network Agent (corporate)",
+   "family": "kaspersky",
+   "platform": "macos",
+   "process_names": [
+    "klnagchk",
+    "klmover"
+   ],
+   "role": "helper",
+   "evidence": "vendor",
+   "sources": [
+    "https://support.kaspersky.com/KESMac/12.2.1/en-US/KESMac-12.2.1-en-US.pdf"
+   ],
+   "notes": "Vendor: utilities in /Library/Application Support/Kaspersky Lab/klnagent/Binaries; agent launched by /Library/LaunchDaemons/com.kaspersky.klnagent.plist. Both connect to the Administration Server when run.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "klnagchk": "not_on_lists",
+    "klmover": "not_on_lists"
+   }
+  },
+  {
+   "app": "Kaspersky Security Center Network Agent for Mac (corporate)",
+   "family": "kaspersky",
+   "platform": "macos",
+   "process_names": [
+    "klnagent"
+   ],
+   "role": "service",
+   "evidence": "inferred",
+   "sources": [
+    "https://support.kaspersky.com/KESMac/12.2.1/en-US/KESMac-12.2.1-en-US.pdf"
+   ],
+   "notes": "Daemon binary name inferred from folder .../Kaspersky Lab/klnagent/Binaries and LaunchDaemon com.kaspersky.klnagent.plist; literal binary path not found.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "klnagent": "not_on_lists"
+   }
+  },
+  {
+   "app": "Kaspersky for Mac (Standard/Plus/Premium; older Internet Security / Security Cloud / Anti-Virus for Mac)",
+   "family": "kaspersky",
+   "platform": "macos",
+   "process_names": [
+    "kavd"
+   ],
+   "role": "service",
+   "evidence": "third_party",
+   "sources": [
+    "https://forum.kaspersky.com/topic/kis-for-mac-big-sur-m1-kavd-memory-leak-15221/",
+    "https://forum.kaspersky.com/topic/kaspersky-not-starting-properly-mac-catalina-19856/",
+    "https://support.kaspersky.ru/kes-for-mac/11.0/settings/15647"
+   ],
+   "notes": "Main daemon as shown in Activity Monitor (KIS 21 for Mac, 2021 forum reports of kavd memory/CPU use). Vendor KES profile uses identifier 'com.kaspersky.kav.kavd' for the 'Kaspersky Filter' app-proxy VPN payload. Full on-disk path not found.",
+   "group": "on_lists",
+   "android_twin": "com.kms.free",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "kavd": "not_needed"
+   }
+  },
+  {
+   "app": "Kaspersky for Mac (agent)",
+   "family": "kaspersky",
+   "platform": "macos",
+   "process_names": [
+    "kav_agent"
+   ],
+   "role": "helper",
+   "evidence": "third_party",
+   "sources": [
+    "https://discussions.apple.com/thread/254615651",
+    "https://nektony.com/how-to/uninstall-kaspersky-on-mac"
+   ],
+   "notes": "Apple Community thread title 'Kav_agent quit unexpectedly'; leftovers ~/Library/HTTPStorages/com.kaspersky.kav_agent and com.kaspersky.kav.downloader (HTTPStorages = the process makes HTTP requests). Executable name of the 'downloader' component not found.",
+   "group": "on_lists",
+   "android_twin": "com.kms.free",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "kav_agent": "not_needed"
+   }
+  },
+  {
+   "app": "Kaspersky for Mac - extension controller / helper apps",
+   "family": "kaspersky",
+   "platform": "macos",
+   "process_names": [
+    "sysextctrld",
+    "Kaspersky System Extension Daemon"
+   ],
+   "role": "helper",
+   "evidence": "inferred",
+   "sources": [
+    "https://discussions.apple.com/thread/253086579",
+    "https://forum.kaspersky.com/topic/kaspersky-asks-for-full-disk-access-after-upgrade-to-macos-13-ventura-28823/?page=2",
+    "https://support.kaspersky.ru/kes-for-mac/11.0/settings/15647"
+   ],
+   "notes": "Paths seen: /Applications/Kaspersky Anti-Virus For Mac.app/Contents/MacOS/sysextctrld.app (EtreCheck, with com.kaspersky.sysextctrld.plist [Running]) and /Applications/Kaspersky/Contents/MacOS/Kaspersky System Extension Daemon/Contents/Library/SystemExtensions/ (2022 app; also under 'Kaspersky Internet Security' and 'Kaspersky Security Cloud'). Executable names assumed equal to the .app names - inferred. Main GUI app executable: not found (bundles /Applications/Kaspersky.app since 2022, earlier 'Kaspersky Internet Security.app' etc.).",
+   "group": "on_lists",
+   "android_twin": "com.kms.free",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "sysextctrld": "not_needed",
+    "Kaspersky System Extension Daemon": "not_needed"
+   }
+  },
+  {
+   "app": "Kaspersky for Mac / KES for Mac - system extension (network filter + Endpoint Security)",
+   "family": "kaspersky",
+   "platform": "macos",
+   "process_names": [
+    "com.kaspersky.kav.sysext"
+   ],
+   "role": "service",
+   "evidence": "third_party",
+   "sources": [
+    "https://discussions.apple.com/thread/253775473",
+    "https://forum.kaspersky.com/topic/full-disk-access-required-for-kaspersky-system-extension-comkasperskykavsysextsystemextension-on-macos-13-35535/",
+    "https://support.kaspersky.ru/kes-for-mac/11.0/settings/15647"
+   ],
+   "notes": "Bundle com.kaspersky.kav.sysext.systemextension in /Library/SystemExtensions/<UUID>/; executable Contents/MacOS/com.kaspersky.kav.sysext (Apple Community rm error, seen in search snippet). Vendor KES profile: VPN payload 'Kaspersky Filter', Provider Type App-proxy, Provider Bundle Identifier com.kaspersky.kav.sysext, Server localhost -> it proxies other apps' flows, same caveat as avp.exe: do NOT DIRECT it blindly. Team ID 2Y8XE5CQ94.",
+   "group": "on_lists",
+   "android_twin": "com.kms.free",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "com.kaspersky.kav.sysext": "do_not_pin"
+   }
+  },
+  {
+   "app": "Kaspersky for Mac / Kaspersky Endpoint Security for Mac",
+   "family": "kaspersky",
+   "platform": "macos",
+   "process_names": [
+    "kav"
+   ],
+   "role": "service",
+   "evidence": "vendor",
+   "sources": [
+    "https://support.kaspersky.com/KESMac/12.2.1/en-US/KESMac-12.2.1-en-US.pdf",
+    "https://support.kaspersky.ru/kes-for-mac/11.0/settings/15647",
+    "https://discussions.apple.com/thread/254615651"
+   ],
+   "notes": "/Library/Application Support/Kaspersky Lab/KAV/Binaries/kav: KES for Mac CLI/agent ('kav update', 'kav scan'); PPPC for KES <=11.2.1 grants Full Disk Access to this path ('identifier kav'). Consumer builds start it as '/Library/Application Support/Kaspersky Lab/KAV/Binaries/kav -r -bl' (Apple Community, seen in a search snippet, page not fetchable). Short generic name - small collision risk.",
+   "group": "on_lists",
+   "android_twin": "com.kms.free",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "kav": "not_needed"
+   }
+  },
+  {
+   "app": "МойОфис Документы Настольные 26.x (apps renamed МойТекст / МояТаблица / МояПрезентация)",
+   "family": "myoffice",
+   "platform": "windows",
+   "process_names": [
+    "MyText.exe",
+    "MySpreadsheet.exe",
+    "MyPresentation.exe"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://support.myoffice.ru/PDF/Desktop/26.2.0/MyOffice_Documents_Desktop_26.2.0_Admin_Guide.pdf",
+    "https://support.myoffice.ru/PDF/Desktop/26.2.0/MyOffice_Documents_Desktop_26.2.0_Feature_List.pdf"
+   ],
+   "notes": "Vendor 26.2.0 admin guide (published 2026): Linux launchers /opt/myoffice-documents-desktop/MyText.sh, MySpreadsheet.sh, MyPresentation.sh; registry HKLM\\SOFTWARE\\MyOffice Documents Desktop; INSTALL_ROOT=\"C:\\Program Files\\MyOffice\". Windows .exe names inferred from the Linux launchers - NOT seen; English web docs call the spreadsheet 'MyTable', so 'MyTable.exe' is also possible. Keep the 3.x names too: installed bases mix versions.",
+   "group": "on_lists",
+   "android_twin": "com.ncloudtech.cloudoffice",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "MyText.exe": "check_on_a_machine",
+    "MySpreadsheet.exe": "check_on_a_machine",
+    "MyPresentation.exe": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "МойОфис Стандартный. Домашняя версия / МойОфис для дома (free home editors)",
+   "family": "myoffice",
+   "platform": "windows",
+   "process_names": [
+    "MyOffice Text Home Edition.exe",
+    "MyOffice Spreadsheet Home Edition.exe",
+    "MyOffice Presentation Home Edition.exe"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://habr.com/ru/companies/ncloudtech/articles/645461/comments/",
+    "https://support.myoffice.ru/help/table/home-edition/deystviya_s_faylami/open_in_other_program_he/"
+   ],
+   "notes": "Linux binaries are literally '/usr/local/bin/myoffice-standard-home-edition/MyOffice Text Home Edition' (Habr comment 2022-01-20, symbol lookup error) and 'MyOffice Spreadsheet Home Edition'; home-edition OpenWithList sections [MyOffice Text Home Edition]/[MyOffice Spreadsheet Home Edition]. Windows .exe names assumed = Linux names + '.exe' - NOT seen. Preinstalled on Windows PCs sold in Russia since 2021-04-01; product renamed 'МойОфис для дома' (2024).",
+   "group": "on_lists",
+   "android_twin": "com.ncloudtech.cloudoffice",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "MyOffice Text Home Edition.exe": "check_on_a_machine",
+    "MyOffice Spreadsheet Home Edition.exe": "check_on_a_machine",
+    "MyOffice Presentation Home Edition.exe": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "МойОфис Таблица / Презентация (MyOffice Standard / Professional 2.x-3.x desktop)",
+   "family": "myoffice",
+   "platform": "windows",
+   "process_names": [
+    "MyOffice Spreadsheet.exe",
+    "MyOffice Presentation.exe"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://likesoft24.com/wa-data/public/site/moyoffice/MyOffice_SDK_Lua_Extensions_2022.01_Guide.pdf",
+    "https://support-old.myoffice.ru/upload/iblock/8b9/MyOffice_Standard_Desktop_2.0_Admin_Guide.pdf",
+    "https://habr.com/ru/articles/738478/"
+   ],
+   "notes": "By analogy with 'MyOffice Text.exe': SDK applicationId \"MyOffice Spreadsheet\"/\"MyOffice Text\", OpenWithList.ini sections [MyOffice Text]/[MyOffice Spreadsheet], per-app data dir ...\\AppData\\Local\\New Cloud Technologies Ltd\\MyOffice\\MyOffice Text\\. Exact .exe names NOT seen.",
+   "group": "on_lists",
+   "android_twin": "com.ncloudtech.cloudoffice",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "MyOffice Spreadsheet.exe": "check_on_a_machine",
+    "MyOffice Presentation.exe": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "МойОфис Текст (MyOffice Standard / Professional 2.x-3.x desktop)",
+   "family": "myoffice",
+   "platform": "windows",
+   "process_names": [
+    "MyOffice Text.exe"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://likesoft24.com/wa-data/public/site/moyoffice/MyOffice_SDK_Lua_Extensions_2022.01_Guide.pdf"
+   ],
+   "notes": "NCT SDK guide 2022.01 (vendor PDF mirrored on a reseller site): example command \"MyOffice Text.exe\" --installextension C:\\Users\\user\\TE_4.mox; Linux twin /usr/local/bin/myoffice-standard/myoffice-text.sh. Default install root C:\\Program Files\\MyOffice (2.0 guide: C:\\Program Files (x86)\\MyOffice). Latin name with a space. Name may have changed in 26.x (see MyText entry).",
+   "group": "on_lists",
+   "android_twin": "com.ncloudtech.cloudoffice",
+   "android_twin_state": "in the preinstall additions",
+   "name_tiers": {
+    "MyOffice Text.exe": "pin"
+   }
+  },
+  {
+   "app": "2ГИС (as listed in third-party bypass lists)",
+   "family": "2gis",
+   "platform": "windows",
+   "process_names": [
+    "2GIS.exe"
+   ],
+   "role": "main",
+   "evidence": "rule_set",
+   "sources": [
+    "https://github.com/PavelLizunov/VPNRouter/blob/5ebc42e7959e0ef154976ac8412242c9328b6a6e/profiles/bypass-windows.json",
+    "https://github.com/kddashde56-lang/-/blob/33a51ba3de174b943e92488555445effd7017bbd/git_new/src/apps_manager.py"
+   ],
+   "notes": "Rule sets list 2GIS.exe/2gis.exe, but the PC version actually used 2016–2026 is grym.exe; 2gis.exe only matches the 2014–2017 v4 beta. Harmless to keep (case-insensitive match covers both spellings).",
+   "group": "on_lists",
+   "android_twin": "ru.dublgis.dgismobile",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "2GIS.exe": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "2ГИС «новый 2ГИС для компьютеров» (beta v4, 2014–2017)",
+   "family": "2gis",
+   "platform": "windows",
+   "process_names": [
+    "2gis.exe",
+    "2gis-get.exe"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/2GIS-6d3ea76f9019ff8ceaa4a456de9bf72a-application.htm",
+    "https://info.2gis.ru/kaluga/company/news/novyy-2gis-dlya-kompyuterov-i-noutbukov"
+   ],
+   "notes": "LEGACY: 2GIS 4.15.439.272 in C:\\Program Files\\2GIS\\v4 (page dated 2017-09-30): 2gis.exe (main), 2gis-get.exe, UpdateService.exe. The beta (Windows/OS X/Linux, 2014-11-27) is not on the current download page. Do NOT add UpdateService.exe: generic name used by many vendors.",
+   "group": "legacy",
+   "android_twin": "ru.dublgis.dgismobile",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "2gis.exe": "legacy",
+    "2gis-get.exe": "legacy"
+   }
+  },
+  {
+   "app": "2ГИС для Windows (ПК-версия 3.x)",
+   "family": "2gis",
+   "platform": "windows",
+   "process_names": [
+    "grym.exe"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://help.2gis.ru/question/kak-ustanovit-2gis-v-korporativnyh-setyah",
+    "https://info.2gis.ru/en/perm/products/download",
+    "https://2gis.ru/novosibirsk/firm/70000001093692624/tab/reviews",
+    "https://otvet.mail.ru/question/270349924",
+    "https://www.advanceduninstaller.com/2GIS-3_16_3_0-351df5721f7d15f68bd87c5b0b1f8a63-application.htm",
+    "https://systemexplorer.net/file-database/file/grym-exe",
+    "https://github.com/stealzy/2GISLaunch/blob/ee318ee979f56472f424c8af7af3c34bd9f73281/2gisLaunch.ahk",
+    "https://aur.archlinux.org/cgit/aur.git/plain/PKGBUILD?h=2gis"
+   ],
+   "notes": "Vendor help: shortcut to '\\\\Server\\2gis\\3.0\\grym.exe' ('исполняемый файл Grym.exe'). STATUS: PC version (shell 3.16.3.0, the only PC shell on the download page) no longer updated since July 2026; official reply on 2gis.ru 2026-11-09: 'мы прекратили поддержку ПК-версии, поэтому карты больше не будут обновляться'; users report the shell blocks itself after ~01.11.2026 unless the clock is set back (otvet.mail.ru, aftershock.news 2026-11-24). Installer still listed on info.2gis.ru download page. || 2026 forum answer uses 'C:\\Program Files (x86)\\2gis\\3.0\\grym.exe' (RunAsDate workaround); uninstall guide (2016-09-21): main exe grym.exe in C:\\Program Files\\2gis\\3.0, 32.2 MB, v3.16.3.0, Double GIS LLC. || Launcher repo (README: copy grym.exe from Program Files\\2gis\\3.0); AUR 2gis 3.16.3.0 installs 2gis/3.0/grym.exe (Wine).",
+   "group": "on_lists",
+   "android_twin": "ru.dublgis.dgismobile",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "grym.exe": "pin"
+   }
+  },
+  {
+   "app": "2ГИС для Windows — служба обновлений",
+   "family": "2gis",
+   "platform": "windows",
+   "process_names": [
+    "2GISUpdateService.exe"
+   ],
+   "role": "service",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.advanceduninstaller.com/2GIS-3_16_3_0-351df5721f7d15f68bd87c5b0b1f8a63-application.htm",
+    "https://any.run/report/8c156a7ee2f9edb3679cc79baad6f86086d3cbe3350f46fd5b152d501f998c23/e48b2516-ef89-42cc-904a-f1868461a3e1"
+   ],
+   "notes": "Installed with shell 3.16.3.0 (3.6 MB); sandbox report (~2020) shows it 'Executed as Windows Service' (runs as SYSTEM) and downloads shell/data updates.",
+   "group": "on_lists",
+   "android_twin": "ru.dublgis.dgismobile",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "2GISUpdateService.exe": "pin"
+   }
+  },
+  {
+   "app": "2ГИС для Windows — трей/центр обновлений",
+   "family": "2gis",
+   "platform": "windows",
+   "process_names": [
+    "2GISTrayNotifier.exe"
+   ],
+   "role": "helper",
+   "evidence": "third_party",
+   "sources": [
+    "https://www.file.net/process/2gistraynotifier.exe.html",
+    "https://www.advanceduninstaller.com/2GIS-3_16_3_0-351df5721f7d15f68bd87c5b0b1f8a63-application.htm",
+    "https://any.run/report/8c156a7ee2f9edb3679cc79baad6f86086d3cbe3350f46fd5b152d501f998c23/e48b2516-ef89-42cc-904a-f1868461a3e1",
+    "https://www.stavpr.ru/2013/05/07/chto-takoe-2gistraynotifier-exe/",
+    "https://github.com/justdanpo/simply-applocker-rules/blob/2d8afccd04517d0aa5b455ae5e92a1ed5b1becc7/sarsetup.bat"
+   ],
+   "notes": "Tray notifier of the update center, C:\\Program Files (x86)\\2gis\\3.0\\, starts from HKLM Run with -delayed_start; not running when updates are set to manual. Same 3.16.3.0 shell. STATUS: PC version (shell 3.16.3.0, the only PC shell on the download page) no longer updated since July 2026; official reply on 2gis.ru 2026-11-09: 'мы прекратили поддержку ПК-версии, поэтому карты больше не будут обновляться'; users report the shell blocks itself after ~01.11.2026 unless the clock is set back (otvet.mail.ru, aftershock.news 2026-11-24). Installer still listed on info.2gis.ru download page. || AppLocker rule for 2GISTRAYNOTIFIER.EXE signed O=DOUBLEGIS.",
+   "group": "on_lists",
+   "android_twin": "ru.dublgis.dgismobile",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "2GISTrayNotifier.exe": "pin"
+   }
+  },
+  {
+   "app": "SaluteJazz (ex SberJazz) desktop",
+   "family": "other",
+   "platform": "windows",
+   "process_names": [
+    "jazz.exe",
+    "sberjazz.exe"
+   ],
+   "role": "main",
+   "evidence": "rule_set",
+   "sources": [
+    "https://github.com/sir1knight/meeting-agent/blob/5736a5c026a773507a0a3b90c8fbf4b5c5e6e626/meeting_agent/detect.py"
+   ],
+   "notes": "Third-party meeting detector list (2026-11) — its own guesses ('jazz.exe', 'sberjazz.exe', substring 'salutejazz'), not verified on a live install.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "jazz.exe": "not_on_lists",
+    "sberjazz.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "SaluteJazz (ex SberJazz) desktop",
+   "family": "other",
+   "platform": "windows",
+   "process_names": [
+    "SaluteJazz.exe",
+    "Jazz.exe"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://developers.sber.ru/help/jazz/guide/troubleshooting",
+    "https://developers.sber.ru/help/jazz/moving-to-salutejazz",
+    "https://developers.sber.ru/help/jazz/guide/availability",
+    "https://dl.salutejazz.ru/desktop/latest/jazz.exe"
+   ],
+   "notes": "APP EXISTS (Windows 10/11; installer jazz.exe 157 MB, Last-Modified 2026-11-30). Vendor gives the install as '%LocalAppData% —> SaluteJazz —> самая последняя версия' (Squirrel-style versioned folder) and warns the desktop app 'может называться не SaluteJazz, а Jazz'. Exe names are inferred from that, not seen literally. If it is Squirrel, %LocalAppData%\\SaluteJazz\\Update.exe exists too: generic name, do not add. 'Jazz.exe' is a fairly generic name.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "SaluteJazz.exe": "not_on_lists",
+    "Jazz.exe": "not_on_lists"
+   }
+  },
+  {
+   "app": "TrueConf (клиент)",
+   "family": "other",
+   "platform": "windows",
+   "process_names": [
+    "TrueConf.exe"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://trueconf.com/blog/knowledge-base/launch-trueconf-client-applications-via-command-line-parameters",
+    "https://trueconf.com/blog/knowledge-base/launching-trueconf-client-application-with-settings-taken-from-json-file",
+    "https://trueconf.com/downloads/windows.html",
+    "https://github.com/Gesugao-san/scoop-bucket/blob/c87afbfb53732b12ddb60cc50dd9c2ee8aa136b5/bucket/TrueConf.json"
+   ],
+   "notes": "Vendor KB (2021-08-23): 'C:\\Program Files\\TrueConf\\Client\\TrueConf.exe'; KB (2024-08-02) same folder. Current 8.5.6.81. TrueConfRoom.exe is a different product (TrueConf Room). || Scoop manifest 8.5.6.81: extract_dir TrueConf\\Client, bin TrueConf.exe.",
+   "group": "on_lists",
+   "android_twin": "com.trueconf.videochat",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "TrueConf.exe": "pin"
+   }
+  },
+  {
+   "app": "Контур.Толк (ktalk)",
+   "family": "other",
+   "platform": "windows",
+   "process_names": [
+    "ktalk.exe"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://support.kontur.ru/talk/87427-oshibki_desktop_prilozheniya",
+    "https://support.kontur.ru/talk/82229-nastrojka_talk_s_citrix",
+    "https://www.file.net/process/ktalk.exe.html",
+    "https://processchecker.com/file/ktalk.exe.html"
+   ],
+   "notes": "Vendor: '%LocalAppData%\\Programs\\ktalk\\ktalk.exe --show-dev-tools'; Citrix ProcessWhitelist = ktalk.exe (page text via search index; direct fetch 403 from abroad). Electron app, per-user install; data in %AppData%\\ktalk. || C:\\Users\\USERNAME\\AppData\\Local\\Programs\\ktalk, signed, SKB Kontur.",
+   "group": "on_lists",
+   "android_twin": "ru.kontur.talk",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "ktalk.exe": "pin"
+   }
+  },
+  {
+   "app": "Контур.Толк (ktalk)",
+   "family": "other",
+   "platform": "windows",
+   "process_names": [
+    "Толк.exe"
+   ],
+   "role": "main",
+   "evidence": "rule_set",
+   "sources": [
+    "https://github.com/screenpipe/screenpipe/issues/7984",
+    "https://174867.software.informer.com/"
+   ],
+   "notes": "Unconfirmed: the screenpipe issue adds 'Толк.exe' by analogy ('not confirmed from a live Windows capture'); Software Informer reportedly lists ktalk.exe, Толк.exe and chrome_proxy.exe (page 403 here). Harmless extra; do NOT add the generic chrome_proxy.exe.",
+   "group": "on_lists",
+   "android_twin": "ru.kontur.talk",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Толк.exe": "pin"
+   }
+  },
+  {
+   "app": "SaluteJazz (ex SberJazz) desktop",
+   "family": "other",
+   "platform": "macos",
+   "process_names": [
+    "SaluteJazz",
+    "Jazz"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://developers.sber.ru/help/jazz/guide/troubleshooting",
+    "https://developers.sber.ru/help/jazz/moving-to-salutejazz",
+    "https://dl.salutejazz.ru/desktop/latest/jazz.dmg"
+   ],
+   "notes": "APP EXISTS (jazz.dmg 268 MB, Last-Modified 2026-07-30). Vendor: 'откройте папку Приложения, найдите SaluteJazz', data in ~/Library/Application Support/SaluteJazz; older builds may be named 'Jazz'. Executable = bundle name is an assumption.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "SaluteJazz": "not_on_lists",
+    "Jazz": "not_on_lists"
+   }
+  },
+  {
+   "app": "SaluteJazz (ex SberJazz) desktop — helpers",
+   "family": "other",
+   "platform": "macos",
+   "process_names": [
+    "SaluteJazz Helper",
+    "SaluteJazz Helper (Renderer)",
+    "SaluteJazz Helper (GPU)",
+    "SaluteJazz Helper (Plugin)"
+   ],
+   "role": "helper",
+   "evidence": "inferred",
+   "sources": [
+    "https://developers.sber.ru/help/jazz/guide/troubleshooting"
+   ],
+   "notes": "Only valid if the client is Electron/Chromium — NOT confirmed (the versioned %LocalAppData% layout on Windows hints at Squirrel/Electron). Low confidence.",
+   "group": "not_on_lists",
+   "android_twin": null,
+   "android_twin_state": null,
+   "name_tiers": {
+    "SaluteJazz Helper": "not_on_lists",
+    "SaluteJazz Helper (Renderer)": "not_on_lists",
+    "SaluteJazz Helper (GPU)": "not_on_lists",
+    "SaluteJazz Helper (Plugin)": "not_on_lists"
+   }
+  },
+  {
+   "app": "TrueConf (Mac App Store build «Труконф»)",
+   "family": "other",
+   "platform": "macos",
+   "process_names": [
+    "TrueConf"
+   ],
+   "role": "main",
+   "evidence": "inferred",
+   "sources": [
+    "https://apps.apple.com/ru/app/id767406785?platform=mac",
+    "https://docplayer.com/69020839-Ustanovka-i-nastroyka-klientskogo-prilozheniya-trueconf-dlya-macos.html"
+   ],
+   "notes": "Mac App Store app 'Труконф' (org.trueconf.client, 8.5.5, 2026-07-23, macOS 10.15+). Old guide shows it installed as TrueConf.app; executable assumed = bundle name. Unverified.",
+   "group": "on_lists",
+   "android_twin": "com.trueconf.videochat",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "TrueConf": "check_on_a_machine"
+   }
+  },
+  {
+   "app": "TrueConf (клиент)",
+   "family": "other",
+   "platform": "macos",
+   "process_names": [
+    "TrueConf Client"
+   ],
+   "role": "main",
+   "evidence": "vendor",
+   "sources": [
+    "https://trueconf.com/blog/knowledge-base/launch-trueconf-client-applications-via-command-line-parameters",
+    "https://trueconf.com/blog/knowledge-base/launching-trueconf-client-application-with-settings-taken-from-json-file"
+   ],
+   "notes": "Vendor: '/Applications/TrueConf Client.app/Contents/MacOS/TrueConf Client' (2021); folder repeated in 2024 KB.",
+   "group": "on_lists",
+   "android_twin": "com.trueconf.videochat",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "TrueConf Client": "pin"
+   }
+  },
+  {
+   "app": "Контур.Толк (ktalk)",
+   "family": "other",
+   "platform": "macos",
+   "process_names": [
+    "Толк"
+   ],
+   "role": "main",
+   "evidence": "third_party",
+   "sources": [
+    "https://github.com/screenpipe/screenpipe/issues/7984",
+    "https://support.kontur.ru/talk/87427-oshibki_desktop_prilozheniya",
+    "https://github.com/Homebrew/homebrew-cask/blob/6927ebcce48c17407b9075f990d9755983cf714d/Casks/k/kontur-talk.rb"
+   ],
+   "notes": "Observed on macOS (issue 2026-11-20): bundle kontur.talk, process name 'Толк'. Vendor: 'open -a Толк'; Homebrew cask installs /Applications/Толк.app (ktalk 3.8.0 dmg). Cyrillic name — check mihomo/FlClash handles UTF-8 process names.",
+   "group": "on_lists",
+   "android_twin": "ru.kontur.talk",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Толк": "pin"
+   }
+  },
+  {
+   "app": "Контур.Толк (ktalk)",
+   "family": "other",
+   "platform": "macos",
+   "process_names": [
+    "Толк Helper (Renderer)"
+   ],
+   "role": "helper",
+   "evidence": "third_party",
+   "sources": [
+    "https://github.com/screenpipe/screenpipe/issues/7984"
+   ],
+   "notes": "Observed: the mic is held by the Electron helper 'Толк Helper (Renderer)' (bundle kontur.talk.helper.Renderer).",
+   "group": "on_lists",
+   "android_twin": "ru.kontur.talk",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Толк Helper (Renderer)": "pin"
+   }
+  },
+  {
+   "app": "Контур.Толк (ktalk)",
+   "family": "other",
+   "platform": "macos",
+   "process_names": [
+    "Толк Helper",
+    "Толк Helper (GPU)",
+    "Толк Helper (Plugin)"
+   ],
+   "role": "helper",
+   "evidence": "inferred",
+   "sources": [
+    "https://github.com/screenpipe/screenpipe/issues/7984"
+   ],
+   "notes": "Standard Electron helper names derived from the observed main/renderer names; not seen literally. The network-making helper in Electron is usually '<Name> Helper' (utility/network service).",
+   "group": "on_lists",
+   "android_twin": "ru.kontur.talk",
+   "android_twin_state": "in bypass_apps",
+   "name_tiers": {
+    "Толк Helper": "check_on_a_machine",
+    "Толк Helper (GPU)": "check_on_a_machine",
+    "Толк Helper (Plugin)": "check_on_a_machine"
+   }
+  }
+ ]
+}

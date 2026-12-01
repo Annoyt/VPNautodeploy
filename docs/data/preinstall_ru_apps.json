@@ -1,0 +1,2075 @@
+{
+ "about": "Russia's mandatory preinstall lists for 2021–2027 (smartphones and tablets, computers, smart TVs) and the Android package of every app on them, checked against Google Play (GP) and RuStore (RS) and compared with bypass_apps in bot/neko/settings.source.json. The owner's decision of 25.11.2026: every app of these lists stays out of the VPN. Lists transcribed from the acts' official texts.",
+ "checked": "2026-12-01",
+ "store_check": "GP: play.google.com/store/apps/details?id=<pkg> answers 200 (no region, as the 20.11 check); offered_in_russia: the same page with gl=RU answers 200 — VK's and Mail.ru's apps answer 404 there, people in Russia install them from RuStore. RS: rustore.ru/catalog/app/<pkg> answers 200. Titles and developers are copied from the pages.",
+ "bypass_apps_size": 216,
+ "acts": [
+  {
+   "year": 2021,
+   "act": "Распоряжение Правительства РФ от 31.12.2020 № 3704-р",
+   "in_force": "2021-04-01 – 2021-12-31",
+   "sources": [
+    "http://static.government.ru/media/acts/files/1202101060012.pdf",
+    "http://government.ru/docs/all/132050/"
+   ],
+   "amended_by": []
+  },
+  {
+   "year": 2022,
+   "act": "Распоряжение Правительства РФ от 31.07.2021 № 2129-р",
+   "in_force": "2022-01-01 – 2022-12-31",
+   "sources": [
+    "https://www.garant.ru/products/ipo/prime/doc/401500320/"
+   ],
+   "amended_by": [
+    {
+     "act": "№ 2607-р от 18.09.2021",
+     "change": "computers: + Яндекс.Браузер, + Kaspersky Internet Security (Windows); Yandex is the default search engine",
+     "source": "https://base.garant.ru/402845868/"
+    },
+    {
+     "act": "№ 3898-р от 28.12.2021",
+     "change": "computers: − Kaspersky Internet Security",
+     "source": "https://www.garant.ru/products/ipo/prime/doc/403232973/"
+    }
+   ]
+  },
+  {
+   "year": 2023,
+   "act": "Распоряжение Правительства РФ от 13.08.2022 № 2234-р",
+   "in_force": "2023-01-01 – 2023-12-31",
+   "sources": [
+    "http://publication.pravo.gov.ru/Document/View/0001202208230017"
+   ],
+   "amended_by": [
+    {
+     "act": "№ 3363-р от 08.11.2022",
+     "change": "smartphones, pos. 17: AppList → RuStore",
+     "source": "https://www.garant.ru/products/ipo/prime/doc/405582641/"
+    },
+    {
+     "act": "№ 242-р от 04.02.2023",
+     "change": "smartphones, pos. 7: ICQ → VK Мессенджер; pos. 18: «Литрес: читай и слушай!» → «Книги и аудиокниги» (ЛитРес)",
+     "source": "https://www.garant.ru/products/ipo/prime/doc/406216489/"
+    },
+    {
+     "act": "№ 2799-р от 11.10.2023",
+     "change": "smartphones: + pos. 19 «Честный знак»",
+     "source": "https://www.garant.ru/products/ipo/prime/doc/407712241/"
+    }
+   ]
+  },
+  {
+   "year": 2024,
+   "act": "Распоряжение Правительства РФ от 01.08.2023 № 2063-р",
+   "in_force": "2024-01-01 – 2024-12-31",
+   "sources": [
+    "https://www.garant.ru/products/ipo/prime/doc/407370807/"
+   ],
+   "amended_by": [
+    {
+     "act": "№ 2799-р от 11.10.2023",
+     "change": "smartphones: + pos. 18¹ «Честный знак»",
+     "source": "https://www.garant.ru/products/ipo/prime/doc/407712241/"
+    }
+   ]
+  },
+  {
+   "year": 2025,
+   "act": "Распоряжение Правительства РФ от 25.07.2024 № 1972-р",
+   "in_force": "2025-01-01 – 2025-12-31",
+   "sources": [
+    "https://www.garant.ru/products/ipo/prime/doc/409335995/"
+   ],
+   "amended_by": [
+    {
+     "act": "№ 2240-р от 19.08.2025",
+     "change": "from 2025-09-01, smartphones: VK Мессенджер → Цифровая платформа MAX; RuStore also on iOS and HyperOS",
+     "source": "https://www.consultant.ru/law/hotdocs/90534.html"
+    }
+   ]
+  },
+  {
+   "year": 2026,
+   "act": "Распоряжение Правительства РФ от 19.08.2025 № 2241-р",
+   "in_force": "2026-01-01 – 2026-12-31",
+   "sources": [
+    "https://www.garant.ru/products/ipo/prime/doc/412413730/"
+   ],
+   "amended_by": []
+  },
+  {
+   "year": 2027,
+   "act": "Распоряжение Правительства РФ от 27.07.2026 № 1977-р",
+   "in_force": "from 2027-01-01",
+   "sources": [
+    "http://publication.pravo.gov.ru/document/0001202607310011",
+    "https://iz.ru/2142144/2026-08-01/pravitelstvo-rf-utverdilo-spisok-obiazatelnykh-dlia-predustanovki-prilozhenii"
+   ],
+   "amended_by": [],
+   "notes": "The act's smartphone section has 19 positions; Известия counted 18 (it names «Яндекс с Алисой» and «Алиса AI» as one)."
+  }
+ ],
+ "smartphone_apps": [
+  {
+   "app": "Яндекс Браузер",
+   "names_in_acts": [
+    "Яндекс.Браузер",
+    "Яндекс Браузер - с Алисой",
+    "Яндекс.Браузер - с нейросетями",
+    "Яндекс.Браузер для организаций",
+    "Yandex.Browser"
+   ],
+   "rightholder": "ООО «Яндекс»",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "com.yandex.browser",
+     "in_bypass_apps": true,
+     "family_prefix": "com.yandex.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Браузер — с Алисой AI",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс Браузер с Алисой AI",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "com.yandex.browser.lite",
+     "in_bypass_apps": true,
+     "family_prefix": "com.yandex.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Браузер Лайт",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс Браузер Лайт",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "com.yandex.browser.corp",
+     "in_bypass_apps": false,
+     "family_prefix": "com.yandex.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Браузер для организаций",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс Браузер для организаций",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "«Яндекс.Браузер для организаций» is named among the alternative names in 2027 (№ 1977-р); its Android app is com.yandex.browser.corp. com.yandex.browser.beta (Google Play only) is the same browser's beta channel: not named, covered by the com.yandex. prefix."
+  },
+  {
+   "app": "Яндекс — с Алисой (поисковое приложение)",
+   "names_in_acts": [
+    "Яндекс",
+    "Яндекс - с Алисой",
+    "Поисковое приложение",
+    "Yandex",
+    "Yandex with Alice AI",
+    "Yandex Search"
+   ],
+   "rightholder": "ООО «Яндекс»",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "com.yandex.searchapp",
+     "in_bypass_apps": true,
+     "family_prefix": "com.yandex.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс — с Алисой AI",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс — с Алисой AI",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "ru.yandex.searchplugin",
+     "in_bypass_apps": true,
+     "family_prefix": "ru.yandex.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Старт",
+      "developer": "ABS_LLC_KZ",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс Старт",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "The stores title com.yandex.searchapp «Яндекс — с Алисой AI» and ru.yandex.searchplugin «Яндекс Старт»; both are Yandex's search app."
+  },
+  {
+   "app": "Яндекс Карты",
+   "names_in_acts": [
+    "Яндекс.Карты",
+    "Яндекс Карты и Навигатор",
+    "Yandex Maps",
+    "Yandex Maps & Navigator"
+   ],
+   "rightholder": "ООО «Яндекс»",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.yandex.yandexmaps",
+     "in_bypass_apps": true,
+     "family_prefix": "ru.yandex.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Карты и Навигатор",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс Карты и Навигатор",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "ru.yandex.yandexnavi",
+     "in_bypass_apps": true,
+     "family_prefix": "ru.yandex.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Навигатор",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс Навигатор",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "Навигатор is a separate app; the 2026–2027 lists name «Яндекс Карты и Навигатор»."
+  },
+  {
+   "app": "2ГИС",
+   "names_in_acts": [
+    "2ГИС",
+    "2ГИС - справочник, карта и навигатор без интернета",
+    "2ГИС: Офлайн карты и навигатор"
+   ],
+   "rightholder": "ООО «Дубльгис»",
+   "smartphone_list_years": [
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.dublgis.dgismobile",
+     "in_bypass_apps": true,
+     "family_prefix": null,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "2ГИС: карты, навигатор, друзья",
+      "developer": "2GIS",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "2ГИС: навигатор, транспорт, друзья на карте",
+      "developer": "ООО \"ДубльГИС\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Яндекс Диск",
+   "names_in_acts": [
+    "Яндекс.Диск",
+    "Yandex.Disk"
+   ],
+   "rightholder": "ООО «Яндекс»",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.yandex.disk",
+     "in_bypass_apps": true,
+     "family_prefix": "ru.yandex.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Диск - Облако для фото",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс Диск — облако для фото",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Почта Mail.ru",
+   "names_in_acts": [
+    "Почта Mail.ru",
+    "Почта@Mail.ru"
+   ],
+   "rightholder": "ООО «ВК» (до 2022 — «Мэйл.Ру»)",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.mail.mailapp",
+     "in_bypass_apps": true,
+     "family_prefix": "ru.mail.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Mail: Почта, Облако, Календарь",
+      "developer": "VKL",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Mail: Почта, Облако, Календарь",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "ICQ",
+   "names_in_acts": [
+    "ICQ"
+   ],
+   "rightholder": "ООО «ВК» (до 2022 — «Мэйл.Ру»)",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023
+   ],
+   "packages": [
+    {
+     "package": "com.icq.mobile.client",
+     "in_bypass_apps": false,
+     "family_prefix": null,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "ICQ - видеозвонки, чаты",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "Replaced by VK Мессенджер on 04.02.2023 (№ 242-р). ICQ stopped working in 2024; the app may remain on phones sold in 2021–2023, and RuStore still has its page."
+  },
+  {
+   "app": "Маруся",
+   "names_in_acts": [
+    "Голосовой ассистент «Маруся»",
+    "Маруся"
+   ],
+   "rightholder": "ООО «ВК» (до 2022 — «Мэйл.Ру»)",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026
+   ],
+   "packages": [
+    {
+     "package": "ru.mail.search.electroscope",
+     "in_bypass_apps": false,
+     "family_prefix": "ru.mail.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Маруся — голосовой помощник",
+      "developer": "VK LLC",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Маруся — голосовой помощник",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "Replaced by «Алиса AI» in 2027 (№ 1977-р)."
+  },
+  {
+   "app": "Новости Mail.ru",
+   "names_in_acts": [
+    "Новости Mail.ru"
+   ],
+   "rightholder": "ООО «ВК» (до 2022 — «Мэйл.Ру»)",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023
+   ],
+   "packages": [
+    {
+     "package": "ru.mail.mailnews",
+     "in_bypass_apps": false,
+     "family_prefix": "ru.mail.",
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Новости Mail.ru",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "Replaced by Дзен in 2024 (№ 2063-р)."
+  },
+  {
+   "app": "OK Live",
+   "names_in_acts": [
+    "OK Live"
+   ],
+   "rightholder": "ООО «ВК» (до 2022 — «Мэйл.Ру»)",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023
+   ],
+   "packages": [
+    {
+     "package": "ru.ok.live",
+     "in_bypass_apps": false,
+     "family_prefix": "ru.ok.",
+     "verified_in": "none",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 404
+     },
+     "checked": "2026-12-01",
+     "package_sources": [
+      "https://proactions.ru/actions/lenta/23719.html",
+      "https://www.androidblip.com/android-apps/ru.ok.live.html"
+     ]
+    }
+   ],
+   "notes": "Replaced by Rutube in 2024 (№ 2063-р). Gone from Google Play and RuStore; the package is in the app's old Google Play link (package_sources)."
+  },
+  {
+   "app": "ВКонтакте",
+   "names_in_acts": [
+    "ВКонтакте",
+    "В Контакте"
+   ],
+   "rightholder": "ООО «В Контакте» (2027 — ООО «ВК»)",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "com.vkontakte.android",
+     "in_bypass_apps": true,
+     "family_prefix": "com.vkontakte.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "ВКонтакте: музыка, видео, чат",
+      "developer": "VKL",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "ВКонтакте: чаты, видео, музыка",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Одноклассники",
+   "names_in_acts": [
+    "Одноклассники"
+   ],
+   "rightholder": "ООО «ВК»",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.ok.android",
+     "in_bypass_apps": true,
+     "family_prefix": "ru.ok.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Одноклассники: Социальная сеть",
+      "developer": "VKL",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Одноклассники: социальная сеть",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Mir Pay",
+   "names_in_acts": [
+    "MirPay",
+    "Mir Pay"
+   ],
+   "rightholder": "АО «НСПК»",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.nspk.mirpay",
+     "in_bypass_apps": true,
+     "family_prefix": null,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Mir Pay",
+      "developer": "АО «НСПК»"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "Android and HarmonyOS only."
+  },
+  {
+   "app": "Госуслуги",
+   "names_in_acts": [
+    "Госуслуги"
+   ],
+   "rightholder": "Российская Федерация",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.rostel",
+     "in_bypass_apps": true,
+     "family_prefix": null,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Госуслуги",
+      "developer": "Минцифры России",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Госуслуги",
+      "developer": "Министерство цифрового развития, связи и массовых коммуникаций Российской Федерации"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "The other Минцифры apps (Госключ, Госуслуги Авто, Культура, Решаем вместе, Моя школа, Учитель) are already in bypass_apps from the white-list work."
+  },
+  {
+   "app": "МойОфис Документы",
+   "names_in_acts": [
+    "МойОфис Документы",
+    "MyOffice Documents"
+   ],
+   "rightholder": "ООО «Новые облачные технологии»",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "com.ncloudtech.cloudoffice",
+     "in_bypass_apps": false,
+     "family_prefix": null,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "МойОфис Документы",
+      "developer": "New Cloud Technologies Ltd.",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "МойОфис Документы",
+      "developer": "ООО \"НОВЫЕ ОБЛАЧНЫЕ ТЕХНОЛОГИИ\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Антивирус Касперского",
+   "names_in_acts": [
+    "Kaspersky Internet Security",
+    "Kaspersky Free",
+    "Kaspersky: Антивирус и защита",
+    "Kaspersky: Антивирус",
+    "AppLock",
+    "Kaspersky: Mobile Security",
+    "Kaspersky Security Cloud"
+   ],
+   "rightholder": "АО «Лаборатория Касперского»",
+   "smartphone_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "com.kms.free",
+     "in_bypass_apps": false,
+     "family_prefix": null,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Kaspersky: Антивирус и Защита",
+      "developer": "АО \"Лаборатория Касперского\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "com.kaspersky.security.cloud",
+     "in_bypass_apps": false,
+     "family_prefix": null,
+     "verified_in": "none",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 404
+     },
+     "checked": "2026-12-01",
+     "package_sources": [
+      "https://www.apk4fun.com/apps/com.kaspersky.security.cloud/"
+     ]
+    }
+   ],
+   "notes": "com.kms.free is the antivirus now titled «Kaspersky: Антивирус и Защита» (RuStore). Kaspersky Security Cloud (com.kaspersky.security.cloud) is named among the alternative names but is in neither store now (none of Kaspersky's own apps answers on Google Play); kept so phones that still have it are covered. Kaspersky's other apps are listed apart in related_not_listed."
+  },
+  {
+   "app": "App List (Applist.ru)",
+   "names_in_acts": [
+    "Applist.ru",
+    "App List",
+    "AppList"
+   ],
+   "rightholder": "Российская Федерация (Минцифры)",
+   "smartphone_list_years": [
+    2021,
+    2022
+   ],
+   "packages": [
+    {
+     "package": "com.minsvyaz.applist",
+     "in_bypass_apps": false,
+     "family_prefix": null,
+     "verified_in": "none",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 404
+     },
+     "checked": "2026-12-01",
+     "package_sources": [
+      "https://www.tadviser.ru/index.php/%D0%9F%D1%80%D0%BE%D0%B4%D1%83%D0%BA%D1%82:APP_List"
+     ]
+    }
+   ],
+   "notes": "Минцифры's catalogue of Russian apps; replaced by RuStore on 08.11.2022 (№ 3363-р) before the 2023 list took effect. Package from the Google Play link on TAdviser's product page; not in the stores now."
+  },
+  {
+   "app": "VK Мессенджер",
+   "names_in_acts": [
+    "VK Мессенджер"
+   ],
+   "rightholder": "ООО «ВК» / ООО «В Контакте»",
+   "smartphone_list_years": [
+    2023,
+    2024,
+    2025
+   ],
+   "packages": [
+    {
+     "package": "com.vk.im",
+     "in_bypass_apps": true,
+     "family_prefix": "com.vk.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "VK Мессенджер: Общение, звонки",
+      "developer": "VK LLC",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "VK Мессенджер: общение и звонки, контакты и чаты",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "On the 2023 list from 04.02.2023 (№ 242-р); replaced by MAX from 01.09.2025 (№ 2240-р)."
+  },
+  {
+   "app": "Дзен",
+   "names_in_acts": [
+    "Дзен"
+   ],
+   "rightholder": "ООО «Дзен.Платформа» (2027 — ООО «ВК»)",
+   "smartphone_list_years": [
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.zen.android",
+     "in_bypass_apps": true,
+     "family_prefix": null,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Дзен — новости, статьи, видео",
+      "developer": "VK LLC",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Дзен",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Rutube",
+   "names_in_acts": [
+    "Rutube"
+   ],
+   "rightholder": "ООО «Руформ»",
+   "smartphone_list_years": [
+    2024,
+    2025
+   ],
+   "packages": [
+    {
+     "package": "ru.rutube.app",
+     "in_bypass_apps": true,
+     "family_prefix": null,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "RUTUBE: видео, шоу, трансляции",
+      "developer": "ООО \"РУФОРМ\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "Smartphone section in 2024–2025; Smart TV section 2023–2027."
+  },
+  {
+   "app": "RuStore",
+   "names_in_acts": [
+    "RuStore"
+   ],
+   "rightholder": "ООО «ВК» (2027 — ООО «Много приложений»)",
+   "smartphone_list_years": [
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.vk.store",
+     "in_bypass_apps": true,
+     "family_prefix": "ru.vk.",
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "RuStore — Каталог приложений для Android",
+      "developer": null
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "On the 2023 list from 08.11.2022 (№ 3363-р)."
+  },
+  {
+   "app": "Литрес",
+   "names_in_acts": [
+    "Литрес: читай и слушай!",
+    "Книги и аудиокниги",
+    "Литрес: Книги и аудиокниги",
+    "Литрес: Читай и Слушай!"
+   ],
+   "rightholder": "ООО «ЛитРес»",
+   "smartphone_list_years": [
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.litres.android",
+     "in_bypass_apps": false,
+     "family_prefix": null,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Литрес: Книги и аудиокниги",
+      "developer": "LitRes",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Литрес: Книги и аудиокниги",
+      "developer": "ООО \"ЛитРес\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "One app under its successive names."
+  },
+  {
+   "app": "Честный знак",
+   "names_in_acts": [
+    "Честный знак"
+   ],
+   "rightholder": "ООО «Оператор-ЦРПТ»",
+   "smartphone_list_years": [
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.crptech.mark",
+     "in_bypass_apps": true,
+     "family_prefix": null,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Честный ЗНАК – Проверь товар",
+      "developer": "Центр развития перспективных технологий",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Честный ЗНАК – Проверь товар",
+      "developer": "Центр развития перспективных технологий"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "On the 2023 and 2024 lists from 11.10.2023 (№ 2799-р). The act names «mobile apps for users» of the marking system; ru.crptech.mark is the consumer app, the business and inspector apps are in related_not_listed."
+  },
+  {
+   "app": "MAX",
+   "names_in_acts": [
+    "Цифровая платформа MAX",
+    "MAX"
+   ],
+   "rightholder": "ООО «Коммуникационная платформа» (2027 — ООО «МАХ»)",
+   "smartphone_list_years": [
+    2025,
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "ru.oneme.app",
+     "in_bypass_apps": true,
+     "family_prefix": "ru.oneme.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "МАКС: общение, звонки, сервисы",
+      "developer": "MAX LLC",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "МАКС: общение, звонки, сервисы",
+      "developer": "МАХ"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "From 01.09.2025 (№ 2240-р)."
+  },
+  {
+   "app": "VK Видео (Единое Видео)",
+   "names_in_acts": [
+    "Единое Видео",
+    "ПО платформа Единое Видео",
+    "ВК Видео",
+    "VK Видео"
+   ],
+   "rightholder": "ООО «Единое Видео»",
+   "smartphone_list_years": [
+    2026,
+    2027
+   ],
+   "packages": [
+    {
+     "package": "com.vk.vkvideo",
+     "in_bypass_apps": true,
+     "family_prefix": "com.vk.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "VK Видео－кино, мультики, клипы",
+      "developer": "VK LLC",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "VK Видео: кино, сериалы, ТВ, мультфильмы и клипы",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Алиса AI",
+   "names_in_acts": [
+    "Алиса AI: Нейросеть на русском",
+    "Нейросеть Алиса"
+   ],
+   "rightholder": "ООО «Яндекс»",
+   "smartphone_list_years": [
+    2027
+   ],
+   "packages": [
+    {
+     "package": "com.yandex.aliceapp",
+     "in_bypass_apps": true,
+     "family_prefix": "com.yandex.",
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Алиса AI: Нейросеть Яндекса",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Алиса AI: Нейросеть Яндекса",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "Replaces Маруся from 2027."
+  }
+ ],
+ "computer_apps": [
+  {
+   "app": "МойОфис Стандартный. Домашняя версия",
+   "years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "os": "2021: Windows; 2022: Windows, macOS; 2023–2027: Windows, macOS, Linux"
+  },
+  {
+   "app": "Яндекс Браузер",
+   "years": [
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "os": "Windows, macOS, Linux; on the 2022 list from 18.09.2021 (№ 2607-р)"
+  },
+  {
+   "app": "Kaspersky Free",
+   "years": [
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "os": "Windows (2027: Windows, Linux). For 2022 Kaspersky Internet Security was added by № 2607-р and removed again by № 3898-р before the list took effect"
+  }
+ ],
+ "smart_tv_apps": [
+  {
+   "app": "Яндекс (поисковое приложение)",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "com.yandex.searchapp",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс — с Алисой AI",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс — с Алисой AI",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "ru.yandex.searchplugin",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Старт",
+      "developer": "ABS_LLC_KZ",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс Старт",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Яндекс Браузер",
+   "tv_list_years": [
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "com.yandex.browser",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Браузер — с Алисой AI",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Яндекс Браузер с Алисой AI",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Wink",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.rt.video.app.mobile",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Wink — Кино, Фильмы и Сериалы",
+      "developer": "LLC Restream Media",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Wink: ТВ онлайн, Кино, Сериалы",
+      "developer": "Рестрим Медиа"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "ИВИ",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.ivi.client",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Иви: сериалы, фильмы и ТВ",
+      "developer": "ivi.ru",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Иви: сериалы, фильмы, мультики, ТВ и спорт",
+      "developer": "ООО \"Иви.ру\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Первый",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "com.ipspirates.ort",
+     "in_bypass_apps": false,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Первый",
+      "developer": "АО \"Первый канал\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "КиноПоиск",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.kinopoisk",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Кинопоиск－фильмы，сериалы，спорт",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Кинопоиск: кино и сериалы",
+      "developer": "ООО \"ЯНДЕКС\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Okko",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.more.play",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Okko: кино, сериалы, спорт, ТВ",
+      "developer": "Okko LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Okko: фильмы и сериалы, спорт, тв каналы",
+      "developer": "Okko LLC"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "Okko's Android package is ru.more.play (not more.tv)."
+  },
+  {
+   "app": "More.tv",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024
+   ],
+   "phone_packages": [],
+   "notes": "Merged into Wink; no separate app found in Google Play or RuStore."
+  },
+  {
+   "app": "PREMIER",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "gpm.tnt_premier",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "PREMIER - Сериалы, фильмы, шоу",
+      "developer": "ООО \"Премьер\"",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "PREMIER — Сериалы, фильмы, шоу",
+      "developer": "ООО \"Премьер\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Смотрим",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "com.vgtrk.smotrim",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "СМОТРИМ. Россия, ТВ и радио",
+      "developer": "AIM • UIM",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "СМОТРИМ. Россия, ТВ и радио",
+      "developer": "ВГТРК, телеканал \"Россия\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "НТВ",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.ntv.client",
+     "in_bypass_apps": false,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "НТВ",
+      "developer": "АО \"Телекомпания НТВ\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "START",
+   "tv_list_years": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.start.androidmobile",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "START: онлайн-кинотеатр",
+      "developer": "Start.Ru LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "START: Онлайн - Кинотеатр",
+      "developer": "ООО \"Старт.Ру\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "OK video",
+   "tv_list_years": [
+    2022
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.ok.android",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Одноклассники: Социальная сеть",
+      "developer": "VKL",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Одноклассники: социальная сеть",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Rutube",
+   "tv_list_years": [
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.rutube.app",
+     "in_bypass_apps": true,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "RUTUBE: видео, шоу, трансляции",
+      "developer": "ООО \"РУФОРМ\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "VK Видео (Единое Видео)",
+   "tv_list_years": [
+    2023,
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "com.vk.vkvideo",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "VK Видео－кино, мультики, клипы",
+      "developer": "VK LLC",
+      "offered_in_russia": false
+     },
+     "rustore": {
+      "status": 200,
+      "title": "VK Видео: кино, сериалы, ТВ, мультфильмы и клипы",
+      "developer": "VK"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "AMEDIATEKA",
+   "tv_list_years": [
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "com.amdteka",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Amediateka – сериалы онлайн",
+      "developer": "ООО \"А сериал\"",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Amediateka",
+      "developer": "ООО «А сериал»"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "KION (МТС ТВ)",
+   "tv_list_years": [
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.mts.mtstv",
+     "in_bypass_apps": true,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "КИОН – фильмы, сериалы и тв",
+      "developer": "MTS Pjsc",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "КИОН",
+      "developer": "ПАО МТС"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Билайн ТВ",
+   "tv_list_years": [
+    2024,
+    2025,
+    2026
+   ],
+   "phone_packages": [
+    {
+     "package": "com.spbtv.rosing",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "попкорн.билайн",
+      "developer": "ПАО \"ВымпелКом\"",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "попкорн.билайн",
+      "developer": "ПАО \"ВымпелКом\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": "Beeline's TV app, now titled «попкорн.билайн»."
+  },
+  {
+   "app": "Триколор Кино и ТВ онлайн",
+   "tv_list_years": [
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "com.gsgroup.tricoloronline.mobile",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Триколор Кино и ТВ онлайн",
+      "developer": "НАО «Национальная спутниковая компания»",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Триколор Кино и ТВ онлайн",
+      "developer": "НАО «Национальная спутниковая компания»"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "Дом.ru Movix",
+   "tv_list_years": [
+    2024,
+    2025,
+    2026,
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "com.ertelecom.domrutv",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Movix: сериалы, кино, ТВ",
+      "developer": "ЭР-Телеком Холдинг",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Movix: сериалы, кино, ТВ",
+      "developer": "ЭР-Телеком Холдинг"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "ЛАЙМ HD TV",
+   "tv_list_years": [
+    2026
+   ],
+   "phone_packages": [
+    {
+     "package": "com.infolink.limeiptv",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Лайм HD TV - ТВ каналы",
+      "developer": "Лайм Эйч Ди",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Лайм HD TV",
+      "developer": "ООО Лайм Эйч Ди"
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  },
+  {
+   "app": "24ТВ",
+   "tv_list_years": [
+    2027
+   ],
+   "phone_packages": [
+    {
+     "package": "ru.ag.a24htv",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "24ТВ: фильмы и сериалы онлайн",
+      "developer": "24H.TV",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "24ТВ: фильмы и сериалы онлайн",
+      "developer": "ООО \"24 часа ТВ\""
+     },
+     "checked": "2026-12-01"
+    }
+   ],
+   "notes": ""
+  }
+ ],
+ "related_not_listed": [
+  {
+   "rightholder": "АО «Лаборатория Касперского»",
+   "notes": "com.kaspersky.secure.connection is Kaspersky's own VPN: excluding it from ours changes nothing. «Kaspersky eSIM Store» (com.kasperskyesimstore.app) is published by another company (ELEKTRA IT CORPORATION LIMITED in Google Play) and is left out.",
+   "packages": [
+    {
+     "package": "com.kaspersky.passwordmanager",
+     "in_bypass_apps": false,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Kaspersky: Менеджер паролей",
+      "developer": "АО \"Лаборатория Касперского\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "com.kaspersky.who_calls",
+     "in_bypass_apps": false,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Антиспам: Kaspersky Who Calls",
+      "developer": "АО \"Лаборатория Касперского\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "com.kaspersky.safekids",
+     "in_bypass_apps": false,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Kaspersky: Родительский контроль SafeKids",
+      "developer": "АО \"Лаборатория Касперского\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "com.kaspersky.petka",
+     "in_bypass_apps": false,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Kaspersky PetKa: Поиск пропавших питомцев",
+      "developer": "АО \"Лаборатория Касперского\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "com.kaspersky.secure.connection",
+     "in_bypass_apps": false,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Kaspersky Secure Connection",
+      "developer": "АО \"Лаборатория Касперского\""
+     },
+     "checked": "2026-12-01"
+    }
+   ]
+  },
+  {
+   "rightholder": "ООО «Новые облачные технологии» (МойОфис)",
+   "notes": "",
+   "packages": [
+    {
+     "package": "com.ncloudtech.cloudoffice.b2b",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "МойОфис МоиДокументы",
+      "developer": "New Cloud Technologies Ltd.",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "МойОфис МоиДокументы",
+      "developer": "ООО \"НОВЫЕ ОБЛАЧНЫЕ ТЕХНОЛОГИИ\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "ru.ncloudtech.mec",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Mailion",
+      "developer": "New Cloud Technologies Ltd.",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Mailion",
+      "developer": "ООО \"НОВЫЕ ОБЛАЧНЫЕ ТЕХНОЛОГИИ\""
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "ru.ncloudtech.squadus",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "МойСквадус – командная работа",
+      "developer": "New Cloud Technologies Ltd.",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "МойСквадус – командная работа",
+      "developer": "ООО \"НОВЫЕ ОБЛАЧНЫЕ ТЕХНОЛОГИИ\""
+     },
+     "checked": "2026-12-01"
+    }
+   ]
+  },
+  {
+   "rightholder": "ООО «ЛитРес»",
+   "notes": "",
+   "packages": [
+    {
+     "package": "ru.litres.android.readfree",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Читай — Книги онлайн, читалка",
+      "developer": "LitRes",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Читай — Книги онлайн, читалка",
+      "developer": "ООО \"ЛитРес\""
+     },
+     "checked": "2026-12-01"
+    }
+   ]
+  },
+  {
+   "rightholder": "ООО «Оператор-ЦРПТ» (Честный знак)",
+   "notes": "Business and inspector apps.",
+   "packages": [
+    {
+     "package": "ru.crptech.b2bmark",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "ЧЗ.Бизнес",
+      "developer": "Центр развития перспективных технологий",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "ЧЗ.Бизнес",
+      "developer": "Центр развития перспективных технологий"
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "ru.crptech.foiv",
+     "in_bypass_apps": false,
+     "verified_in": "GP+RS",
+     "google_play": {
+      "status": 200,
+      "title": "Честный ЗНАК.Контроль",
+      "developer": "Центр развития перспективных технологий",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Честный знак.Контроль",
+      "developer": "Центр развития перспективных технологий"
+     },
+     "checked": "2026-12-01"
+    },
+    {
+     "package": "ru.crpt.localmodule",
+     "in_bypass_apps": false,
+     "verified_in": "RS",
+     "google_play": {
+      "status": 404
+     },
+     "rustore": {
+      "status": 200,
+      "title": "Локальный модуль «Честный ЗНАК»",
+      "developer": "Центр развития перспективных технологий"
+     },
+     "checked": "2026-12-01"
+    }
+   ]
+  },
+  {
+   "rightholder": "ООО «Яндекс»",
+   "notes": "Yandex Browser beta (Google Play only); the com.yandex. prefix covers it.",
+   "packages": [
+    {
+     "package": "com.yandex.browser.beta",
+     "in_bypass_apps": false,
+     "verified_in": "GP",
+     "google_play": {
+      "status": 200,
+      "title": "Яндекс Браузер (бета)",
+      "developer": "Direct Cursus Computer Systems Trading LLC",
+      "offered_in_russia": true
+     },
+     "rustore": {
+      "status": 404
+     },
+     "checked": "2026-12-01"
+    }
+   ]
+  }
+ ],
+ "missing_from_bypass_apps": {
+  "smartphone_lists": [
+   "com.icq.mobile.client",
+   "com.kaspersky.security.cloud",
+   "com.kms.free",
+   "com.minsvyaz.applist",
+   "com.ncloudtech.cloudoffice",
+   "com.yandex.browser.corp",
+   "ru.litres.android",
+   "ru.mail.mailnews",
+   "ru.mail.search.electroscope",
+   "ru.ok.live"
+  ],
+  "smart_tv_lists_phone_versions": [
+   "com.amdteka",
+   "com.ertelecom.domrutv",
+   "com.gsgroup.tricoloronline.mobile",
+   "com.infolink.limeiptv",
+   "com.ipspirates.ort",
+   "com.spbtv.rosing",
+   "ru.ag.a24htv",
+   "ru.ntv.client",
+   "ru.start.androidmobile"
+  ]
+ }
+}
