@@ -688,15 +688,125 @@ class NotificationService:
         except Exception as e:
             logger.exception(f"support-state repair failed: {e}")
 
+    # The monthly renewal, 00:00 UTC on the 1st (_reset_demo_quota_sync).
+    # A demo client's new expiry: 30 days ran out on the 31st of a long
+    # month, a day before the next renewal.
+    DEMO_RENEW_DAYS = 35
+    # Seconds from a pass's last write to its re-read: the panel turns
+    # clients off from its traffic job, every ~10 s.
+    RENEW_SETTLE_S = 20
+    RENEW_RECHECKS = 2
+    # app_settings: the month whose renewal went through. Quota alerts
+    # wait for it in the first hours of a month (_quota_counters_current).
+    QUOTA_RESET_KEY = 'quota_reset_month'
+    QUOTA_ALERT_HOLD_H = 6
+
+    def _recheck_renewed_sync(self, xui, expected: dict, redo) -> dict:
+        """Re-read the clients a monthly pass renewed; renew again the
+        ones the panel does not show renewed. Returns {email: reason}
+        for those still wrong after the last re-read.
+
+        ``expected``: {email: what the renewal wrote}, as
+        ``XUIService.renewal_problems_sync`` takes it; ``redo(email)``
+        renews one client again. A panel that cannot be read holds
+        nobody back (as before this check) on the first read, and keeps
+        the last answer after it.
+        """
+        import time as _time
+        from bot.utils.log_redaction import redact_email
+
+        if not expected or not getattr(xui, 'api', None):
+            return {}
+        wrong = {}
+        for attempt in range(self.RENEW_RECHECKS + 1):
+            _time.sleep(self.RENEW_SETTLE_S)
+            ask = expected if attempt == 0 else {e: expected[e] for e in wrong}
+            problems = xui.renewal_problems_sync(ask)
+            if problems is None:
+                logger.warning("monthly renew: panel unreadable, renewed "
+                               "clients not re-checked")
+                break
+            wrong = problems
+            if not wrong or attempt == self.RENEW_RECHECKS:
+                break
+            for email, why in wrong.items():
+                logger.warning(f"monthly renew: {redact_email(email)}: "
+                               f"{why}; renewing again")
+                try:
+                    redo(email)
+                except Exception as e:
+                    logger.warning(f"monthly renew: redo of "
+                                   f"{redact_email(email)} failed: {e}")
+        if wrong:
+            logger.error(f"monthly renew: {len(wrong)} clients still wrong "
+                         f"after {self.RENEW_RECHECKS} renewals again")
+        return wrong
+
+    def _report_renewal_problems(self, kind: str, problems: dict,
+                                 chat_ids: dict) -> None:
+        """One message to the admins about the clients a monthly pass
+        left unrenewed: {email: reason}, chat_ids {email: chat_id}."""
+        if not problems:
+            return
+        lines = [f"• <code>{chat_ids.get(email, '?')}</code>: {why}"
+                 for email, why in sorted(problems.items())]
+        self._tell_admins(
+            f"⚠️ <b>Месячное продление ({kind})</b>: панель не показывает "
+            f"продлёнными {len(problems)} польз. Уведомление «трафик "
+            f"обновлён» им не ушло, доступ мог не вернуться.\n"
+            + "\n".join(lines))
+
+    def _tell_admins(self, text: str) -> None:
+        """Post to TOPIC_AI in the forum; the super-admin's PM only when
+        the forum is not configured or the post failed."""
+        topic = getattr(self.config, 'TOPIC_AI', 0) or 0
+        group = getattr(self.config, 'FORUM_GROUP_ID', None)
+        if topic and group:
+            try:
+                if self.bot.send_message(chat_id=group, text=text,
+                                         parse_mode='HTML',
+                                         message_thread_id=topic) is not None:
+                    return
+            except Exception as e:
+                logger.warning(f"admin notice to the forum failed: {e}")
+        admin = getattr(self.config, 'SUPER_ADMIN_ID', None)
+        if admin:
+            try:
+                self.bot.send_message(chat_id=admin, text=text,
+                                      parse_mode='HTML')
+            except Exception as e:
+                logger.warning(f"admin notice by PM failed: {e}")
+
+    def _record_quota_reset(self, month: str) -> None:
+        try:
+            self.db.set_setting(self.QUOTA_RESET_KEY, month)
+        except Exception as e:
+            logger.warning(f"quota reset: month not recorded: {e}")
+
+    def _quota_counters_current(self, now) -> bool:
+        """Are the panel's counters this month's? Past the first
+        QUOTA_ALERT_HOLD_H hours of a month they are taken to be, as
+        before; inside them, only once this month's renewal went through.
+        On 2026-12-01 at 00:02 the alerts read November's counters while
+        the renewal ran and told three users their December traffic was
+        spent."""
+        if now.day > 1 or now.hour >= self.QUOTA_ALERT_HOLD_H:
+            return True
+        try:
+            done = self.db.get_setting(self.QUOTA_RESET_KEY)
+        except Exception:
+            done = None
+        return done == now.strftime('%Y-%m')
+
     def _reset_demo_quota_sync(self):
         """Monthly: reset traffic counters for demo AND paid users.
 
         Freemium model: demo users get a monthly allowance forever —
         DEMO_TRAFFIC_GB if the NekoVPN app fetched their profile within
         the last week, DEMO_OTHER_TRAFFIC_GB otherwise (demo_tiers). Per
-        user the panel client gets that quota, is re-enabled, its expiry
-        is pushed 30 days forward (so 3x-ui does not purge it as
-        "expired") and its traffic is zeroed; users.quota_gb follows.
+        user the panel client gets its traffic zeroed, then that quota,
+        re-enabled, its expiry pushed DEMO_RENEW_DAYS forward (so 3x-ui
+        does not purge it as "expired"); users.quota_gb follows.
 
         Paid users get their counters zeroed too (quota is "N GB per
         month") — but their quota amount and paid-until date stay
@@ -705,7 +815,8 @@ class NotificationService:
         Primary path is the panel HTTP API (on entry the bot has no
         writable x-ui.db); the old direct-DB writes are kept as a
         fallback for deployments with a local panel database. Users are
-        notified only after their refresh actually succeeded.
+        notified only after their refresh actually succeeded, and in API
+        mode once a re-read of the panel shows it (``_recheck_renewed_sync``).
         """
         import sqlite3
         import time as _time
@@ -718,6 +829,7 @@ class NotificationService:
             return
 
         xui = XUIService(self.config)
+        month = datetime.utcnow().strftime('%Y-%m')
 
         # Paid pass first — it must run even when there are no demo
         # users (the demo pass below early-returns in that case).
@@ -730,7 +842,8 @@ class NotificationService:
         from bot.services import demo_tiers
         from bot.services.billing import demo_limit_ip
 
-        new_expiry_ms = int((datetime.utcnow() + timedelta(days=30)).timestamp() * 1000)
+        new_expiry_ms = int((datetime.utcnow() + timedelta(
+            days=self.DEMO_RENEW_DAYS)).timestamp() * 1000)
 
         try:
             conn = sqlite3.connect(bot_db_path)
@@ -746,6 +859,7 @@ class NotificationService:
 
         if not demo_users:
             logger.info("demo quota reset: no demo users found")
+            self._record_quota_reset(month)
             return
 
         # Keys the NekoVPN app fetched lately get the app allowance. If
@@ -765,6 +879,7 @@ class NotificationService:
             return demo_tiers.demo_traffic_gb(self.config, str(chat_id) in in_app)
 
         renewed = []   # [(chat_id, email, gb)] that actually got refreshed
+        failed = {}    # {email: reason} the panel did not take
         if xui.api:
             for u in demo_users:
                 gb = allowance_gb(u['chat_id'])
@@ -807,10 +922,22 @@ class NotificationService:
                         f"demo quota reset: renew AND re-provision failed "
                         f"for {u['email']}"
                     )
+                    failed[u['email']] = 'renewal refused'
             logger.info(
                 f"demo quota reset: renewed {len(renewed)}/{len(demo_users)} "
                 f"demo clients via panel API"
             )
+            wrote = {email: {'total': gb * 1024 ** 3, 'expiry': new_expiry_ms}
+                     for _, email, gb in renewed}
+            still_wrong = self._recheck_renewed_sync(
+                xui, wrote,
+                lambda email: xui.renew_client_sync(
+                    email, new_expiry_ms, total_bytes=wrote[email]['total']),
+            )
+            renewed = [r for r in renewed if r[1] not in still_wrong]
+            self._report_renewal_problems(
+                'демо', {**failed, **still_wrong},
+                {u['email']: u['chat_id'] for u in demo_users})
         else:
             emails = [u['email'] for u in demo_users]
             if not self._reset_demo_quota_db_fallback(emails, new_expiry_ms):
@@ -868,6 +995,7 @@ class NotificationService:
             except Exception as e:
                 logger.warning(f"demo quota reset: notify {email} failed: {e}")
             _time.sleep(0.1)   # stay clear of Telegram's send rate limit
+        self._record_quota_reset(month)
 
     def _reset_paid_quota_sync(self, xui, bot_db_path: str) -> None:
         """Monthly counter reset for paid users.
@@ -898,8 +1026,15 @@ class NotificationService:
         if not paid_users:
             return
 
+        def renew(email) -> bool:
+            # Counters first, the write last: the order of
+            # XUIService._renew_client_async, for the same reason.
+            return bool(xui.reset_client_traffic_sync(email)
+                        and xui.sync_client_settings_sync(email, {'enable': True}))
+
         now = datetime.utcnow()
         renewed = []
+        failed = {}
         for u in paid_users:
             expiry = u['subscription_expiry']
             if expiry:
@@ -909,10 +1044,7 @@ class NotificationService:
                 except ValueError:
                     pass
             try:
-                ok = (
-                    xui.sync_client_settings_sync(u['email'], {'enable': True})
-                    and xui.reset_client_traffic_sync(u['email'])
-                )
+                ok = renew(u['email'])
             except Exception as e:
                 logger.warning(f"paid quota reset: {u['email']}: {e}")
                 ok = False
@@ -920,10 +1052,17 @@ class NotificationService:
                 renewed.append((u['chat_id'], u['email']))
             else:
                 logger.warning(f"paid quota reset: renew failed for {u['email']}")
+                failed[u['email']] = 'renewal refused'
 
         logger.info(
             f"paid quota reset: {len(renewed)}/{len(paid_users)} paid clients reset"
         )
+        still_wrong = self._recheck_renewed_sync(
+            xui, {email: {} for _, email in renewed}, renew)
+        renewed = [r for r in renewed if r[1] not in still_wrong]
+        self._report_renewal_problems(
+            'платные', {**failed, **still_wrong},
+            {u['email']: u['chat_id'] for u in paid_users})
         if not renewed:
             return
 
@@ -1194,13 +1333,18 @@ class NotificationService:
         self._send_quota_threshold_alerts(traffic, users_by_email)
 
     def _send_quota_threshold_alerts(self, traffic: dict,
-                                     users_by_email: dict) -> None:
+                                     users_by_email: dict, now=None) -> None:
         """Warn each active user once per month at 80% and at 100%."""
         from datetime import datetime
         from bot.services import demo_tiers
 
+        now = now or datetime.utcnow()
+        if not self._quota_counters_current(now):
+            logger.info("quota alerts wait: this month's renewal has not "
+                        "gone through, the counters may be last month's")
+            return
         gb = 1024 ** 3
-        month = datetime.utcnow().strftime('%Y-%m')
+        month = now.strftime('%Y-%m')
         for email, t in traffic.items():
             entry = users_by_email.get(email)
             if not entry:

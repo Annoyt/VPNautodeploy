@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§72: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§73: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -170,6 +170,7 @@ Files with this mark: `test_database.py`, `test_security.py`, `test_state_machin
 | `bot/handlers/callbacks/user*.py` | Corresponding unit + integration callback tests |
 | `bot/utils/user_label.py` (how an admin sees a user) | `userLabel` in `bot/webapp/app.js` (the same rule), `tests/integration/test_email_user_labels.py`, `TestEmailUsers` in `tests/e2e/test_dashboard_playwright.py` |
 | `bot/services/xui_service.py` | `tests/integration/test_xui_service.py`, `tests/integration/test_code_review_fixes.py` |
+| The monthly renewal: `_reset_demo_quota_sync`, `_reset_paid_quota_sync`, `_recheck_renewed_sync` in `bot/services/notifications.py`, `XUIService._renew_client_async` / `renewal_problems_sync`, the hold in `_send_quota_threshold_alerts` | `tests/integration/test_monthly_renew_race.py` (the panel turns clients off between the bot's calls), `tests/unit/test_notifications_helpers.py`, `tests/integration/test_xui_client_field_preservation.py`; `docs/flows/10-traffic-accounting.md` (parts 1 and 2); §73 |
 | `bot/services/billing.py` | `tests/unit/test_billing.py`, `tests/integration/test_limit_ip.py`, `tests/integration/test_mykey_lost_key.py` (the key re-add uses its values) |
 | `bot/core/database.py` schema | `tests/integration/test_migration.py`, `tests/unit/test_database.py` |
 | `bot/core/repositories/user.py` `save()` / `SAVE_COLUMNS` | `tests/integration/test_user_save.py`, `tests/unit/test_repositories_user.py` |
@@ -319,3 +320,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §68. Email and Telegram as one account: a code mailed to the address (2026-11-24) — [docs/insights/68-email-and-telegram-as-one-account.md](docs/insights/68-email-and-telegram-as-one-account.md)
 - §69. iPhone: Clash Mi only (2026-11-25) — [docs/insights/69-iphone-clash-mi-only.md](docs/insights/69-iphone-clash-mi-only.md)
 - §72. The bot's flow: the device at /start, one key card, the plan in the menu (2026-12-01) — [docs/insights/72-the-bot-flow-device-at-start-one-key-card.md](docs/insights/72-the-bot-flow-device-at-start-one-key-card.md)
+- §73. The monthly renewal: counters first, a re-read after it, quota alerts that wait (2026-12-01) — [docs/insights/73-the-monthly-renewal-counters-first.md](docs/insights/73-the-monthly-renewal-counters-first.md)

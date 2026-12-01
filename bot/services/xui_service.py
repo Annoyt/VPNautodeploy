@@ -912,13 +912,15 @@ class XUIService:
 
     def renew_client_sync(self, email: str, expiry_ms: int,
                           total_bytes: Optional[int] = None) -> bool:
-        """Monthly-refresh a panel client: new expiry, re-enable, zeroed
-        traffic (and optionally a fresh quota).
+        """Monthly-refresh a panel client: zeroed traffic, then new
+        expiry, re-enable (and optionally a fresh quota).
 
         This is the API-mode replacement for the old direct x-ui.db
         writes in the demo-quota job. Same read-modify-write shape as
         ``set_client_comment_sync``: fetch the full live record first so
         the update doesn't clobber the SS-2022 password or the quota.
+        The panel can still change the client after this returns; the
+        job re-reads it with ``renewal_problems_sync``.
         """
         if not self.api:
             logger.error("No X-UI API configured; cannot renew client")
@@ -931,14 +933,18 @@ class XUIService:
             logger.error(f"API renew_client failed: {e}")
             return False
 
-    async def _update_client_fields_async(self, email: str,
-                                          updates: dict) -> bool:
+    async def _update_client_fields_async(self, email: str, updates: dict,
+                                          zero_traffic: bool = False) -> bool:
         """Read-modify-write arbitrary client fields via the HTTP API.
 
         The panel's update endpoint rewrites every field it's sent, so
         the full live record is fetched first — from the SS inbound
         when configured, because that's the only one whose settings
         carry the per-user SS-2022 password.
+
+        ``zero_traffic`` resets the client's counters after the read and
+        before the write, so the write is the last thing the bot does to
+        the client (see ``_renew_client_async``).
         """
         iid = await self._resolve_inbound_id_async()
         if iid is None:
@@ -953,6 +959,12 @@ class XUIService:
         if client is None:
             logger.warning(
                 f"update_client_fields: {redact_email(email)} not found in panel"
+            )
+            return False
+        if zero_traffic and not await self.api.reset_client_traffic(email):
+            logger.warning(
+                f"update_client_fields: counters of {redact_email(email)} "
+                f"not reset; nothing written"
             )
             return False
         # The inbound-settings JSON can lag behind the relational
@@ -975,11 +987,80 @@ class XUIService:
         updates = {'expiryTime': int(expiry_ms), 'enable': True}
         if total_bytes is not None:
             updates['totalGB'] = int(total_bytes)
-        if not await self._update_client_fields_async(email, updates):
-            return False
-        # Zero the counters last: resetTraffic on the fork also re-arms
-        # the depletion state, so the user reconnects immediately.
-        return await self.api.reset_client_traffic(email)
+        # Counters first, the write last. Until 2026-12-01 the write went
+        # first: a client that had spent last month's quota then stood
+        # enabled with last month's counters until the reset, and the
+        # panel turned it off in that gap (and dropped its flow). The
+        # reset after it did not turn it back on: the user was cut off
+        # for 11 hours while the job counted them renewed.
+        return await self._update_client_fields_async(
+            email, updates, zero_traffic=True)
+
+    def renewal_problems_sync(self, expected: Dict[str, dict]
+                              ) -> Optional[Dict[str, str]]:
+        """What the panel shows wrong now with clients a monthly pass
+        renewed: ``{email: reason}``, empty when every one is right.
+
+        ``expected`` maps each email to what its renewal wrote:
+        ``{'total': bytes, 'expiry': ms}``, a key left out is not
+        checked. A client is wrong when its traffic row is missing,
+        disabled, at its quota, or holds another quota or expiry, or
+        when it is on the Reality inbound without a flow. None when the
+        panel cannot be read: not knowing is not "all right".
+        """
+        if not self.api:
+            return None
+        try:
+            return self._run_sync(self._renewal_problems_async(expected))
+        except Exception as e:
+            logger.warning(f"renewal_problems: panel read failed: {e}")
+            return None
+
+    async def _renewal_problems_async(self, expected: Dict[str, dict]
+                                      ) -> Optional[Dict[str, str]]:
+        primary = await self._resolve_inbound_id_async()
+        # The list leaves out the Reality inbound (see
+        # _resolve_inbound_id_async); its flows come from its own read.
+        inbounds = await self.api.get_inbounds()
+        reality = await self.api.get_inbound(primary)
+        if not inbounds or reality is None:
+            return None
+        rows = {}
+        for inbound in inbounds:
+            for row in inbound.get('clientStats') or []:
+                if row.get('email'):
+                    rows[row['email']] = row
+        raw = reality.get('settings')
+        try:
+            settings = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        except (ValueError, TypeError):
+            return None
+        flows = {c.get('email'): c.get('flow')
+                 for c in settings.get('clients', [])}
+        problems = {}
+        for email, want in expected.items():
+            why = self._renewal_problem(rows.get(email), want or {})
+            if why is None and email in flows and not flows[email]:
+                why = 'no flow on the Reality inbound'
+            if why:
+                problems[email] = why
+        return problems
+
+    @staticmethod
+    def _renewal_problem(row: Optional[dict], want: dict) -> Optional[str]:
+        if row is None:
+            return 'no traffic row'
+        if not row.get('enable'):
+            return 'disabled'
+        total = int(row.get('total') or 0)
+        used = int(row.get('up') or 0) + int(row.get('down') or 0)
+        if total and used >= total:
+            return 'at its quota'
+        if 'total' in want and total != int(want['total']):
+            return f"quota {total} instead of {int(want['total'])}"
+        if 'expiry' in want and int(row.get('expiryTime') or 0) != int(want['expiry']):
+            return 'another expiry'
+        return None
 
     async def _api_add_client_async(self, client: dict, inbound_id: int = None) -> bool:
         iid = await self._resolve_inbound_id_async(inbound_id)

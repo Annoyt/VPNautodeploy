@@ -23,6 +23,14 @@ def _fresh_lockdown_front_cache():
 
 
 @pytest.fixture(autouse=True)
+def _no_renew_settle(monkeypatch):
+    """The monthly renewal waits RENEW_SETTLE_S for the panel's traffic
+    job before it re-reads the clients; no test waits for a real panel."""
+    from bot.services.notifications import NotificationService
+    monkeypatch.setattr(NotificationService, 'RENEW_SETTLE_S', 0)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_hy2_auth_memory():
     """hy2 auth's remembered rows are process-wide
     (bot/services/hy2_auth_rows.py): a key one test let in must not be let

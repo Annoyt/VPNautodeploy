@@ -1,0 +1,39 @@
+# §73. The monthly renewal: counters first, a re-read after it, quota alerts that wait (2026-12-01)
+
+- **What happened on 2026-12-01.**
+  - The demo pass (`_reset_demo_quota_sync` → `XUIService.renew_client_sync`) wrote each client's new quota, expiry and `enable: true`, then reset its counters.
+  - A user who had spent November's 5 GB stood enabled with November's counters between those two calls. The panel restarted Xray twice in that gap (00:03:40 and 00:03:44 UTC), which stretched it to 7.4 s.
+  - At 00:03:43 the panel's traffic job turned the client off. It also rewrote the client without its flow on the Reality inbound. The reset at 00:03:47 zeroed the counters and did not turn the client back on: the client record and its traffic row both stayed `enable: false`.
+  - The job counted the user renewed («renewed 79/79») and sent «трафик обновлён». The user was cut off from 00:03 to 11:21 UTC. The deploy's panel audit (`verify_panel_client_fields.py`) found the missing flow at 05:56.
+  - Three demo users had spent November's quota; one of them was hit.
+  - The 10-minute traffic mirror ran at 00:02:33, in the middle of the renewal. Its quota alerts read November's counters under December's dedup key and told the same three users «Месячный трафик исчерпан» (`quota100:2026-12`). Left in place, those marks would have blocked the real December alert.
+  - The demo expiry was «now + 30 days» (since a4cab8a, 2026-07-03). A renewal on the 1st of a 31-day month ran out on the 31st, a day before the next renewal: 86 clients were due to expire on 2026-12-31 around 00:01–00:04 UTC.
+- **Now.**
+  - **Counters first, the write last.**
+    - `_renew_client_async` reads the client, resets its counters, then writes the whole record (`_update_client_fields_async(..., zero_traffic=True)`). Nothing in the write is over the quota, and the write, flow included, is the last thing the bot does to the client.
+    - The paid pass does the same: `reset_client_traffic_sync`, then `sync_client_settings_sync(enable)`.
+    - A refused reset writes nothing.
+  - **A re-read after each pass** (`_recheck_renewed_sync`).
+    - It waits `RENEW_SETTLE_S` (20 s; the panel's traffic job runs every ~10 s). Then `XUIService.renewal_problems_sync` reads the panel once: the traffic rows from `inbounds/list`, the Reality inbound on its own (the list leaves it out).
+    - A client is wrong when its traffic row is missing, disabled or at its quota, when it holds another quota or expiry than the demo pass wrote, or when it is on Reality without a flow.
+    - Wrong clients are renewed again, up to `RENEW_RECHECKS` (2) times.
+    - A client still wrong gets no «трафик обновлён» and keeps its bot.db counters.
+    - The admins get one message per pass in TOPIC_AI, with chat ids and reasons. It lists the clients still wrong and the ones whose renewal the panel refused. The super-admin's PM is only the fallback.
+    - A panel that cannot be read holds nobody back, as before the check.
+  - **Demo expiry `DEMO_RENEW_DAYS` = 35.** It outlasts a 31-day month and the job's run. The first grant still uses `DEMO_DAYS` (30): a key granted on the 1st of a 31-day month, after the renewal, still expires on the 31st.
+  - **Quota alerts wait for the month's renewal.**
+    - The renewal records its month in `app_settings.quota_reset_month` once it went through: it renewed someone, or there were no demo users.
+    - In the first `QUOTA_ALERT_HOLD_H` (6) hours of a month, alerts go out only once that month is recorded.
+    - After that they go out as before. A run that failed, or never ran, costs alerts at most six hours.
+- **In the log.** «paid quota reset: 9/10» counts lapsed payers in the total: the pass skips them on purpose.
+- **Not covered.**
+  - A run missed because the bot was down at 00:00 on the 1st is still not repeated: the scheduler keeps its jobs in memory. The demo clients then expire around the 5th.
+  - The panel dropping the flow when it turns a client off is the fork's own behaviour. The bot only no longer leaves it a reason to.
+- **Prod, 2026-12-01 (with the owner's OK).**
+  - The client was turned back on through the bot's update path (all four inbounds and the traffic row), then Xray was restarted through the panel at 11:21 UTC. The panel's database was backed up first, to `/opt/backups/x-ui-pre-enable-20261201-112119/` on exit.
+  - The three `quota100:2026-12` rows of 00:02:33 were deleted from `notification_log`. bot.db was backed up first, to `/opt/backups/bot.db.pre-quota-marks-20261201-112318` on entry.
+- **Diagram:** `docs/flows/10-traffic-accounting.md`, steps A21 (the hold) and B5, B16, B22–B26 (the order, the re-read, the month record).
+- **Tests.**
+  - `tests/integration/test_monthly_renew_race.py`: a fake panel whose traffic job runs after every call the bot makes. Seven mutants were killed by text replacement, the old order among them.
+  - `tests/unit/test_xui_api_mode.py` and `tests/unit/test_notifications_helpers.py`.
+  - `TestMonthlyQuotaResetRoundTripsFlow` now runs the demo pass too. Its users table lacked `limit_ip`, so the pass used to stop at its first query.

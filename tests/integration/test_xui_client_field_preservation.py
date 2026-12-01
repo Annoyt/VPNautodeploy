@@ -295,10 +295,14 @@ class TestMonthlyQuotaResetRoundTripsFlow:
     def _bot_db(self, tmp_path, rows):
         db_path = str(tmp_path / 'bot.db')
         conn = sqlite3.connect(db_path)
+        # limit_ip and quota_gb: the demo pass reads and writes them.
+        # Without them it stopped at its first query and only the paid
+        # pass ran here (until 2026-12-01).
         conn.execute(
             'CREATE TABLE users (chat_id TEXT, email TEXT, uuid TEXT, '
             'status TEXT, subscription_expiry TEXT, traffic_up REAL, '
-            'traffic_down REAL, last_traffic_update TEXT)'
+            'traffic_down REAL, last_traffic_update TEXT, '
+            'limit_ip INTEGER, quota_gb REAL)'
         )
         conn.executemany(
             'INSERT INTO users (chat_id, email, uuid, status, '
@@ -355,3 +359,6 @@ class TestMonthlyQuotaResetRoundTripsFlow:
         flowless = [c['email'] for c in panel.inbounds[REALITY_ID]
                     if not c.get('flow')]
         assert flowless == []
+        assert sorted(email for email, _b, _ids in panel.update_calls) == \
+            sorted(e for e, _u in users), 'the demo pass must have written'
+        assert sorted(panel.reset_calls) == sorted(e for e, _u in users)
