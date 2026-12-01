@@ -1,0 +1,31 @@
+# §76. The admin's side of requests: each button and command does what it says (2026-12-01)
+
+- **Found** while the processes were drawn (`docs/flows`, PR #98), checked in the code on 2026-12-01:
+  - «❌ Reject» saved the row it had read before the transition, so the status went back to pending_demo. The user was told «Заявка отклонена», and the request stayed in /pending and in the hourly digest. The dashboard's reject had the same bug, fixed on 2026-08-30 (§27).
+  - /reject passed the language code where the reason goes: «Причина: ru», always in Russian. It revoked the key of any user it was given, a payer's too, while the status stayed: only pending_demo may move to rejected. The rejection was not counted.
+  - /approve: for new, rejected, banned and paid the state machine refused the move without a word. The admin still read «одобрен и активирован», the user «✅ Ваша заявка одобрена!» and the device row, and the key was then refused. A payer with an open ticket (support_topic) was moved to demo.
+  - «🔄 Reset Approval» is drawn only on the rejected card (TOPIC_REJECTED), and it used `transition(new)`, which STATE_TRANSITIONS allows only from banned. Every press answered «Cannot reset … from rejected». From banned the move went through, then `_clear_user_data` saved the old row: the user stayed banned, though told «одобрение сброшено».
+  - «✅ Выдать» on a key request by mail ran `_provision_email_user(addr, 5, 30, status='demo')` for every address, a known one too. A payer whose `contact_email` it is (/addmail's `ext_` users, Telegram users after /setemail) became a demo user: 5 GB, no paid-until date, the panel key rewritten. The card had said «просто перешлёт ключ заново».
+  - The dashboard's ⭐ grant told the user «все протоколы (включая Hysteria2 Turbo)». Turbo has been off since 2026-09-21.
+- **Now.**
+  - /approve and /reject act where the buttons act. /approve moves pending_demo → platform_select, and platform_select → demo as before; /reject takes only pending_demo. For any other status nothing moves and the user hears nothing. The admin reads the status: «ℹ️ … уже одобрен (статус X)», or «❌ … не одобрен / не отклонён: статус X, заявки на рассмотрении нет», with «Закрыть доступ — /ban» for an approved user.
+  - The three reject paths (button, /reject, dashboard) send one reason, `admin_notifications.reject_reason(user)`, in the user's language: «Отсутствует username в Telegram» / «Заявка отклонена», «No Telegram username» / «Request declined». /reject counts the rejection, as the button and the dashboard do.
+  - «❌ Reject» counts on the row as `transition()` left it. /reject moves first, then revokes the key and counts on the re-read row: a move that fails changes nothing.
+  - «🔄 Reset Approval» resets rejected and banned users with `set_state(new)`, as /reset and the dashboard's reset do. The status moves first, then the key and the device are cleared on the re-read row; a move that fails changes nothing. Any other status is refused: an old card pressed after the user was approved, or paid, must not wipe a working key.
+  - «✅ Выдать» asks `mail_intake.address_owner` whose the address is: `contact_email` with case and spaces aside, a key holder first, a payer before a demo user, and whether a key holder's paid-until date has passed (the payer rule of §44, `ru_exit.is_eligible`). The card says what the button will do, and the button reads the same answer:
+    - a key holder (demo, paid or support_topic with a uuid) gets their own key by mail, and nothing else changes. A key the panel lost comes back as «🔑 Мой ключ» brings it back (§44): the same uuid, the user's own tier;
+    - a lapsed payer gets nothing: «Продлить — /expire»;
+    - a payer without a key gets nothing: «Ключ — /addmail»;
+    - anyone else gets a demo key, as before. A known address goes to the user the card named (`_provision_email_user(..., chat_id=…)`), not to a second `ext_` user when the stored address differs in case or spaces.
+
+    A re-sent key's letter is in the user's language, the iPhone letter for an iPhone user.
+  - The grant text names no Turbo.
+- **Not changed.**
+  - «🔒 Закрыть» and «🚫 Бан» under a ticket accept only `SUPER_ADMIN_ID`, while the forum's chat admins answer tickets (`ForumHandler._is_forum_admin`). Whether they get the buttons is the owner's call, asked on 2026-12-01.
+  - /addmail still finds an address by exact match: `/addmail Ivan@Mail.ru` for a user stored as ivan@mail.ru makes a second `ext_` user.
+  - The dashboard's reject and approve take a user who is already in the target status: the state machine lets a status move to itself. A second reject of a rejected user counts the rejection again and writes to the user again. The dashboard draws no reject button on rejected rows, so it takes a double submit or a stale row. It does offer reject on platform_select rows, which always answers 400.
+- **Diagrams**, redrawn in the same PR: `docs/flows/05-request-handling-admin.md` A14, A15, A17, B4–B10, B15–B19 and the new B24–B25 (/reject on a status with no request); `12-email-channels.md` B17, C9, C14, C15, C18, C19 and the new C25–C28 (whose the address is, the re-send, nothing for a payer without a key or a lapsed one); `09-payments.md` C15 (the grant text). `01-status-lifecycle.md` T13 already said the button resets with `set_state`: now it does.
+- **Tests.**
+  - `tests/integration/test_admin_request_handlers.py`: real sqlite, the relational panel (§44) with a remove. Run against the code before this change, 28 of its 35 tests fail. The other seven guard what must not change: a pending request is still approved, an old reset card or a failed reset leaves the user alone, a stranger's letter still gets a demo key, the dashboard's reject still takes the key.
+  - 15 mutants put the old behaviour back by text replacement, the old orders among them; 14 were killed. The survivor is equivalent: the reset's fallback for a row that vanished also writes the status new. Saving the row read before the move, the real stale save, is killed.
+  - The unit tests that pinned the old behaviour (/reject on a demo user, `notify_rejected(chat_id, lang)`, /approve moving a new user to demo) were changed with the handlers.

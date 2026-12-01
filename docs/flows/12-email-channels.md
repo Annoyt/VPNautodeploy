@@ -149,6 +149,10 @@ flowchart TD
     C22["Telegram: сообщение пользователю"]
     C23["Обратный SOS для ext_"]
     C24["Почтовый релей"]
+    C25{"Адрес у владельца ключа или платного?"}
+    C26{"Платная подписка закончилась?"}
+    C27["Свой ключ юзера, тариф не трогается"]
+    C28["На карточке — почему, письма нет"]
 
     C1 --> C2
     C2 --> C3
@@ -163,7 +167,14 @@ flowchart TD
     C9 --> C10
     C10 -->|нет| C11
     C10 -->|«❌ Отклонить»| C12
-    C10 -->|«✅ Выдать»| C14
+    C10 -->|«✅ Выдать»| C25
+    C25 -->|владелец ключа| C26
+    C25 -->|платный без ключа| C28
+    C25 -->|нет| C14
+    C26 -->|нет| C27
+    C26 -->|да| C28
+    C27 --> C18
+    C27 -->|не вышло| C28
     C13 --> C14
     C14 -->|да| C15
     C14 -->|нет| C16
@@ -228,7 +239,7 @@ flowchart TD
 | B14 | «⚠️ Не удалось собрать ссылку — напишите в поддержку.». | `bot/handlers/callbacks/user.py` · `EmailKeyHandler.send_letter` |
 | B15 | Письмо уходит из отдельного потока; вариант выбирается по устройству пользователя. | `bot/services/email_service.py` · `EmailService.send_key`; `bot/services/email_service.py` · `_key_email` |
 | B16 | Для iPhone: ключ — ссылка с `?format=clash`, Clash Mi из App Store и шаги импорта. | `bot/services/email_service.py` · `_key_email` |
-| B17 | Для остальных: тот же ключ с `?format=clash`; Android — страница `/app/<token>` (NekoVPN добавит ключ сам), компьютер — FlClash, iPhone — Clash Mi. Письма после «✅ Выдать» и `/addmail` всегда такие и по-русски. | `bot/services/email_service.py` · `_key_email` |
+| B17 | Для остальных: тот же ключ с `?format=clash`; Android — страница `/app/<token>` (NekoVPN добавит ключ сам), компьютер — FlClash, iPhone — Clash Mi. Письма новому демо-юзеру после «✅ Выдать» и после `/addmail` всегда такие и по-русски; свой ключ, пересланный «✅ Выдать» (C27), — на языке юзера и под его устройство. | `bot/services/email_service.py` · `_key_email` |
 | B18 | Почтовый релей: порт 465 — TLS, иначе STARTTLS, вход по `SMTP_USER`, таймаут 20 с. | `bot/services/email_service.py` · `EmailService._send` |
 | B19 | Релей принял письмо. | `bot/services/email_service.py` · `EmailService._send`; `bot/handlers/callbacks/user.py` · `EmailKeyHandler.send_letter` |
 | B20 | «✉️ Ключ отправлен на адрес. Если письма нет — загляни в «Спам».». | `bot/handlers/callbacks/user.py` · `EmailKeyHandler.send_letter` |
@@ -241,22 +252,26 @@ flowchart TD
 | C6 | Отправитель — `contact_email` владельца ключа (demo, paid или support_topic с uuid), и в теме или в тексте без цитат есть sos, help, «не работает», «не подключается». | `bot/services/mail_intake.py` · `MailIntakeService._handle_sos_letter`; `bot/services/mail_intake.py` · `MailIntakeService._sos_user`; `bot/services/sos.py` · `match_sos_keywords` |
 | C7 | Ответ с аварийной подпиской в ту же переписку (не чаще раза в час на адрес), строка `email_requests` со статусом `sos`, отчёт в топик, как у /sos. | `bot/services/sos.py` · `SosService.handle_mail_sos`; `bot/services/sos.py` · `mail_sos_letter` |
 | C8 | Тот же Message-ID уже был, или у адреса уже есть открытая заявка: второй карточки нет. | `bot/services/mail_intake.py` · `MailIntakeService._process_message` |
-| C9 | Строка `email_requests` (pending) и карточка «📨 Заявка на ключ с почты» в топик заявок (без форума — в личку): «От», «Тема» и либо «Выдать = демо N ГБ/мес письмом», либо «⚠️ Уже есть юзер со статусом … — «Выдать» просто перешлёт ключ заново». Кнопки «✅ Выдать» (`mailreq:ok:<id>`) · «❌ Отклонить» (`mailreq:no:<id>`). | `bot/services/mail_intake.py` · `MailIntakeService._process_message`; `bot/services/mail_intake.py` · `MailIntakeService._notify_admin` |
+| C9 | Строка `email_requests` (pending) и карточка «📨 Заявка на ключ с почты» в топик заявок (без форума — в личку): «От», «Тема» и что сделает «Выдать» (по C25 и C26). Адрес ничей — ««Выдать» = демо N ГБ/мес письмом.»; владелец ключа — «⚠️ Уже есть юзер со статусом … — «Выдать» перешлёт его ключ заново, тариф не изменится.»; у него кончилась платная подписка — «⚠️ Уже есть юзер со статусом …: платная подписка закончилась, ключ выключен — «Выдать» ничего не перешлёт. Продлить — /expire.»; платный без ключа — «… ключа нет — демо платному «Выдать» не даст. Ключ — /addmail.»; другой известный — «… ключа нет — «Выдать» = демо N ГБ/мес письмом.». Кнопки «✅ Выдать» (`mailreq:ok:<id>`) · «❌ Отклонить» (`mailreq:no:<id>`). | `bot/services/mail_intake.py` · `MailIntakeService._process_message`; `bot/services/mail_intake.py` · `MailIntakeService._notify_admin`; `bot/services/mail_intake.py` · `address_owner` |
 | C10 | Только админ. Заявка должна быть pending; ей ставится approved или rejected, кто и когда решил. | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle` |
 | C11 | Всплывающее «Уже обработано: статус» (или «Заявка не найдена»). Но на нажатие уже ответил пустым ответом CallbackHandler, а Telegram принимает один ответ на нажатие, так что надпись, вероятно, не видна. | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle`; `bot/handlers/callbacks/handler.py` · `CallbackHandler.handle` |
 | C12 | К карточке дописывается «❌ Отклонена.»; автору письма ничего не уходит. | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle` |
 | C13 | `/addmail адрес [ГБ] [дней]` (то же `/mailkey`): платный доступ, по умолчанию 100 ГБ на 30 дней; сначала проверяется, что почта настроена. Адрес берётся как написан. | `bot/handlers/admin/ops.py` · `AdminOpsMixin.add_mail_user`; `bot/handlers/admin/ops.py` · `AdminOpsMixin.MAIL_DEFAULT_GB` |
-| C14 | Ищется строка, у которой `contact_email` точно равен адресу. | `bot/handlers/admin/ops.py` · `AdminOpsMixin._provision_email_user` |
-| C15 | Тот же пользователь и uuid (установленные приложения работают), но тариф перезаписывается: «✅ Выдать» делает его демо (5 ГБ по умолчанию, без срока оплаты, на панели 30 дней), даже если он платил или это Telegram-пользователь, связанный с почтой; `/addmail` — платным на N дней. | `bot/handlers/admin/ops.py` · `AdminOpsMixin._provision_email_user` |
+| C14 | «✅ Выдать» берёт юзера, которого нашёл C25, если нашёл; `/addmail` ищет строку, у которой `contact_email` точно равен адресу. | `bot/handlers/admin/ops.py` · `AdminOpsMixin._provision_email_user`; `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle` |
+| C15 | Тот же пользователь, тариф перезаписывается: «✅ Выдать» (сюда — только адрес без ключа и не платного, C25; это юзер, которого назвала карточка) делает его демо (5 ГБ по умолчанию, без срока оплаты, на панели 30 дней); `/addmail` — платным на N дней. uuid сохраняется, если был. До 01.12 (§76) «✅ Выдать» так переписывал любой известный адрес: платный и владелец ключа становились демо. | `bot/handlers/admin/ops.py` · `AdminOpsMixin._provision_email_user` |
 | C16 | Новый пользователь `ext_<crc32 адреса>` с новым ключом: статус demo («✅ Выдать») или paid (`/addmail`), устройство android, лимит адресов 2 или 5. | `bot/handlers/admin/ops.py` · `AdminOpsMixin._provision_email_user`; `bot/services/billing.py` · `demo_limit_ip`; `bot/services/billing.py` · `paid_limit_ip` |
 | C17 | Клиент заводится или обновляется на панели. Ошибка — «❌ Ошибка выдачи: …» на карточке или «❌ Не удалось создать ключ: …» в ответ на `/addmail`. | `bot/services/xui_service.py` · `XUIService.sync_user`; `bot/handlers/admin/ops.py` · `AdminOpsMixin._provision_email_user` |
-| C18 | Письмо с ключом (часть 2, общий вариант B17) из отдельного потока. | `bot/services/email_service.py` · `EmailService.send_key` |
-| C19 | На карточке «✅ Выдана: демо-ключ (N ГБ/мес) отправлен письмом.» или «⚠️ Ключ создан, но письмо не ушло — … можно повторить /addmail» (а `/addmail` по умолчанию выдаст платные 100 ГБ); без настроенной почты — «⚠️ Ключ создан, но SMTP не настроен». На `/addmail` — «✉️ Готово…» или «⚠️ … письмо не отправилось». Аудит `mailreq_approve` или `cmd_addmail`. | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle`; `bot/handlers/admin/ops.py` · `AdminOpsMixin.add_mail_user` |
+| C18 | Письмо с ключом (часть 2) из отдельного потока: новому демо-юзеру и по `/addmail` — общий вариант (B17) по-русски; свой ключ (C27) — на языке юзера, для iPhone — вариант Clash Mi (B16). | `bot/services/email_service.py` · `EmailService.send_key` |
+| C19 | На карточке «✅ Выдана: демо-ключ (N ГБ/мес) отправлен письмом.» или «✅ Переслан: свой ключ юзера (статус) отправлен письмом заново, тариф не менялся.»; не ушло письмо — «⚠️ Ключ есть, но письмо не ушло — проверь SMTP, можно повторить /addmail.» (а `/addmail` по умолчанию выдаст платные 100 ГБ); без настроенной почты — «⚠️ Ключ есть, но SMTP не настроен — письмо не отправлено.»; новому демо-юзеру не собралась ссылка — «❌ Ключ создан, но ссылка не собралась (проверь SUB_PUBLIC_URL / WEBAPP_URL).». На `/addmail` — «✉️ Готово…» или «⚠️ … письмо не отправилось». Аудит `mailreq_approve` (`demo NGB` или `resend <статус>`) или `cmd_addmail`. | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle`; `bot/handlers/admin/ops.py` · `AdminOpsMixin.add_mail_user` |
 | C20 | Уведомления по расписанию и с дашборда: месячное обновление демо- и платного трафика, 80 % и 100 % квоты, «⭐ Вам выдан полный доступ!». | `bot/services/notifications.py` · `NotificationService._reset_demo_quota_sync`; `bot/services/notifications.py` · `NotificationService._reset_paid_quota_sync`; `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts`; `bot/core/web_server.py` · `WebAppServer._execute_action_side_effects` |
 | C21 | Канал выбирается по chat_id. | `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
 | C22 | Пользователь Telegram получает сообщение. | `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
 | C23 | Обратный SOS, когда протокол перестал работать в сети пользователя: получатель `ext_` достижим, только если есть `contact_email` и настроен релей. | `bot/services/reverse_sos.py` · `start`; `bot/services/reverse_sos.py` · `mail_letter` |
 | C24 | Письмо на `contact_email` через почтовый релей; без релея или адреса уведомление пропадает молча. | `bot/services/email_service.py` · `EmailService.send_notice`; `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
+| C25 | Чей адрес: `contact_email` без учёта регистра и пробелов; первым — владелец ключа (demo, paid или support_topic с uuid), платный — раньше демо. Карточка (C9) спрашивает то же самое. | `bot/services/mail_intake.py` · `address_owner`; `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle` |
+| C26 | Платная подписка закончилась (paid после даты или тикет с прошедшей датой): ключ включит только оплата. | `bot/services/billing.py` · `tier_client_values`; `bot/handlers/callbacks/admin.py` · `MailRequestHandler._own_key_url` |
+| C27 | Свой ключ юзера; статус, квота и даты не трогаются. Ключ, который панель держит, остаётся как есть; потерянный возвращается под тем же uuid с тарифом юзера, как по «🔑 Мой ключ» (§44). | `bot/handlers/callbacks/admin.py` · `MailRequestHandler._own_key_url`; `bot/services/billing.py` · `readd_client`; `bot/services/subscription.py` · `SubscriptionService.build_subscription_url` |
+| C28 | Ничего не выдаётся, письма нет, на карточке — почему: «⚠️ Не выдана: адрес платного юзера (статус) без ключа, демо платному не выдаю. Ключ — /addmail.» или «⚠️ Не переслан: платная подписка закончилась, ключ выключен. Продлить — /expire.». Не вышло с C27: потерянный ключ не вернулся на панель — «❌ Ключ не вернулся на панель — письмо не отправлено. Проверь панель.»; юзер исчез между проверкой и выдачей — «❌ Юзер не найден — письмо не отправлено.»; не собралась ссылка — «❌ Ключ есть, но ссылка не собралась (проверь SUB_PUBLIC_URL / WEBAPP_URL).». | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle`; `bot/handlers/callbacks/admin.py` · `MailRequestHandler._own_key_url` |
 
 ## Как проверено
 
@@ -316,22 +331,26 @@ flowchart TD
 | C6 | `tests/integration/test_sos_mail.py::TestSosLetter::test_trigger_in_subject_or_body`; `tests/integration/test_sos_mail.py::TestOldPathUnchanged`; `tests/integration/test_sos_mail.py::TestKeywordsAndQuotes` |
 | C7 | `tests/integration/test_sos_mail.py::TestSosLetter::test_key_holder_with_trigger_word_gets_the_emergency_links`; `tests/integration/test_sos_mail.py::TestSosLetter::test_once_an_hour_per_address` |
 | C8 | `tests/unit/test_mail_intake.py::TestMailIntake::test_duplicate_message_id_and_open_request_skipped`; `tests/integration/test_sos_mail.py::TestSosLetter::test_pending_key_request_does_not_swallow_an_sos` |
-| C9 | `tests/unit/test_mail_intake.py::TestMailIntake::test_new_mail_becomes_request_card`; `tests/unit/test_mail_intake.py::TestMailIntake::test_known_user_flagged_on_card`; `tests/unit/test_mail_intake.py::TestMailIntake::test_pm_fallback_without_forum` |
+| C9 | `tests/unit/test_mail_intake.py::TestMailIntake::test_new_mail_becomes_request_card`; `tests/unit/test_mail_intake.py::TestMailIntake::test_known_user_flagged_on_card`; `tests/unit/test_mail_intake.py::TestMailIntake::test_pm_fallback_without_forum`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_the_card_says_what_the_button_does` |
 | C10 | `tests/unit/test_mail_intake.py::TestMailRequestCallback` |
 | C11 | `tests/unit/test_mail_intake.py::TestMailRequestCallback::test_already_processed_answered_without_side_effects` |
 | C12 | `tests/unit/test_mail_intake.py::TestMailRequestCallback::test_reject_marks_and_does_not_provision` |
 | C13 | `tests/unit/test_admin_ops.py::TestAddMailUser` |
-| C14 | `tests/integration/test_limit_ip.py::TestAddmail::test_a_reissue_keeps_a_raised_limit` |
-| C15 | `tests/integration/test_limit_ip.py::TestAddmail::test_a_reissue_keeps_a_raised_limit` |
-| C16 | `tests/integration/test_limit_ip.py::TestAddmail::test_a_paid_mail_user_gets_five`; `tests/integration/test_limit_ip.py::TestAddmail::test_a_demo_mail_user_gets_two` |
+| C14 | `tests/integration/test_limit_ip.py::TestAddmail::test_a_reissue_keeps_a_raised_limit`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_known_address_without_a_key_gets_demo_on_that_account` |
+| C15 | `tests/integration/test_limit_ip.py::TestAddmail::test_a_reissue_keeps_a_raised_limit`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_known_address_without_a_key_gets_demo_on_that_account` |
+| C16 | `tests/integration/test_limit_ip.py::TestAddmail::test_a_paid_mail_user_gets_five`; `tests/integration/test_limit_ip.py::TestAddmail::test_a_demo_mail_user_gets_two`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_stranger_still_gets_a_demo_key` |
 | C17 | `tests/integration/test_limit_ip.py::TestAddmail`; `tests/unit/test_admin_ops.py::TestAddMailUser::test_provision_failure_reported` |
 | C18 | `tests/unit/test_mail_intake.py::TestMailRequestCallback::test_approve_provisions_demo_and_mails_key`; `tests/unit/test_admin_ops.py::TestAddMailUser::test_provisions_and_sends` |
-| C19 | — |
+| C19 | `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_payer_gets_their_own_key_again`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_stranger_still_gets_a_demo_key`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_letter_that_did_not_go_says_so` |
 | C20 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts`; `tests/unit/test_notifications_helpers.py::TestResetPaidQuota`; `tests/integration/test_demo_tiers.py::TestMonthlyReset` |
 | C21 | — |
 | C22 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_warns_at_80_percent`; `tests/integration/test_demo_tiers.py::TestMonthlyReset::test_each_key_gets_its_allowance` |
 | C23 | `tests/integration/test_client_dark.py::TestReverseSos::test_ext_users_get_a_letter`; `tests/integration/test_client_dark.py::TestReverseSos::test_without_a_mailer_ext_users_are_unreachable` |
 | C24 | `tests/integration/test_client_dark.py::TestReverseSos::test_ext_users_get_a_letter`; `tests/integration/test_sos_mail.py::TestSosLetter::test_key_holder_with_trigger_word_gets_the_emergency_links` |
+| C25 | `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_the_card_says_what_the_button_does`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_payer_gets_their_own_key_again` |
+| C26 | `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_lapsed_payer_gets_nothing`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_the_card_says_what_the_button_does` |
+| C27 | `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_payer_gets_their_own_key_again`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_lost_payer_key_comes_back_with_the_paid_tier` |
+| C28 | `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_payer_without_a_key_is_not_made_demo`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_lapsed_payer_gets_nothing` |
 
 ## Пробелы в тестах
 
@@ -341,6 +360,5 @@ flowchart TD
 - B13, B14 — нет ссылки подписки: не проверено.
 - B21 — неудачная отправка письма с ключом (ответ и снятие десятиминутного ограничения) не проверена.
 - C11 — тест вызывает обработчик напрямую и не видит, что на нажатие уже ответил CallbackHandler.
-- C15 — что «✅ Выдать» по адресу платного пользователя делает его демо, не проверено; тесты проверяют только повторную выдачу `/addmail` с тем же лимитом адресов.
-- C19 — тексты итога на карточке и в ответе на `/addmail` не проверены (тесты смотрят только вызов `send_key`).
+- C19, C28 — ответ на `/addmail` (тесты смотрят только вызов `send_key`), «ссылка не собралась» и «Юзер не найден» не проверены.
 - C21, C24 — письмо `ext_`-пользователю из `_deliver_user_notice` не проверено: тесты уведомлений идут только по Telegram.
