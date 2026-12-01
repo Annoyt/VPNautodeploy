@@ -606,18 +606,25 @@ class ResetApprovalHandler(BaseCallbackHandler):
 
 
 class CloseTicketHandler(BaseCallbackHandler):
-    """Handle close ticket callback."""
-    
+    """«🔒 Закрыть» under a ticket's first post.
+
+    Any forum admin may press it (the owner, 2026-12-01; §76), as any of
+    them may answer the ticket (``ForumHandler._is_forum_admin``): the
+    super admin, or an administrator of the forum group by getChatMember.
+    The group asked is always the forum group, wherever the button was
+    pressed, so a copy of the post in another chat closes nothing.
+    «🚫 Бан» stays with the super admin (``BanFromTicketHandler``).
+    """
+
     CALLBACK_PATTERN = 'close_ticket:'
-    
+
     def can_handle(self, callback_data: str) -> bool:
         return callback_data.startswith(self.CALLBACK_PATTERN)
-    
+
     def handle(self, update: dict, chat_id: str, user_id: str, **kwargs) -> None:
         """Process ticket closure."""
-        try:
-            self.validator.validate_admin(user_id)
-        except PermissionDeniedError:
+        forum_group = str(self.config.FORUM_GROUP_ID or '') or None
+        if not self._is_admin(str(user_id), forum_group):
             self.bot.send_message(chat_id=user_id, text="❌ No permission.")
             return
         

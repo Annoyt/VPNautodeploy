@@ -18,6 +18,10 @@ What the admin presses or types, and the row a user is left with:
   demo key: status, quota and paid-until date gone. The card had
   promised «перешлёт ключ заново».
 - The dashboard's ⭐ grant promised Hysteria2 Turbo, off since 2026-09-21.
+- «🔒 Закрыть» under a ticket took only the super admin, while the forum's
+  chat admins answer tickets; /close in the topic took anyone in the group.
+  The owner, 2026-12-01: both for the forum's admins, «🚫 Бан» stays with
+  the super admin.
 
 Real sqlite (users, email_requests); the exit panel is the relational
 fake (``relational_panel.Panel``), with a remove for the key revocation.
@@ -37,8 +41,10 @@ from bot.core.database import Database
 from bot.core.web_server import WebAppServer
 from bot.handlers.admin.users import AdminUsersMixin
 from bot.handlers.callbacks.admin import (
-    MailRequestHandler, RejectUserHandler, ResetApprovalHandler,
+    BanFromTicketHandler, CloseTicketHandler, MailRequestHandler,
+    RejectUserHandler, ResetApprovalHandler,
 )
+from bot.handlers.forum import ForumHandler
 from bot.models.user import User
 from bot.services.mail_intake import MailIntakeService
 from bot.services.subscription import SubscriptionService
@@ -564,3 +570,112 @@ class TestDashboard:
         assert resp.status == 200
         server.notification_service.notify_rejected.assert_called_once_with(
             CID, 'No Telegram username', 'en')
+
+
+# ------------------------------------------------- closing a support ticket
+
+TOPIC = 701
+HELPER = '4242'            # answers tickets: an administrator of the group
+MEMBER = '4343'            # in the group, not an administrator
+OTHER_GROUP = '-1009999'   # someone else's group, where HELPER2 is admin
+HELPER2 = '4444'
+
+
+def forum_config():
+    cfg = make_config(FORUM_ENABLED=True, TOPIC_SUPPORT=17)
+    cfg.is_admin = lambda uid: str(uid) == ADMIN
+    return cfg
+
+
+def forum_bot():
+    """Telegram as the forum group sees it: who administers which chat."""
+    bot = make_bot()
+    admins = {(GROUP, HELPER), (OTHER_GROUP, HELPER2)}
+    bot.get_chat_member.side_effect = lambda chat_id, user_id: {
+        'status': 'administrator' if (str(chat_id), str(user_id)) in admins
+        else 'member'}
+    return bot
+
+
+def open_ticket(db):
+    return seed(db, 'demo', key=True, support_topic_id=TOPIC)
+
+
+def press_close(bot, db, who, chat=GROUP):
+    CloseTicketHandler(bot, db, forum_config()).handle(
+        {'callback_query': {'id': 'cb', 'from': {'id': int(who)},
+                            'message': {'chat': {'id': int(chat)},
+                                        'message_thread_id': TOPIC}}},
+        chat, who, data=f'close_ticket:{TOPIC}')
+
+
+def close_command(bot, db, **sender):
+    message = {'message_id': 55, 'chat': {'id': int(GROUP), 'type': 'supergroup'},
+               'message_thread_id': TOPIC, 'is_topic_message': True,
+               'text': '/close', **sender}
+    ForumHandler(bot, db, forum_config()).handle({'message': message})
+
+
+CLOSED = '✅ Вопрос закрыт. Если появится новый — просто напиши сюда.'
+
+
+class TestTicketClose:
+
+    def test_a_chat_admin_closes_with_the_button(self, db):
+        open_ticket(db)
+        bot = forum_bot()
+        press_close(bot, db, HELPER)
+        assert db.get_user(CID).support_topic_id is None
+        assert said_to(bot, CID) == [CLOSED]
+        assert said_to(bot, HELPER) == []
+
+    def test_a_member_of_the_group_cannot(self, db):
+        open_ticket(db)
+        bot = forum_bot()
+        press_close(bot, db, MEMBER)
+        assert db.get_user(CID).support_topic_id == TOPIC
+        assert said_to(bot, MEMBER) == ['❌ No permission.']
+        assert said_to(bot, CID) == []
+
+    def test_an_admin_of_another_chat_cannot(self, db):
+        # a copy of the post in a group of their own: our group is asked
+        open_ticket(db)
+        bot = forum_bot()
+        press_close(bot, db, HELPER2, chat=OTHER_GROUP)
+        assert db.get_user(CID).support_topic_id == TOPIC
+        assert said_to(bot, HELPER2) == ['❌ No permission.']
+
+    def test_the_super_admin_closes_as_before(self, db):
+        open_ticket(db)
+        bot = forum_bot()
+        press_close(bot, db, ADMIN)
+        assert db.get_user(CID).support_topic_id is None
+
+    @pytest.mark.parametrize('sender', [
+        {'from': {'id': int(HELPER)}},
+        # «Remain Anonymous»: GroupAnonymousBot on behalf of the group itself
+        {'from': {'id': 1087968824}, 'sender_chat': {'id': int(GROUP)}},
+    ], ids=['chat-admin', 'anonymous-admin'])
+    def test_close_command_from_an_admin(self, db, sender):
+        open_ticket(db)
+        bot = forum_bot()
+        close_command(bot, db, **sender)
+        assert db.get_user(CID).support_topic_id is None
+        assert said_to(bot, CID) == [CLOSED]
+
+    def test_close_command_from_a_member_closes_nothing(self, db):
+        open_ticket(db)
+        bot = forum_bot()
+        close_command(bot, db, **{'from': {'id': int(MEMBER)}})
+        assert db.get_user(CID).support_topic_id == TOPIC
+        assert said_to(bot, CID) == []
+        assert said_to(bot, GROUP) == ['❌ Закрыть тикет могут только админы чата.']
+
+    def test_the_ban_stays_with_the_super_admin(self, db):
+        open_ticket(db)
+        bot = forum_bot()
+        BanFromTicketHandler(bot, db, forum_config()).handle(
+            {}, GROUP, HELPER, data=f'ban_from_ticket:{CID}:{TOPIC}')
+        row = db.get_user(CID)
+        assert (row.status, row.support_topic_id, row.uuid) == ('demo', TOPIC, UUID)
+        assert said_to(bot, HELPER) == ['❌ No permission.']

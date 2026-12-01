@@ -52,7 +52,9 @@ flowchart TD
 ```mermaid
 flowchart TD
     B1["Сообщение в теме форума"] --> B2{"Это /close?"}
-    B2 -->|да| B14
+    B2 -->|да| B26{"Пишет админ?"}
+    B26 -->|да| B14
+    B26 -->|нет| B27["«❌ Закрыть тикет могут только админы чата.»"]
     B2 -->|нет| B3["Запись в ticket_messages как admin"]
     B3 --> B4{"Пишет админ?"}
     B4 -->|нет| B5["Никуда не пересылается"]
@@ -63,8 +65,8 @@ flowchart TD
     B9 -->|нет| B5
     B9 -->|да| B10["Доставка, в теме «✅» или «⚠️»"]
     B11["Без форума: ответ на пересланное"] --> B12["«💬 Support Reply», «✅ Reply sent»"]
-    B13["«🔒 Закрыть» под первым постом"] -->|админ| B14{"Тема — текущий тикет пользователя?"}
-    B13 -->|"не админ"| B25["«❌ No permission.» в личку"]
+    B13["«🔒 Закрыть» под первым постом"] -->|"админ форума"| B14{"Тема — текущий тикет пользователя?"}
+    B13 -->|"не админ форума"| B25["«❌ No permission.» в личку"]
     B14 -->|нет| B15["Закрыть только эту тему"]
     B14 -->|да| B16["Лог и вложения в «Решённые»"]
     B16 --> B17["«✅ Вопрос закрыт»"]
@@ -72,8 +74,8 @@ flowchart TD
     B18 -->|"да: старая кнопка"| B20["Прежний статус, запись перечитана"]
     B18 -->|нет| B19["Тема «✅ …» закрыта, отвязана"]
     B20 --> B19
-    B21["«🚫 Бан» под первым постом"] -->|админ| B22["Ключ снят с панели"]
-    B21 -->|"не админ"| B25
+    B21["«🚫 Бан» под первым постом"] -->|SUPER_ADMIN_ID| B22["Ключ снят с панели"]
+    B21 -->|"другой, админ чата тоже"| B25
     B22 --> B23["Статус banned — из любого статуса"]
     B23 --> B24["«🚫 Аккаунт заблокирован», аудит"]
     B24 --> B14
@@ -128,7 +130,7 @@ flowchart TD
 | A27, A28 | Для `support:<id>` id должен совпасть с нажавшим (пустой id — свой чат); иначе «❌ You can only access your own support chat.» и «IDOR attempt» в журнале. | `bot/handlers/callbacks/user.py` · `SupportRequestHandler.handle` |
 | A29 | «💬 Просто напиши сюда свой вопрос — ответим в этом чате.»; статус не меняется (до 01.12 кнопка ставила `support_topic`). | `bot/handlers/callbacks/user.py` · `SupportRequestHandler._open_support_ticket` |
 | B1 | Сообщение в теме группы FORUM_GROUP_ID; обработчик есть только при FORUM_ENABLED. | `bot/handlers/forum.py` · `ForumHandler.can_handle`; `bot/handlers/forum.py` · `ForumHandler.handle` |
-| B2 | Первое слово /close — закрытие (B14). Кто пишет, не проверяется. | `bot/handlers/forum.py` · `ForumHandler.handle` |
+| B2 | Первое слово /close — закрытие, если пишет админ форума (B26). До 01.12 (§76) кто пишет, не проверялось: закрыть тикет мог любой участник группы. | `bot/handlers/forum.py` · `ForumHandler.handle` |
 | B3 | Любое сообщение темы пишется в `ticket_messages` с `sender_type` admin. | `bot/handlers/base.py` · `BaseHandler._log_ticket_message` |
 | B4 | Админ: SUPER_ADMIN_ID, анонимный админ группы (`sender_chat` — сама группа) или админ чата по getChatMember. | `bot/handlers/forum.py` · `ForumHandler._is_forum_admin` |
 | B5 | Ничего не отправляется. | `bot/handlers/forum.py` · `ForumHandler.handle` |
@@ -139,7 +141,7 @@ flowchart TD
 | B10 | Пользователю — «💬 Support Reply» без адреса; в теме — «✅ Доставлено пользователю <id> через бота», «⚠️ Не нашёл пользователя @… в базе бота» или «⚠️ Не доставлено…». | `bot/handlers/forum.py` · `ForumHandler._deliver_reply`; `bot/handlers/forum.py` · `ForumHandler._notify_topic` |
 | B11 | Без форума: админ в личке отвечает (reply) на пересланное ему сообщение; пользователь находится по карте сообщений. Срабатывает, только если у админа есть запись в users и сообщение не служебное (A2). | `bot/handlers/messages.py` · `MessageHandler.handle_admin_reply` |
 | B12 | Пользователю «💬 Support Reply:» и текст, админу «✅ Reply sent to user.»; не нашёлся — «❌ Could not find the original user…». Только текст: на фото пользователю уходит пустое «💬 Support Reply:», а админу — «✅ Reply sent to user.» | `bot/handlers/messages.py` · `MessageHandler.handle_admin_reply` |
-| B13 | Кнопка `close_ticket:<тема>`: нажать может только SUPER_ADMIN_ID — админ чата, который отвечает в темах (B4), получит «❌ No permission.»; /close в теме работает у любого (B2). | `bot/handlers/callbacks/admin.py` · `CloseTicketHandler.handle` |
+| B13 | Кнопка `close_ticket:<тема>`: нажать может админ форума — SUPER_ADMIN_ID или администратор группы FORUM_GROUP_ID по getChatMember, как у ответов (B4). Спрашивается всегда группа форума, где бы ни нажали кнопку: копия поста в чужом чате ничего не закроет. До 01.12 (§76) — только SUPER_ADMIN_ID (решение владельца 01.12: «Закрыть» — всем админам, «Бан» — только главному). | `bot/handlers/callbacks/admin.py` · `CloseTicketHandler.handle`; `bot/handlers/base.py` · `BaseHandler._is_admin` |
 | B14 | Пользователь ищется по `support_topic_id` = этой теме. Поэтому старую тему того, у кого уже новый тикет, не находит никто (B15), и ветка «у него сейчас другая тема» на базе репозитория не наступает. | `bot/handlers/forum.py` · `ForumHandler.handle_close_ticket` |
 | B15 | Нет пользователя — «❌ Не нашёл пользователя для этого топика…», тема закрывается. Ветка «⚠️ У <id> сейчас активный тикет в топике N» в коде есть, но поиск B14 до неё не доводит (её тест подменяет поиск). | `bot/handlers/forum.py` · `ForumHandler.handle_close_ticket` |
 | B16 | «🔒 Закрываю тикет…»; лог «📄 Ticket Log: #T<тема>» из `ticket_messages` (слова экранированы для HTML) — в TOPIC_SOLVED (нет его — в TOPIC_SUPPORT), вложения копируются туда же с подписью `#ticket_<тема>`. | `bot/handlers/forum.py` · `ForumHandler.handle_close_ticket` |
@@ -151,7 +153,9 @@ flowchart TD
 | B22 | Клиент удаляется из панели 3x-ui на exit и с резервной ноды DE, uuid и email в базе очищаются. | `bot/services/user_lifecycle.py` · `revoke_user_key` |
 | B23 | Переход в banned разрешён из любого статуса (с 01.12: написать в поддержку может и тот, кто не нажимал /start). | `bot/core/state_machine.py` · `StateMachine.transition`; `bot/config/constants.py` · `STATE_TRANSITIONS` |
 | B24 | Пользователю «🚫 Аккаунт заблокирован. Обратитесь к администратору.», в admin_actions — `webapp_ban_from_ticket`, в теме «🚫 <кто> забанен. Закрываю тикет.», дальше — закрытие (B14). | `bot/services/notifications.py` · `NotificationService.notify_banned`; `bot/handlers/callbacks/admin.py` · `BanFromTicketHandler.handle` |
-| B25 | Кнопку нажал не SUPER_ADMIN_ID (админ чата тоже): «❌ No permission.» ему в личку. | `bot/handlers/callbacks/admin.py` · `CloseTicketHandler.handle`; `bot/handlers/callbacks/admin.py` · `BanFromTicketHandler.handle` |
+| B25 | «🔒 Закрыть» нажал не админ форума или «🚫 Бан» — не SUPER_ADMIN_ID (админ чата тоже): «❌ No permission.» ему в личку. | `bot/handlers/callbacks/admin.py` · `CloseTicketHandler.handle`; `bot/handlers/callbacks/admin.py` · `BanFromTicketHandler.handle` |
+| B26 | Та же проверка, что у ответа (B4): SUPER_ADMIN_ID, анонимный админ группы (`sender_chat` — сама группа) или админ чата по getChatMember. | `bot/handlers/forum.py` · `ForumHandler._is_forum_admin` |
+| B27 | Тикет не закрывается, в той же теме «❌ Закрыть тикет могут только админы чата.»; сама команда в `ticket_messages` не пишется. | `bot/handlers/forum.py` · `ForumHandler.handle`; `bot/handlers/forum.py` · `ForumHandler._notify_topic` |
 | C1 | Статус `support_topic` остался у тех, кто открыл тикет старой кнопкой до 01.12; новых не бывает. Выйти по таблице переходов можно в demo, paid или banned. Пока он стоит, каскад протоколов в /sub платный для любого `support_topic` (и демо-пользователя), а плательщиком в меню и RU-зоне считается только тот, у кого есть дата оплаты или прежний статус paid. | `bot/config/constants.py` · `UserState`; `bot/config/constants.py` · `STATE_TRANSITIONS`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_cascade_order`; `bot/services/user_status.py` · `is_payer` |
 | C3 | Оплата во время тикета: `support_topic` → paid. Тема остаётся, сообщения идут в неё же (A15). | `bot/services/billing.py` · `grant_paid_access` |
 | C4 | Сообщение при `support_topic` без темы открывает новый тикет: A10 → A15 → A16. | `bot/handlers/messages.py` · `MessageHandler.handle_support_message` |
@@ -185,7 +189,7 @@ flowchart TD
 | A26–A28 | `tests/unit/test_idor_protection.py::TestIDORProtection::test_support_blocks_other_user`; `tests/unit/test_idor_protection.py::TestIDORProtection::test_support_allows_own_support`; `tests/unit/test_idor_protection.py::TestIDORLogging::test_support_logs_idor_attempt`; `tests/unit/test_callbacks_commands_utils_wave_d.py::TestUserCallbackHandlersEdgeCases::test_support_request_handler_empty_target_fallback`; `tests/integration/test_handlers.py::TestHandlerIntegration::test_callback_support_routes` |
 | A29 | `tests/integration/test_bot_flow.py::TestSupportByMessage::test_the_old_button_only_says_write_here`; `tests/integration/test_full_flow.py::TestSupportTicketFlow::test_user_opens_support_ticket` |
 | B1 | `tests/unit/test_forum_reply_forwarding.py::TestCanHandle` |
-| B2 | `tests/unit/test_forum_reply_forwarding.py::TestTicketLogging::test_close_command_routes_to_close_ticket`; `tests/unit/test_forum_reply_forwarding.py::TestTicketLogging::test_close_command_is_case_insensitive_and_not_logged`; `tests/unit/test_forum_empty_text_fix.py::TestForumEmptyTextFix::test_handle_forum_message_close_command` |
+| B2 | `tests/unit/test_forum_reply_forwarding.py::TestTicketLogging::test_close_command_routes_to_close_ticket`; `tests/unit/test_forum_reply_forwarding.py::TestTicketLogging::test_close_command_is_case_insensitive_and_not_logged`; `tests/unit/test_forum_empty_text_fix.py::TestForumEmptyTextFix::test_handle_forum_message_close_command`; `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_close_command_from_an_admin` |
 | B3 | `tests/unit/test_forum_reply_forwarding.py::TestTicketLogging::test_topic_message_is_logged` |
 | B4 | `tests/unit/test_forum_reply_forwarding.py::TestReplyForwarding::test_super_admin_text_reply_reaches_client`; `tests/unit/test_forum_reply_forwarding.py::TestReplyForwarding::test_anonymous_admin_reply_reaches_client`; `tests/unit/test_forum_reply_forwarding.py::TestReplyForwarding::test_chat_admin_reply_reaches_client`; `tests/unit/test_forum_reply_forwarding.py::TestReplyForwarding::test_sender_chat_of_foreign_channel_is_not_admin` |
 | B5 | `tests/unit/test_forum_reply_forwarding.py::TestReplyForwarding::test_plain_member_reply_is_not_forwarded`; `tests/unit/test_forum_reply_forwarding.py::TestDirectedRepliesInSharedTopic::test_plain_chatter_stays_silent` |
@@ -196,6 +200,7 @@ flowchart TD
 | B10 | `tests/unit/test_forum_reply_forwarding.py::TestDirectedRepliesInSharedTopic::test_unknown_address_gets_warning_ack`; `tests/unit/test_forum_reply_forwarding.py::TestDirectedRepliesInSharedTopic::test_failed_delivery_gets_warning_ack`; `tests/unit/test_forum_reply_forwarding.py::TestDirectedRepliesInSharedTopic::test_empty_directed_body_gets_warning`; `tests/unit/test_forum_reply_forwarding.py::TestDirectedRepliesInSharedTopic::test_directed_photo_caption_is_copied_without_prefix` |
 | B11 | `tests/integration/test_full_flow.py::TestSupportTicketFlow::test_admin_reply_forwarded_to_user`; `tests/integration/test_handlers.py::TestHandlerIntegration::test_admin_pm_reply_forwarding` |
 | B12 | `tests/integration/test_full_flow.py::TestSupportTicketFlow::test_admin_reply_forwarded_to_user`; `tests/integration/test_handlers.py::TestHandlerIntegration::test_admin_pm_reply_forwarding` |
+| B13 | `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_a_chat_admin_closes_with_the_button`; `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_the_super_admin_closes_as_before`; `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_an_admin_of_another_chat_cannot` |
 | B14 | `tests/unit/test_forum_close_ticket.py::TestGuards` |
 | B15 | `tests/unit/test_forum_close_ticket.py::TestGuards::test_unknown_topic_says_so_and_closes_topic`; `tests/unit/test_forum_close_ticket.py::TestGuards::test_stale_topic_closes_only_this_one` |
 | B16 | `tests/unit/test_forum_close_ticket.py::TestHappyPath::test_ack_then_log_to_solved_topic`; `tests/unit/test_forum_close_ticket.py::TestHappyPath::test_history_text_is_escaped`; `tests/unit/test_forum_close_ticket.py::TestHappyPath::test_media_copied_into_solved_archive`; `tests/unit/test_forum_close_ticket.py::TestHappyPath::test_solved_topic_falls_back_to_support`; `tests/unit/test_forum_close_ticket.py::TestResilience` |
@@ -203,8 +208,11 @@ flowchart TD
 | B18 | `tests/unit/test_forum_close_ticket.py::TestHappyPath::test_support_state_returns_via_state_machine`; `tests/unit/test_forum_close_ticket.py::TestHappyPath::test_other_state_skips_state_machine` |
 | B19 | `tests/unit/test_forum_close_ticket.py::TestHappyPath::test_topic_renamed_closed_and_binding_cleared`; `tests/unit/test_forum_close_ticket.py::TestResilience::test_rename_failure_still_closes_and_saves`; `tests/unit/test_forum_close_ticket.py::TestResilience::test_close_failure_still_clears_binding` |
 | B20 | `tests/integration/test_bot_flow.py::TestSupportByMessage::test_closing_an_old_button_ticket_returns_the_status`; `tests/unit/test_user_journey_fixes.py::TestStateMachinePreviousState::test_return_from_support_to_demo`; `tests/unit/test_user_journey_fixes.py::TestStateMachinePreviousState::test_return_from_support_to_paid`; `tests/unit/test_user_journey_fixes.py::TestStateMachinePreviousState::test_return_from_support_not_in_support` |
-| B21, B23, B24 | `tests/integration/test_bot_flow.py::TestSupportByMessage::test_the_ban_under_a_ticket_holds_for_anyone`; `tests/unit/test_state_machine.py::TestStateMachine::test_can_transition_invalid` |
+| B21, B23, B24 | `tests/integration/test_bot_flow.py::TestSupportByMessage::test_the_ban_under_a_ticket_holds_for_anyone`; `tests/unit/test_state_machine.py::TestStateMachine::test_can_transition_invalid`; `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_the_ban_stays_with_the_super_admin` |
 | B22 | `tests/unit/test_fallback_node.py::TestRevokeIntegration::test_revoke_user_key_removes_fallback_client` |
+| B25 | `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_a_member_of_the_group_cannot`; `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_the_ban_stays_with_the_super_admin` |
+| B26 | `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_close_command_from_an_admin`; `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_close_command_from_a_member_closes_nothing` |
+| B27 | `tests/integration/test_admin_request_handlers.py::TestTicketClose::test_close_command_from_a_member_closes_nothing` |
 | C1 | `tests/unit/test_state_machine.py::TestStateMachine::test_can_transition_valid`; `tests/unit/test_web_server.py::TestHy2AuthPaidTier::test_support_topic_allowed`; `tests/integration/test_ru_exit.py::TestEligibility::test_rule`; `tests/integration/test_demo_tiers.py::TestPlanHeader::test_the_plan` |
 | C6 | `tests/unit/test_admin_ops.py::TestRepairStuckSupport`; `tests/unit/test_admin_ops_comprehensive.py::TestRepairStuckSupport` |
 | C8 | `tests/unit/test_state_machine.py::TestStateMachine::test_set_state` |
@@ -213,7 +221,6 @@ flowchart TD
 
 - A18–A19 — тема не создалась: тишина и новая попытка на следующем сообщении.
 - A24–A25 — восстановление пропавшей темы в `forward_to_support`.
-- B13, B25 — кнопки «🔒 Закрыть» и «🚫 Бан» от не SUPER_ADMIN_ID (`CloseTicketHandler`, `BanFromTicketHandler`); проверен только /close.
 - B14, B15 — поиск пользователя по старой теме на настоящей базе: тест ветки «другая тема» подменяет поиск.
 - B21 — «❌ User … not found.» в теме.
 - B22 под тикетом — снятие ключа проверено отдельно (`revoke_user_key`), в тесте бана ключа нет.
