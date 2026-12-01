@@ -14,8 +14,12 @@
   - **The bug.** The gate was `FALLBACK_ALLOWED_STATUSES` alone, and a lapsed payer keeps status `paid`: the exit panel's expiry is what switches the main key off. The reserve's client is added with `expiryTime` 0 and removed only when the key is revoked. A lapsed payer's profile kept the DE server, and their client on DE kept working.
   - **The profile.** Every format (sing-box, Clash, xray, links) and the /kit files carry the reserve only until the payer lapses, by the menu's own rule (`user_status.lapsed`, «⌛ Подписка закончилась»). No date, or one that does not parse, is no limit.
   - **The panel.** The background call of /sub and the /kit worker run `sync_client`. Before the date it runs `ensure_client`; after it, `drop_client` takes the client off the DE panel: delClient by uuid, once a read shows the client is there. That answer is reused for 10 minutes, like `ensure_client`'s. After a payment the next fetch adds the client back with the same uuid.
-  - **Unchanged.** A demo user with an open ticket (`support_topic` without a paid-until date) still gets the reserve, as the status rule always gave it. Whether they should is the owner's call; the RU-zone, xhr and the SSH exit use the stricter `ru_exit.is_eligible`.
-  - **Not covered.** A lapsed payer whose app never fetches the profile again keeps the DE client until their next /sub or /kit, or until the key is revoked; the profile header asks for a refresh every 6 hours. The same goes for payers who lapsed before this change. A sweep of the DE panel would close that and is not done.
+  - **Unchanged.** A demo user with an open ticket (`support_topic` without a paid-until date) still gets the reserve, as the status rule always gave it; once the ticket closes, the sweep takes the client off. Whether they should is the owner's call; the RU-zone, xhr and the SSH exit use the stricter `ru_exit.is_eligible`.
+  - **The hourly sweep** (`FallbackNodeService.sweep`, job `fallback_sweep` in the bot's scheduler) takes off what no fetch reaches: a payer whose app stopped asking for the profile, a ticket that closed, payers who lapsed before this change.
+    - A client goes when its uuid is a bot user's and no user holding that uuid passes `reserve_allowed`. Prod's users table may hold one uuid twice; the client stays while either holder passes.
+    - Clients of other uuids stay: the DE panel holds clients that are not the bot's. A users table that cannot be read removes nothing.
+    - One login and one read of the inbound per run. A panel that stops answering ends the run and is skipped for a minute; a refused delete is tried again an hour later.
+    - Each removal gets an audit row (`auto` / `de_sweep`, with the reason: «paid until …» or «status …»).
 - **Every payer gets the reminder a day before the end.**
   - **The bug.** The hourly reminder read only the active `subscriptions` rows, and a Stars payment created none: `grant_paid_access` updated the active rows, and only /approve_payment and the dashboard create one. A payer who paid only with Stars was never reminded.
   - **The row.** `grant_paid_access` creates it for a payer who has none: plan `stars` for a Stars payment, `monthly` for an admin's grant.
@@ -26,5 +30,6 @@
   - `tests/integration/test_stars_charge_once.py`: a polling run that stops before it confirms the batch, then a second one; a grant cut short before and after its write; the backup copy keeps the ledger.
   - `tests/integration/test_paid_until_extension.py`: the same date from all three surfaces; a server clock five hours off UTC.
   - `tests/integration/test_sub_fallback_provisioning.py::TestLapsedPayer`: a fake 2.8.x panel with delClient; every /sub format, /kit, a payment and a second lapse.
+  - `TestSweep` and `TestSweepJob` there: one user per case and a client that is not the bot's, prod's users table with a shared uuid, a refused delete, a silent panel, a payment right after the sweep, the hourly job and its audit rows.
   - `tests/integration/test_expiry_reminder.py`: the row, and the hourly job with and without one.
   - `tests/unit/test_billing.py`, `tests/unit/test_fallback_node.py`.

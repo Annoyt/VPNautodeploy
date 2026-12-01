@@ -2,7 +2,7 @@
 
 Платный доступ. Юзер покупает его за звёзды Telegram: /buy, «💳 Купить» / «💳 Продлить» в меню, /start buy из NekoVPN. Админ выдаёт его командой /approve_payment или кнопкой «⭐ Paid» в дашборде.
 Все три пути считают срок одинаково — от текущего срока, пока он не прошёл, в UTC — и сводятся к grant_paid_access (часть 2): статус paid, срок, квота, limitIp, строка subscriptions, ключ на панели exit; DE-резерв открывается при следующем /sub, пока срок не прошёл.
-Раз в час таймер напоминает об окончании за сутки: по строке subscriptions, а плательщику без строки — по сроку в users (часть 4). После срока панель выключает ключ, профиль теряет сервер DE, а клиента с DE-панели снимает следующий /sub или /kit (D15); новая оплата включает тот же ключ. Один платёж звёздами выдаёт доступ один раз, сколько бы раз Telegram его ни доставил, если у платежа есть charge_id и журнал оплат доступен (A20).
+Раз в час таймер напоминает об окончании за сутки: по строке subscriptions, а плательщику без строки — по сроку в users (часть 4). После срока панель выключает ключ, профиль теряет сервер DE, а клиента с DE-панели снимает следующий /sub или /kit (D15) или часовая зачистка (D16); новая оплата включает тот же ключ. Один платёж звёздами выдаёт доступ один раз, сколько бы раз Telegram его ни доставил, если у платежа есть charge_id и журнал оплат доступен (A20).
 Ежемесячный сброс трафика платных — в [10-traffic-accounting.md](10-traffic-accounting.md).
 
 ## Схема: часть 1
@@ -158,6 +158,7 @@ flowchart TD
     D13["Оплата звёздами (часть 1)"]
     D14["Тот же uuid снова работает"]
     D15["/sub или /kit: клиент снят с DE-панели"]
+    D16["Каждый час: зачистка DE-панели"]
     D1 --> D2
     D2 -->|нет| D3
     D2 -->|да| D4
@@ -167,6 +168,7 @@ flowchart TD
     D5 -.->|срок прошёл| D6
     D6 --> D7 --> D8
     D6 -.->|профиль запрошен или /kit| D15
+    D6 -.->|приложение молчит| D16
     D8 -->|да| D9
     D8 -->|нет| D10
     D10 -->|да| D11
@@ -177,7 +179,7 @@ flowchart TD
     classDef ext fill:#eef3ff,stroke:#7a8cc0
     classDef timer fill:#fff5e0,stroke:#c9a14a
     class D6,D12,D14,D15 ext
-    class D1 timer
+    class D1,D16 timer
 ```
 
 ## Шаги и код
@@ -256,7 +258,8 @@ flowchart TD
 | D12 | Одна попытка вернуть клиента с тем же uuid и значениями тарифа; не вышло — «⚠️ Не удалось восстановить VPN-ключ. Попробуйте через минуту.» | `bot/handlers/callbacks/user.py` · `GetKeyHandler._resync_existing_key`; `bot/services/billing.py` · `readd_client` |
 | D13 | Меню тарифов, счёт и оплата из части 1; срок считается от сейчас, потому что старый прошёл. | `bot/handlers/payments.py` · `PaymentHandler.handle` |
 | D14 | grant_paid_access включает привязанного клиента с новым сроком (B11), отцеплённого возвращает с тем же uuid (B13): ключи в приложениях менять не нужно. DE-резерв возвращается со следующим /sub (B17, B18). | `bot/services/billing.py` · `grant_paid_access`; `bot/services/billing.py` · `readd_client` |
-| D15 | Фоновая задача /sub и поток /kit у истёкшего плательщика: клиент с его uuid удаляется с DE-панели (delClient), если он там есть; ответ «клиента нет» помнится 10 мин, сбой не запоминается. Приложение, которое профиль больше не запрашивает, оставляет клиента на DE до следующего /sub или /kit либо до отзыва ключа. | `bot/services/fallback_node.py` · `FallbackNodeService.sync_client`; `bot/services/fallback_node.py` · `FallbackNodeService.drop_client`; `bot/core/web_server.py` · `WebAppServer._schedule_fallback_provisioning`; `bot/services/sos.py` · `SosService.send_kit` |
+| D15 | Фоновая задача /sub и поток /kit у истёкшего плательщика: клиент с его uuid удаляется с DE-панели (delClient), если он там есть; ответ «клиента нет» помнится 10 мин, сбой не запоминается. Клиента того, чьё приложение профиль больше не запрашивает, снимает часовая зачистка (D16). | `bot/services/fallback_node.py` · `FallbackNodeService.sync_client`; `bot/services/fallback_node.py` · `FallbackNodeService.drop_client`; `bot/core/web_server.py` · `WebAppServer._schedule_fallback_provisioning`; `bot/services/sos.py` · `SosService.send_kit` |
+| D16 | Планировщик бота раз в час: на DE-панели остаются только клиенты тех, кому резерв положен. Клиент снимается (delClient), если его uuid есть у юзера бота и ни один юзер с этим uuid не проходит B17: истёкший плательщик, закрытое обращение демо, любой статус без резерва. Клиенты чужих uuid (на панели DE есть и не наши) не трогаются; не прочиталась таблица users — не снимается никто. Один вход в панель, одно чтение инбаунда; молчащая панель обрывает проход и пропускается минуту, отказ панели — снова через час. На каждого снятого — строка аудита auto / de_sweep с причиной. | `bot/services/notifications.py` · `NotificationService.start_scheduler`; `bot/services/notifications.py` · `NotificationService._sweep_fallback_node_sync`; `bot/services/fallback_node.py` · `FallbackNodeService.sweep` |
 
 ## Как проверено
 
@@ -335,6 +338,7 @@ flowchart TD
 | D13 | `tests/unit/test_payments.py::TestHandleRouting::test_routes_buy_menu_callback` |
 | D14 | `tests/integration/test_mykey_lost_key.py::TestLapsedPayer::test_a_payment_brings_the_same_key_back`; `tests/unit/test_billing.py::TestGrantPaidAccess::test_reprovisions_purged_client_with_same_uuid` |
 | D15 | `tests/integration/test_sub_fallback_provisioning.py::TestLapsedPayer`; `tests/unit/test_fallback_node.py::TestReserveGate::test_sync_client_follows_the_date` |
+| D16 | `tests/integration/test_sub_fallback_provisioning.py::TestSweep`; `tests/integration/test_sub_fallback_provisioning.py::TestSweepJob` |
 
 ## Пробелы в тестах
 
