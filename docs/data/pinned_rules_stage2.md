@@ -83,16 +83,16 @@
 - Российские `ipv4-internet.yandex.net`, `ipv6-internet.yandex.net` и `ip.mail.ru` уже идут напрямую: их покрывает `GEOSITE,category-ru`, а QUIC:443 — правило RU QUIC.
 - Иностранные `api.ipify.org`, `checkip.amazonaws.com` и `ifconfig.me` сейчас уходят в `MATCH,VPN`. Поэтому часть отчётов MAX несёт адрес выхода.
 
-**Кандидат в DIRECT — 79 имён:** ipify, checkip AWS, ifconfig.me/.co/.io, icanhazip, wtfismyip, ipapi.co, db-ip, ipdata, ipregistry, IP2Location, MaxMind и другие. У каждого имени есть источник.
+**Кандидат в DIRECT — 78 имён:** ipify, checkip AWS, ifconfig.me/.co/.io, icanhazip, wtfismyip, ipapi.co, db-ip, ipdata, ipregistry, IP2Location, MaxMind и другие. У каждого имени есть источник.
 - Ставить список выше `NETWORK,UDP`, иначе HTTP/3 к этим адресам уйдёт в группу звонков.
-- Списки бота (`rule_lists`) пишут запись как `+.<имя>`, с поддоменами. Для этих 79 имён так безопасно: ни одно не родитель адреса, который спрашивает NekoVPN. Поэтому `ip.sb`, `ipinfo.io` и `ident.me` в список не вошли.
+- Списки бота (`rule_lists`) пишут запись как `+.<имя>`, с поддоменами. Для этих 78 имён так безопасно: ни одно не родитель адреса, который спрашивает NekoVPN. Поэтому `ip.sb`, `ipinfo.io` и `ident.me` в список не вошли.
 
 **Конфликты:**
 - **Главный экран NekoVPN.** Флаг страны в простом виде и карточка IP спрашивают `api.ip.sb`, `ipinfo.io`, `ipwho.is`, `get.geojs.io`, `api.country.is`, `api.ipquery.io` и `ident.me` по правилам профиля. С DIRECT приложение покажет настоящий адрес и «RU», будто VPN не работает. Эти 7 имён в список не включены.
   - Правило `PROCESS-NAME` для NekoVPN тут не поможет: пробу набирает само ядро, а не приложение.
   - Чинить в клиенте: проба через выбранную группу прокси.
   - Запросы «качества IP» (ip-api.com, iplocate.io, api.ipapi.is, proxycheck.io) передают адрес в запросе. От маршрута они не зависят, поэтому эти имена в списке остались.
-- **Полевой тест.** Шаги 1 и 7 `docs/runbooks/flclash_field_test.md` открывают `ifconfig.me`. После DIRECT проверку нужно перевести на `2ip.io`: его в списке нет.
+- **Полевой тест.** С 01.12 шаги 1 и 7 `docs/runbooks/flclash_field_test.md` проверяют выход на `2ip.io`, а не на `ifconfig.me`. Поэтому `2ip.io` и `api.2ip.io` в список не входят. С нашей сети `2ip.io` отвечает автоматам JS-проверкой, и не удалось узнать, берёт ли страница адрес у `api.2ip.io`. `2ip.ru` идёт напрямую по `category-ru` и для проверки не годится.
 
 **Не для DIRECT** (раздел `not_direct`):
 - **Проверочные адреса MAX** (`main.telegram.org`, `mmg.whatsapp.net`, `gstatic.com`, `mtalk.google.com`, `gosuslugi.ru`, `api.oneme.ru`, `calls.okcdn.ru`): MAX стучится к ним ping и TCP:443. Telegram и WhatsApp заблокированы и остаются в туннеле. Список пригодится детектору (Т6).
@@ -108,7 +108,7 @@
 2. Раздел телевизоров: 9 телефонных версий (раздел 1) — добавлять или нет.
 3. Другие приложения Касперского, МойОфис, Литрес и Честного знака (`related_not_listed`) — добавлять или нет.
 4. Семь адресов карточки IP NekoVPN оставить вне DIRECT или переделать пробу в клиенте.
-5. Полевой тест: перевести проверку адреса выхода с `ifconfig.me` на `2ip.io`.
+5. ~~Полевой тест: перевести проверку адреса выхода на `2ip.io`~~: сделано 01.12.
 
 ## Как собрано
 

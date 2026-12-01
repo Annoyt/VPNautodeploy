@@ -1,5 +1,7 @@
 """Tests for notification helper functions (admin + user)."""
 
+from datetime import datetime
+
 import pytest
 from unittest.mock import Mock, patch
 
@@ -15,6 +17,9 @@ from bot.services.admin_notifications import (
     format_user_stats_text,
 )
 from bot.models import User
+
+# Quota alerts hold back in the first hours of a month (_quota_counters_current).
+MID_MONTH = datetime(2026, 12, 15, 12, 0)
 
 
 class TestAdminNotificationKeyboards:
@@ -202,6 +207,7 @@ class TestResetPaidQuota:
         xui = Mock()
         xui.sync_client_settings_sync.return_value = True
         xui.reset_client_traffic_sync.return_value = True
+        xui.renewal_problems_sync.return_value = {}
 
         svc._reset_paid_quota_sync(xui, db_path)
 
@@ -228,16 +234,35 @@ class TestResetPaidQuota:
             ("1", "a@x", "paid", None),
         ])
         xui = Mock()
+        xui.reset_client_traffic_sync.return_value = True
         xui.sync_client_settings_sync.return_value = False   # panel said no
 
         svc._reset_paid_quota_sync(xui, db_path)
 
-        xui.reset_client_traffic_sync.assert_not_called()
+        # Counters first, the write last (2026-12-01): the refused write
+        # comes after the reset.
+        xui.reset_client_traffic_sync.assert_called_once_with("a@x")
         conn = sqlite3.connect(db_path)
         up_down = conn.execute(
             "SELECT traffic_up + traffic_down FROM users").fetchone()[0]
         assert up_down == 4.0   # bot.db untouched on failure
-        svc.bot.send_message.assert_not_called()
+        sent = svc.bot.send_message.call_args_list
+        assert [c for c in sent if c.kwargs.get('chat_id') == "1"] == []
+        # The admins hear of it, by the user's chat id.
+        assert len(sent) == 1 and '<code>1</code>' in sent[0].kwargs['text']
+
+    def test_reset_refused_writes_nothing(self, tmp_path):
+        from unittest.mock import Mock
+
+        svc, db_path = self._make_service(tmp_path, [
+            ("1", "a@x", "paid", None),
+        ])
+        xui = Mock()
+        xui.reset_client_traffic_sync.return_value = False
+
+        svc._reset_paid_quota_sync(xui, db_path)
+
+        xui.sync_client_settings_sync.assert_not_called()
 
 
 class TestQuotaThresholdAlerts:
@@ -256,7 +281,7 @@ class TestQuotaThresholdAlerts:
         gb = 1024 ** 3
         svc._send_quota_threshold_alerts(
             {'u@x': {'upload': 0, 'download': 4 * gb, 'total': 5 * gb}},
-            {'u@x': ('42', 'demo')},
+            {'u@x': ('42', 'demo')}, now=MID_MONTH,
         )
         text = svc.bot.send_message.call_args.kwargs['text']
         assert '80%' in text
@@ -268,7 +293,7 @@ class TestQuotaThresholdAlerts:
         gb = 1024 ** 3
         svc._send_quota_threshold_alerts(
             {'u@x': {'upload': gb, 'download': 4 * gb, 'total': 5 * gb}},
-            {'u@x': ('42', 'demo')},
+            {'u@x': ('42', 'demo')}, now=MID_MONTH,
         )
         text = svc.bot.send_message.call_args.kwargs['text']
         assert 'исчерпан' in text and '/buy' in text
@@ -279,7 +304,7 @@ class TestQuotaThresholdAlerts:
         gb = 1024 ** 3
         svc._send_quota_threshold_alerts(
             {'u@x': {'upload': 0, 'download': 100 * gb, 'total': 100 * gb}},
-            {'u@x': ('42', 'paid')},
+            {'u@x': ('42', 'paid')}, now=MID_MONTH,
         )
         text = svc.bot.send_message.call_args.kwargs['text']
         assert '/buy' not in text
@@ -289,7 +314,7 @@ class TestQuotaThresholdAlerts:
         gb = 1024 ** 3
         svc._send_quota_threshold_alerts(
             {'u@x': {'upload': 0, 'download': 4 * gb, 'total': 5 * gb}},
-            {'u@x': ('42', 'demo')},
+            {'u@x': ('42', 'demo')}, now=MID_MONTH,
         )
         svc.bot.send_message.assert_not_called()
         svc.db.mark_notified.assert_not_called()
@@ -303,7 +328,7 @@ class TestQuotaThresholdAlerts:
                 'low@x': {'upload': 0, 'download': 1 * gb, 'total': 5 * gb},
                 'unknown@x': {'upload': 0, 'download': 5 * gb, 'total': 5 * gb},
             },
-            {'unlim@x': ('1', 'demo'), 'low@x': ('2', 'demo')},
+            {'unlim@x': ('1', 'demo'), 'low@x': ('2', 'demo')}, now=MID_MONTH,
         )
         svc.bot.send_message.assert_not_called()
 
@@ -357,6 +382,7 @@ class TestDemoResetReprovisionFallback:
         xui.renew_client_sync.side_effect = [False, True, True]
         xui.add_client_sync.return_value = True
         xui.client_attached_sync.return_value = False   # truly detached
+        xui.renewal_problems_sync.return_value = {}
 
         with patch('bot.services.xui_service.XUIService', return_value=xui):
             svc._reset_demo_quota_sync()
@@ -385,7 +411,9 @@ class TestDemoResetReprovisionFallback:
         with patch('bot.services.xui_service.XUIService', return_value=xui):
             svc._reset_demo_quota_sync()
 
-        svc.bot.send_message.assert_not_called()
+        sent = svc.bot.send_message.call_args_list
+        assert [c for c in sent if c.kwargs.get('chat_id') == "1"] == []
+        assert len(sent) == 1 and 'renewal refused' in sent[0].kwargs['text']
 
     def test_attached_client_is_never_readded(self, tmp_path):
         """A renew can fail for reasons other than detachment (refused
@@ -406,7 +434,8 @@ class TestDemoResetReprovisionFallback:
             svc._reset_demo_quota_sync()
 
         xui.add_client_sync.assert_not_called()
-        svc.bot.send_message.assert_not_called()
+        sent = svc.bot.send_message.call_args_list
+        assert [c for c in sent if c.kwargs.get('chat_id') == "1"] == []
 
     def test_no_uuid_skips_readd(self, tmp_path):
         from unittest.mock import Mock, patch
