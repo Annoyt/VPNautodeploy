@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§73: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§74: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -159,7 +159,7 @@ Files with this mark: `test_database.py`, `test_security.py`, `test_state_machin
 | `bot/handlers/callbacks/user*.py` | Corresponding unit + integration callback tests |
 | `bot/utils/user_label.py` (how an admin sees a user) | `userLabel` in `bot/webapp/app.js` (the same rule), `tests/integration/test_email_user_labels.py`, `TestEmailUsers` in `tests/e2e/test_dashboard_playwright.py` |
 | `bot/services/xui_service.py` | `tests/integration/test_xui_service.py`, `tests/integration/test_code_review_fixes.py` |
-| The monthly renewal: `_reset_demo_quota_sync`, `_reset_paid_quota_sync`, `_recheck_renewed_sync` in `bot/services/notifications.py`, `XUIService._renew_client_async` / `renewal_problems_sync`, the hold in `_send_quota_threshold_alerts` | `tests/integration/test_monthly_renew_race.py` (the panel turns clients off between the bot's calls), `tests/unit/test_notifications_helpers.py`, `tests/integration/test_xui_client_field_preservation.py`; part 2 of `docs/flows/10-traffic-accounting.md` once it is on main; §73 |
+| The monthly renewal: `_reset_demo_quota_sync`, `_reset_paid_quota_sync`, `_recheck_renewed_sync` in `bot/services/notifications.py`, `XUIService._renew_client_async` / `renewal_problems_sync` / `client_rows_sync`, the hold in `_send_quota_threshold_alerts`; its calendar and catch-up: `bot/services/monthly_renewal.py` (the demo expiry, `catch_up_due`), `_plan_monthly_catch_up` / `_catch_up_monthly_renewal_sync` / the `demo_quota_reset` job in `start_scheduler`, `scripts/demo_expiry.py` | `tests/integration/test_monthly_renew_race.py` (the panel turns clients off between the bot's calls), `tests/integration/test_demo_expiry.py` (the same panel on a fixed clock), `tests/unit/test_monthly_renewal.py`, `tests/unit/test_notifications_helpers.py`, `tests/integration/test_xui_client_field_preservation.py`; part 2 of `docs/flows/10-traffic-accounting.md` once it is on main; §73, §74 |
 | `bot/services/billing.py` | `tests/unit/test_billing.py`, `tests/integration/test_limit_ip.py`, `tests/integration/test_mykey_lost_key.py` (the key re-add uses its values) |
 | `bot/core/database.py` schema | `tests/integration/test_migration.py`, `tests/unit/test_database.py` |
 | `bot/core/repositories/user.py` `save()` / `SAVE_COLUMNS` | `tests/integration/test_user_save.py`, `tests/unit/test_repositories_user.py` |
@@ -303,3 +303,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §67. The NekoVPN app's network diagnostics, `/start app` and the new settings fields (2026-11-20, NEKO6) — [docs/insights/67-the-nekovpn-app-s-network-diagnostics.md](docs/insights/67-the-nekovpn-app-s-network-diagnostics.md)
 - §69. iPhone: Clash Mi only (2026-11-25) — [docs/insights/69-iphone-clash-mi-only.md](docs/insights/69-iphone-clash-mi-only.md)
 - §73. The monthly renewal: counters first, a re-read after it, quota alerts that wait (2026-12-01) — [docs/insights/73-the-monthly-renewal-counters-first.md](docs/insights/73-the-monthly-renewal-counters-first.md)
+- §74. A demo key lasts to the 8th of next month; a missed renewal is caught up at start (2026-12-01) — [docs/insights/74-demo-expiry-by-the-calendar.md](docs/insights/74-demo-expiry-by-the-calendar.md)
