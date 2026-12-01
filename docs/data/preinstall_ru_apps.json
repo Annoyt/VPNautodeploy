@@ -2,7 +2,7 @@
  "about": "Russia's mandatory preinstall lists for 2021–2027 (smartphones and tablets, computers, smart TVs) and the Android package of every app on them, checked against Google Play (GP) and RuStore (RS) and compared with bypass_apps in bot/neko/settings.source.json. The owner's decision of 25.11.2026: every app of these lists stays out of the VPN. Lists transcribed from the acts' official texts.",
  "checked": "2026-12-01",
  "store_check": "GP: play.google.com/store/apps/details?id=<pkg> answers 200 (no region, as the 20.11 check); offered_in_russia: the same page with gl=RU answers 200 — VK's and Mail.ru's apps answer 404 there, people in Russia install them from RuStore. RS: rustore.ru/catalog/app/<pkg> answers 200. Titles and developers are copied from the pages.",
- "bypass_apps_size": 216,
+ "bypass_apps_size": 226,
  "acts": [
   {
    "year": 2021,
@@ -169,7 +169,7 @@
     },
     {
      "package": "com.yandex.browser.corp",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": "com.yandex.",
      "verified_in": "GP+RS",
      "google_play": {
@@ -433,7 +433,7 @@
    "packages": [
     {
      "package": "com.icq.mobile.client",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": null,
      "verified_in": "RS",
      "google_play": {
@@ -467,7 +467,7 @@
    "packages": [
     {
      "package": "ru.mail.search.electroscope",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": "ru.mail.",
      "verified_in": "GP+RS",
      "google_play": {
@@ -500,7 +500,7 @@
    "packages": [
     {
      "package": "ru.mail.mailnews",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": "ru.mail.",
      "verified_in": "RS",
      "google_play": {
@@ -530,7 +530,7 @@
    "packages": [
     {
      "package": "ru.ok.live",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": "ru.ok.",
      "verified_in": "none",
      "google_play": {
@@ -714,7 +714,7 @@
    "packages": [
     {
      "package": "com.ncloudtech.cloudoffice",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": null,
      "verified_in": "GP+RS",
      "google_play": {
@@ -757,7 +757,7 @@
    "packages": [
     {
      "package": "com.kms.free",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": null,
      "verified_in": "RS",
      "google_play": {
@@ -772,7 +772,7 @@
     },
     {
      "package": "com.kaspersky.security.cloud",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": null,
      "verified_in": "none",
      "google_play": {
@@ -804,7 +804,7 @@
    "packages": [
     {
      "package": "com.minsvyaz.applist",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": null,
      "verified_in": "none",
      "google_play": {
@@ -968,7 +968,7 @@
    "packages": [
     {
      "package": "ru.litres.android",
-     "in_bypass_apps": false,
+     "in_bypass_apps": true,
      "family_prefix": null,
      "verified_in": "GP+RS",
      "google_play": {
@@ -2048,18 +2048,7 @@
   }
  ],
  "missing_from_bypass_apps": {
-  "smartphone_lists": [
-   "com.icq.mobile.client",
-   "com.kaspersky.security.cloud",
-   "com.kms.free",
-   "com.minsvyaz.applist",
-   "com.ncloudtech.cloudoffice",
-   "com.yandex.browser.corp",
-   "ru.litres.android",
-   "ru.mail.mailnews",
-   "ru.mail.search.electroscope",
-   "ru.ok.live"
-  ],
+  "smartphone_lists": [],
   "smart_tv_lists_phone_versions": [
    "com.amdteka",
    "com.ertelecom.domrutv",
