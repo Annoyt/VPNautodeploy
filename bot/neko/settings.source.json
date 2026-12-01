@@ -2,6 +2,7 @@
  "schema": 1,
  "endpoints": [
   "https://autonekovpn.duckdns.org:9443",
+  "https://radar.nekoweather.xyz:8443",
   "https://sub.nekoweather.xyz:2096"
  ],
  "min_version": null,
