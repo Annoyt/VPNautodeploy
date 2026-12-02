@@ -382,10 +382,12 @@ class AdminUsersMixin(AdminHandlerBase):
         
         # Create the subscription row, then run the shared paid-tier
         # grant: status flip, quota floor, subscription_expiry, panel
-        # expiry/enable/quota — same semantics as a Stars payment.
-        from datetime import datetime, timedelta
-        from bot.services.billing import grant_paid_access
-        end_dt = datetime.now() + timedelta(days=30)
+        # expiry/enable/quota — same semantics as a Stars payment. 30 days
+        # from the paid-until date while it is still ahead (UTC), as a
+        # Stars payment counts: from now by the server's clock, a payer
+        # who renewed early lost the days they had.
+        from bot.services.billing import extended_paid_until, grant_paid_access
+        end_dt = extended_paid_until(target, 30)
         end_date = end_dt.isoformat()
         self.db.create_subscription(
             target.chat_id,
@@ -396,6 +398,7 @@ class AdminUsersMixin(AdminHandlerBase):
         xui = self.bot.services.get('xui') if hasattr(self.bot, 'services') else None
         grant = grant_paid_access(
             self.db, self.config, xui, target.chat_id, end_dt,
+            plan_type='monthly',
         )
         if grant.get('panel_ok') is False:
             self.bot.send_message(

@@ -2109,9 +2109,41 @@ class NotificationService:
             id='health_check',
             replace_existing=True,
         )
+        # Hourly: the DE reserve's panel keeps only the clients of the users
+        # it is for (FallbackNodeService.sweep): a lapsed payer whose app
+        # stopped fetching the profile is never seen by /sub's own drop.
+        self.scheduler.add_job(
+            self._sweep_fallback_node_sync,
+            IntervalTrigger(hours=1),
+            id='fallback_sweep',
+            replace_existing=True,
+        )
         self.scheduler.start()
         # The month's renewal, if the bot was down at 00:00 UTC on the 1st.
         self._plan_monthly_catch_up()
+
+    def _sweep_fallback_node_sync(self):
+        """Hourly: clients of the users the DE reserve is no longer for come
+        off its panel (``FallbackNodeService.sweep``; AGENTS.md §75). Each
+        one taken off gets an audit row (auto / de_sweep, with the reason).
+        Never raises."""
+        try:
+            from bot.services.fallback_node import FallbackNodeService
+            report = FallbackNodeService(self.config).sweep(self.db)
+        except Exception as e:
+            logger.exception(f"fallback sweep failed: {e}")
+            return
+        if not report:
+            return
+        for chat_id, reason in report['removed']:
+            try:
+                self.db.log_admin_action('auto', 'de_sweep', str(chat_id), reason)
+            except Exception:
+                pass
+        if report['removed'] or report['failed']:
+            logger.info(
+                f"fallback sweep: removed {len(report['removed'])}, "
+                f"failed {len(report['failed'])} of {report['clients']} clients")
 
     def _snapshot_traffic_sync(self):
         """Snapshot current x-ui traffic counters into traffic_history.

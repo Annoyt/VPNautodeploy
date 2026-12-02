@@ -81,9 +81,11 @@ def _fresh_fallback_membership_cache():
     from bot.services.fallback_node import FallbackNodeService
 
     FallbackNodeService._ensure_cache.clear()
+    FallbackNodeService._drop_cache.clear()
     FallbackNodeService._panel_skip_until = 0.0
     yield
     FallbackNodeService._ensure_cache.clear()
+    FallbackNodeService._drop_cache.clear()
     FallbackNodeService._panel_skip_until = 0.0
 
 

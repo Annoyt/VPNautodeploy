@@ -129,8 +129,10 @@ class Settings:
 
         # Reserve fallback node (DE) for paid users — a second,
         # provider-independent VLESS+Reality server appended to the
-        # subscription for FALLBACK_ALLOWED_STATUSES. Users are
-        # provisioned there lazily on /sub fetch via the 2.8.x panel API.
+        # subscription for FALLBACK_ALLOWED_STATUSES until the paid-until
+        # date (fallback_node.reserve_allowed). Users are provisioned there
+        # lazily on /sub fetch via the 2.8.x panel API, and a lapsed
+        # payer's client is taken off the same way.
         # Empty FALLBACK_NODE_HOST disables the whole feature.
         self.FALLBACK_NODE_HOST: str = os.getenv('FALLBACK_NODE_HOST', '')
         try:

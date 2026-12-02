@@ -34,8 +34,8 @@ from typing import Iterable, Optional, Tuple, List, Any
 from bot.config import Settings
 from bot.config.secret_store import sub_token_key
 from bot.services.fallback_node import (
-    FALLBACK_ALLOWED_STATUSES,
     FallbackNodeService,
+    reserve_allowed,
 )
 from bot.services import rule_lists
 from bot.utils.public_url import entry_public_host, public_base_url
@@ -177,7 +177,7 @@ class SubscriptionService:
             if link:
                 links.append(link)
 
-        if user and getattr(user, 'status', None) in FALLBACK_ALLOWED_STATUSES:
+        if user and reserve_allowed(user):
             fb_link = self._fallback_share_link(user)
             if fb_link:
                 links.append(fb_link)
@@ -242,7 +242,7 @@ class SubscriptionService:
                 outbounds.append(ob)
 
         # Reserve fallback node (DE) — same paid-tier gating as sing-box.
-        if user and getattr(user, 'status', None) in FALLBACK_ALLOWED_STATUSES:
+        if user and reserve_allowed(user):
             try:
                 fb = self._xray_fallback(user)
             except Exception as e:
@@ -528,7 +528,7 @@ class SubscriptionService:
         # append the outbound so it joins the auto-selector, whether or
         # not that call has landed yet. A broken reserve panel must never
         # kill the whole subscription.
-        if user and getattr(user, 'status', None) in FALLBACK_ALLOWED_STATUSES:
+        if user and reserve_allowed(user):
             try:
                 fb = FallbackNodeService(self.config).build_outbound(user)
             except Exception as e:

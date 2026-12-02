@@ -1221,9 +1221,11 @@ class SosService:
         def _worker() -> None:
             try:
                 if getattr(user, 'status', None) in PAID_STATUSES:
+                    # Provisioned before the date, taken off after it: the
+                    # kit's profiles carry the reserve only before it.
                     try:
                         from bot.services.fallback_node import FallbackNodeService
-                        FallbackNodeService(self.config).ensure_client(user)
+                        FallbackNodeService(self.config).sync_client(user)
                     except Exception as e:
                         logger.warning(f"kit: fallback provisioning failed: {e}")
                 files = build_kit(self.db, self.config, user)

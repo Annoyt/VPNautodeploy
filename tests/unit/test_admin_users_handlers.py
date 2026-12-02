@@ -859,15 +859,15 @@ class TestApprovePayment:
 
     @patch('bot.handlers.admin.users.StateMachine')
     @patch('bot.handlers.admin.users.NotificationService')
-    @patch('datetime.datetime')
-    def test_approve_payment_creates_monthly_subscription(self, mock_datetime, mock_notifier, mock_sm_class, admin_handler, sample_active_user):
-        """Test approve_payment creates 30-day monthly subscription."""
+    @patch('bot.services.billing._utcnow')
+    def test_approve_payment_creates_monthly_subscription(self, mock_utcnow, mock_notifier, mock_sm_class, admin_handler, sample_active_user):
+        """Test approve_payment creates 30-day monthly subscription (a
+        user without a paid-until date: 30 days from now, UTC)."""
         admin_handler._resolve_target = MagicMock(return_value=sample_active_user)
 
-        # Mock datetime to return fixed date
+        # The shared rule's clock (billing.extended_paid_until), naive UTC
         fixed_now = datetime(2024, 6, 15, 12, 0, 0)
-        mock_datetime.now = MagicMock(return_value=fixed_now)
-        mock_datetime.timedelta = timedelta
+        mock_utcnow.return_value = fixed_now
 
         mock_sm = MagicMock()
         mock_sm_class.return_value = mock_sm
