@@ -20,16 +20,22 @@
     - Clients of other uuids stay: the DE panel holds clients that are not the bot's. A users table that cannot be read removes nothing.
     - One login and one read of the inbound per run. A panel that stops answering ends the run and is skipped for a minute; a refused delete is tried again an hour later.
     - Each removal gets an audit row (`auto` / `de_sweep`, with the reason: «paid until …» or «status …»).
+    - **The log** (2026-12-02, after the deploy). Every run writes one line about how it ended. That is `sweep done, N clients on the panel: removed …, failed …`, also when it removes nothing, or `sweep skipped, <reason>`. A login the panel turns down is logged with its status code and nothing else, by every caller (`_login`). Before, a run that removed nothing and a run whose login was refused left the same trace: APScheduler's «executed successfully».
 - **Every payer gets the reminder a day before the end.**
   - **The bug.** The hourly reminder read only the active `subscriptions` rows, and a Stars payment created none: `grant_paid_access` updated the active rows, and only /approve_payment and the dashboard create one. A payer who paid only with Stars was never reminded.
   - **The row.** `grant_paid_access` creates it for a payer who has none: plan `stars` for a Stars payment, `monthly` for an admin's grant.
   - **The reminder.** `Database.get_expiring_subscriptions` also reads payers without an active row (status `paid` or `support_topic`) by `users.subscription_expiry`. Whoever paid only with Stars before this change is reminded too, with no backfill. A row's holder is read by the row, as before; nobody else is added.
-- **Prod:** not read or touched by this change; the deploy is the owner's word.
+- **Prod:** deployed 2026-12-02 09:01 UTC (d49f7c1), on the owner's word.
+  - Before the deploy, with the owner's OK, a read-only count found one bot client the first sweep would take off: a site's subscription that had lapsed.
+  - On the owner's word that subscription was extended, and a recount found none.
 - **Diagram:** `docs/flows/09-payments.md` (PR #98): steps A10, A13, B8, B17, B18, C4, D2, D6, and a step for a payment delivered again.
 - **Tests** (real sqlite; each fix was undone by text replacement and its tests went red):
   - `tests/integration/test_stars_charge_once.py`: a polling run that stops before it confirms the batch, then a second one; a grant cut short before and after its write; the backup copy keeps the ledger.
   - `tests/integration/test_paid_until_extension.py`: the same date from all three surfaces; a server clock five hours off UTC.
   - `tests/integration/test_sub_fallback_provisioning.py::TestLapsedPayer`: a fake 2.8.x panel with delClient; every /sub format, /kit, a payment and a second lapse.
   - `TestSweep` and `TestSweepJob` there: one user per case and a client that is not the bot's, prod's users table with a shared uuid, a refused delete, a silent panel, a payment right after the sweep, the hourly job and its audit rows.
+  - `TestWhatTheLogShows` there covers what bot.log shows:
+    - a refused login in each of the four callers, with nothing but its status code;
+    - one line for each way a run ends.
   - `tests/integration/test_expiry_reminder.py`: the row, and the hourly job with and without one.
   - `tests/unit/test_billing.py`, `tests/unit/test_fallback_node.py`.

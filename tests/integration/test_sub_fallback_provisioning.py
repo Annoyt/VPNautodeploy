@@ -36,6 +36,7 @@ asserted about the panel, including what it did NOT see.
 
 import asyncio
 import json
+import logging
 import socket
 import sqlite3
 import threading
@@ -65,6 +66,7 @@ UUID = '0f9e8d7c-6b5a-4f3e-8d2c-1b0a9f8e7d6c'
 EMAIL = 'user_u1_1@nekovo.ru'
 BASE = '/sub'          # the reserve panel's webBasePath
 INBOUND = 1
+LOGIN_MSG = 'login-msg-marker'     # the panel's words on a refused login
 # "Answers at once": far below the panel's 15-s timeout, which an inline
 # call would wait out; generous for a slow CI runner.
 FAST = 3.0
@@ -74,7 +76,8 @@ class FakePanel:
     """The reserve x-ui 2.8.x panel, as much of it as FallbackNodeService uses:
     form login, GET inbound, POST addClient, POST delClient/<uuid> (which
     answers success=false for a uuid it does not have, and for every uuid
-    with ``refuse_deletes``). ``healthy=False`` answers 500;
+    with ``refuse_deletes``). ``refuse_login=<status>`` answers the login
+    with that status and success=false. ``healthy=False`` answers 500;
     ``garbage=True`` answers the inbound read with an HTML page (what x-ui
     serves for a dropped session) — an answer, just not JSON."""
 
@@ -84,6 +87,7 @@ class FakePanel:
         self.healthy = True
         self.garbage = False
         self.refuse_deletes = False
+        self.refuse_login = None
         panel = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -122,6 +126,9 @@ class FakePanel:
                 if not panel.healthy:
                     return self._reply({'success': False}, 500)
                 if self.path == f'{BASE}/login':
+                    if panel.refuse_login is not None:
+                        return self._reply({'success': False, 'msg': LOGIN_MSG},
+                                           panel.refuse_login)
                     return self._reply({'success': True})
                 if self.path == f'{BASE}/panel/api/inbounds/addClient':
                     for client in json.loads(json.loads(raw)['settings'])['clients']:
@@ -964,3 +971,116 @@ class _RecordedTrigger:
 
     def __init__(self, *args, **kwargs):
         self.args, self.kwargs = args, kwargs
+
+
+USER_MARK, PASS_MARK = 'user-marker-3c9', 'pass-marker-7d1'
+
+
+def _lines(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == 'bot.services.fallback_node']
+
+
+def _outcomes(caplog):
+    """The lines that say how a sweep ended."""
+    return [m for m in _lines(caplog) if m.startswith(
+        ('fallback_node: sweep done', 'fallback_node: sweep skipped'))]
+
+
+class TestWhatTheLogShows:
+    """bot.log tells a sweep that removed nothing from one that never read
+    the panel. A login the panel turns down is logged with its status code
+    and nothing else, by every caller. Every sweep on a configured reserve
+    writes one line of how it ended. Both used to be silent: a refused
+    login and a quiet sweep left the same trace, APScheduler's «executed
+    successfully»."""
+
+    def _svc(self, panel):
+        return FallbackNodeService(_config(panel.url, FALLBACK_NODE_XUI_USER=USER_MARK,
+                                           FALLBACK_NODE_XUI_PASS=PASS_MARK))
+
+    @pytest.mark.parametrize('status, shown', [
+        (200, 'HTTP 200, success false'),
+        (401, 'HTTP 401'),
+        (404, 'HTTP 404'),
+        (502, 'HTTP 502'),
+    ])
+    def test_a_refused_login_logs_its_code_and_nothing_else(
+            self, tmp_path, panel, clock, caplog, status, shown):
+        db = Database(str(tmp_path / 'bot.db'))
+        _panel_with(panel, _seed_mixed(db))
+        panel.refuse_login = status
+        with caplog.at_level(logging.INFO, logger='bot.services.fallback_node'):
+            assert self._svc(panel).sweep(db) is None
+        assert f'fallback_node: panel did not let the bot in ({shown})' in _lines(caplog)
+        for secret in (LOGIN_MSG, USER_MARK, PASS_MARK):
+            assert secret not in caplog.text
+        assert (panel.logins(), panel.deletes()) == (1, 0)
+
+    @pytest.mark.parametrize('call', ['ensure_client', 'drop_client', 'sweep', 'remove_client'])
+    def test_every_caller_logs_a_refused_login(self, tmp_path, panel, clock, caplog, call):
+        db = Database(str(tmp_path / 'bot.db'))
+        cases = _seed_mixed(db)
+        _panel_with(panel, cases)
+        panel.refuse_login = 403
+        lapsed = db.get_user(cases['lapsed'][0])
+        args = {'ensure_client': (db.get_user(cases['paying'][0]),),
+                'drop_client': (lapsed,),
+                'sweep': (db,),
+                'remove_client': (lapsed.uuid,)}[call]
+        with caplog.at_level(logging.INFO, logger='bot.services.fallback_node'):
+            assert not getattr(self._svc(panel), call)(*args)
+        assert _lines(caplog).count(
+            'fallback_node: panel did not let the bot in (HTTP 403)') == 1
+        assert (panel.logins(), panel.adds(), panel.deletes()) == (1, 0, 0)
+
+    @pytest.mark.parametrize('case, outcome', [
+        ('nothing_to_remove', 'sweep done, 3 clients on the panel: removed 0, failed 0'),
+        ('four_to_remove', 'sweep done, 8 clients on the panel: removed 4, failed 0'),
+        ('deletes_refused', 'sweep done, 8 clients on the panel: removed 0, failed 4'),
+        ('login_refused', 'sweep skipped, no login to the panel'),
+        ('inbound_unreadable', 'sweep skipped, the panel could not be read: '),
+        ('skip_window',
+         f'sweep skipped, the panel was unreachable less than {_PANEL_SKIP_S} s ago'),
+        ('users_unreadable', 'sweep skipped, users unreadable: '),
+    ])
+    def test_every_hourly_run_writes_one_line_of_how_it_ended(
+            self, tmp_path, panel, clock, caplog, case, outcome):
+        from bot.services.notifications import NotificationService
+        db = Database(str(tmp_path / 'bot.db'))
+        cases = _seed_mixed(db)
+        _panel_with(panel, cases)
+        if case == 'nothing_to_remove':     # what the first run on prod should log
+            panel.clients = {f'user_u{c}_{c}@nekovo.ru': u
+                             for c, u in (cases['paying'], cases['no_date'])}
+            panel.clients[FOREIGN[0]] = FOREIGN[1]
+        elif case == 'deletes_refused':
+            panel.refuse_deletes = True
+        elif case == 'login_refused':
+            panel.refuse_login = 200
+        elif case == 'inbound_unreadable':
+            panel.garbage = True
+        elif case == 'skip_window':
+            FallbackNodeService._skip_panel()
+        elif case == 'users_unreadable':
+            db = _UsersOnly(tmp_path / 'no-such-table.db')
+        with caplog.at_level(logging.INFO, logger='bot.services.fallback_node'):
+            NotificationService(MagicMock(), db, _config(panel.url))._sweep_fallback_node_sync()
+        [line] = _outcomes(caplog)
+        assert line.startswith('fallback_node: ' + outcome)
+
+    def test_a_silent_panel_writes_its_line_too(self, tmp_path, hanging, clock, caplog,
+                                                monkeypatch):
+        monkeypatch.setattr(fallback_node, '_PANEL_TIMEOUT_S', 0.5)
+        db = Database(str(tmp_path / 'bot.db'))
+        _seed_mixed(db)
+        with caplog.at_level(logging.INFO, logger='bot.services.fallback_node'):
+            assert FallbackNodeService(_config(hanging.url)).sweep(db) is None
+        [line] = _outcomes(caplog)
+        assert line.startswith('fallback_node: sweep skipped, the panel did not answer (')
+
+    def test_no_reserve_no_line(self, tmp_path, panel, clock, caplog):
+        db = Database(str(tmp_path / 'bot.db'))
+        _seed_mixed(db)
+        with caplog.at_level(logging.INFO, logger='bot.services.fallback_node'):
+            assert FallbackNodeService(_config(panel.url, FALLBACK_NODE_HOST='')).sweep(db) is None
+        assert _lines(caplog) == [] and panel.calls == []
