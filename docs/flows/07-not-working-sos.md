@@ -27,7 +27,7 @@ flowchart TD
     A8 -->|кнопка| A15["«📦 Офлайн-комплект» или /kit"]
     A15 --> A16{"Ключ есть, за 10 мин не слали?"}
     A16 -->|нет| A17["Отказ или «⏳ Комплект уже отправлен»"]
-    A16 -->|да| A18["Платному: клиент DE до срока, после — снять"]
+    A16 -->|да| A18["Клиент DE: плательщику до срока, иначе снять"]
     A18 --> A19["Инструкция и два файла"]
     A19 -->|"не ушло"| A20["«⚠️ Не получилось», лимит снят"]
     A8 -->|кнопка| A21["«📶 Раздать VPN соседям» или /share"]
@@ -173,7 +173,7 @@ flowchart TD
 | A15 | `sos:kit` под ответом или /kit; файлы уходят в личку нажавшего, даже из группы. | `bot/handlers/callbacks/sos.py` · `SosCallbackHandler.handle`; `bot/handlers/commands.py` · `CommandHandler.handle_kit` |
 | A16 | Нужен ключ; один комплект в 10 минут (счётчик в памяти). | `bot/services/sos.py` · `SosService.send_kit`; `bot/services/sos.py` · `KIT_RATE_LIMIT_S` |
 | A17 | «⚠️ Сначала получите ключ» или «⏳ Комплект уже отправлен N мин назад — файлы выше в чате». | `bot/services/sos.py` · `no_key_text`; `bot/services/sos.py` · `kit_repeat_text` |
-| A18 | В фоновом потоке платному (paid, support_topic) сначала то же, что у /sub ([06](06-subscription-serving.md), C4): пока срок не прошёл, на резервной ноде DE заводится клиент, после срока — снимается; сбой — только в журнал. Файлы комплекта несут сервер DE только до срока. | `bot/services/sos.py` · `SosService.send_kit`; `bot/services/fallback_node.py` · `FallbackNodeService.sync_client` |
+| A18 | В фоновом потоке статусам paid и support_topic сначала то же, что у /sub ([06](06-subscription-serving.md), C4): плательщику, пока срок не прошёл, на резервной ноде DE заводится клиент; истёкшему плательщику и демо с открытым тикетом — снимается; сбой — только в журнал. Файлы комплекта несут сервер DE только плательщику до срока. | `bot/services/sos.py` · `SosService.send_kit`; `bot/services/fallback_node.py` · `FallbackNodeService.sync_client` |
 | A19 | Текст «📦 Офлайн-комплект», затем NekoVPN-emergency.yaml (аварийный каскад целиком, как `/sub?format=clash&emergency=1`, но без близнецов `-sf` и проверки big для NekoVPN и с `xhr`, если он включён) и NekoVPN-emergency.json (sing-box для Hiddify). | `bot/services/sos.py` · `build_kit`; `bot/services/sos.py` · `kit_intro_text`; `bot/services/sos.py` · `kit_captions` |
 | A20 | Файл не принят: «⚠️ Не получилось отправить комплект…», лимит снимается, можно повторить. | `bot/services/sos.py` · `kit_error_text`; `bot/services/sos.py` · `SosService.send_kit` |
 | A21 | `sos:share` под ответом или /share; ключ не нужен. | `bot/handlers/callbacks/sos.py` · `SosCallbackHandler.handle`; `bot/handlers/commands.py` · `CommandHandler.handle_share` |
