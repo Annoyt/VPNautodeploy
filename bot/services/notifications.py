@@ -2126,7 +2126,7 @@ class NotificationService:
         """Hourly: clients of the users the DE reserve is no longer for come
         off its panel (``FallbackNodeService.sweep``; AGENTS.md §75). Each
         one taken off gets an audit row (auto / de_sweep, with the reason).
-        Never raises."""
+        The sweep itself logs how every run ended. Never raises."""
         try:
             from bot.services.fallback_node import FallbackNodeService
             report = FallbackNodeService(self.config).sweep(self.db)
@@ -2140,10 +2140,6 @@ class NotificationService:
                 self.db.log_admin_action('auto', 'de_sweep', str(chat_id), reason)
             except Exception:
                 pass
-        if report['removed'] or report['failed']:
-            logger.info(
-                f"fallback sweep: removed {len(report['removed'])}, "
-                f"failed {len(report['failed'])} of {report['clients']} clients")
 
     def _snapshot_traffic_sync(self):
         """Snapshot current x-ui traffic counters into traffic_history.

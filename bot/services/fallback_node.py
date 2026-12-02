@@ -29,6 +29,9 @@ Design
   ``/panel/api/inbounds/addClient`` / ``delClient/<uuid>`` endpoints, no
   CSRF dance (unlike the 3.5 panel on the exit node).
 - Self-signed panel cert → ``verify=False`` scoped to this session only.
+- **What the log shows**: a refused login writes the panel's status code
+  and nothing else, and every sweep writes how it ended. A sweep that
+  removed nothing can be told from one that never read the panel.
 
 Config (all optional — empty host disables everything):
     FALLBACK_NODE_HOST          client-facing address (<reserve-node-ip>)
@@ -239,6 +242,12 @@ class FallbackNodeService:
         return s
 
     def _login(self, s: requests.Session) -> bool:
+        """True once the panel lets the bot in. A panel that answers and
+        says no is logged with its status code and nothing else: the
+        panel's words and the bot's credentials stay out of the log. Every
+        caller (ensure_client, drop_client, sweep, remove_client) logs in
+        first, so a changed password shows in bot.log by the next hourly
+        sweep at the latest."""
         try:
             r = s.post(
                 f'{self._base()}/login',
@@ -248,7 +257,11 @@ class FallbackNodeService:
                 },
                 timeout=_PANEL_TIMEOUT_S,
             )
-            return r.status_code == 200 and r.json().get('success') is True
+            if r.status_code == 200 and r.json().get('success') is True:
+                return True
+            answer = f'HTTP {r.status_code}' + (', success false' if r.status_code == 200 else '')
+            logger.warning(f'fallback_node: panel did not let the bot in ({answer})')
+            return False
         except _UNREACHABLE:
             raise   # no answer at all: ensure_client skips the panel for a while
         except Exception as e:
@@ -438,7 +451,13 @@ class FallbackNodeService:
         configured, the users cannot be read, or the panel is in its skip
         window, does not let the bot in or does not answer. A panel that
         stops answering mid-way ends the run, with the rest as failed.
-        Never raises."""
+        Never raises.
+
+        On a configured reserve every run logs how it ended:
+        ``sweep done, … removed N, failed M`` (removing nothing as well),
+        or ``sweep skipped, …`` with the reason. A refused login also
+        writes the panel's status code (``_login``), so a quiet run can
+        be told from a run that never read the panel."""
         if not (self.enabled and self._api_configured):
             return None
         try:
@@ -462,6 +481,8 @@ class FallbackNodeService:
         for key in keep:
             drop.pop(key, None)
         if self._panel_skipped():
+            logger.info(f'fallback_node: sweep skipped, the panel was unreachable '
+                        f'less than {_PANEL_SKIP_S} s ago')
             return None
 
         urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -469,16 +490,17 @@ class FallbackNodeService:
         try:
             s = self._new_session()
             if not self._login(s):
+                logger.warning('fallback_node: sweep skipped, no login to the panel')
                 return None
             # one uuid once, even listed under two emails
             on_panel = list(dict.fromkeys(
                 str(u).strip() for u in self._get_client_uuids(s).values() if u))
         except _UNREACHABLE as e:
             self._skip_panel()
-            logger.warning(f'fallback_node: panel did not answer ({e}) — sweep skipped')
+            logger.warning(f'fallback_node: sweep skipped, the panel did not answer ({e})')
             return None
         except Exception as e:
-            logger.warning(f'fallback_node: sweep failed to read the panel: {e}')
+            logger.warning(f'fallback_node: sweep skipped, the panel could not be read: {e}')
             return None
         report['clients'] = len(on_panel)
         stale = [(panel_id, drop[panel_id.lower()]) for panel_id in on_panel
@@ -501,6 +523,8 @@ class FallbackNodeService:
                 logger.info(f'fallback_node: sweep removed the client of {chat_id} ({reason})')
             else:
                 report['failed'].append(chat_id)
+        logger.info(f"fallback_node: sweep done, {report['clients']} clients on the panel: "
+                    f"removed {len(report['removed'])}, failed {len(report['failed'])}")
         return report
 
     def _delete(self, s: requests.Session, uuid: str) -> bool:
