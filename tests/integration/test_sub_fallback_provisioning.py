@@ -26,6 +26,11 @@ its own, so a lapsed payer's profile used to keep the reserve and their
 client kept working. Now their profile has none, and their /sub or /kit takes
 the client off the panel; a payment brings it back on the next fetch.
 
+Payers only (TestDemoTicket): a ticket keeps the reserve when it is a
+payer's, with a paid-until date or 'paid' before it. A demo user with an
+open ticket gets none and loses a client left from before, the owner's
+decision of 2026-12-02.
+
 Level 2: the /sub handler on a REAL sqlite with the real builders and the
 real FallbackNodeService, which talks HTTP to a fake 2.8.x panel on
 127.0.0.1:0, or to a socket that accepts the connection and never answers.
@@ -285,11 +290,12 @@ def _config(panel_url, **over):
     return SimpleNamespace(**cfg)
 
 
-def _server(tmp_path, panel_url, status='paid', paid_until=None):
+def _server(tmp_path, panel_url, status='paid', paid_until=None, previous_state=None):
     db = Database(str(tmp_path / 'bot.db'))
     db._users.save(User(chat_id='1', username='u1', status=status, uuid=UUID,
                         email=EMAIL, quota_gb=100.0, lang='ru',
-                        subscription_expiry=paid_until.isoformat() if paid_until else None))
+                        subscription_expiry=paid_until.isoformat() if paid_until else None,
+                        previous_state=previous_state))
     db.set_setting('cascade_protocol_order', json.dumps(['reality', 'hy2', 'ws', 'stls']))
     srv = WebAppServer(_config(panel_url), db, xui_service=Mock())
     srv.xui.get_client_traffic = AsyncMock(return_value={'upload': 1, 'download': 2})
@@ -701,14 +707,6 @@ class TestLapsedPayer:
         assert panel.clients == {}
 
     @pytest.mark.asyncio
-    async def test_a_ticket_without_a_date_is_unchanged(self, tmp_path, panel, clock):
-        # support_topic without a paid-until date: the status rule as before.
-        srv, _db = _server(tmp_path, panel.url, status='support_topic')
-        assert _de_served(await _sub(srv))
-        await _flush(srv)
-        assert panel.clients == {EMAIL: UUID}
-
-    @pytest.mark.asyncio
     async def test_a_failed_delete_is_asked_again(self, tmp_path, panel, clock):
         panel.clients = {EMAIL: UUID}
         panel.healthy = False
@@ -747,6 +745,70 @@ class TestLapsedPayer:
         assert panel.deletes() == 2
 
 
+class TestDemoTicket:
+    """support_topic without a paid-until date and without 'paid' before it:
+    a demo user's open ticket. No reserve, the owner's decision of
+    2026-12-02 and the RU-zone's rule; a payer's ticket keeps it."""
+
+    def _demo_ticket(self, tmp_path, panel):
+        return _server(tmp_path, panel.url, status='support_topic', previous_state='demo')
+
+    @pytest.mark.asyncio
+    async def test_no_format_carries_the_reserve(self, tmp_path, panel, clock):
+        srv, _db = self._demo_ticket(tmp_path, panel)
+        assert not _de_served(await _sub(srv))
+        for fmt in ('clash', 'links', 'xray'):
+            resp = await _sub(srv, query={'format': fmt})
+            assert resp.status == 200
+            assert 'user_u1_1-de' not in resp.text, fmt
+            assert '198.51.100.9' not in resp.text, fmt      # the reserve's address
+
+    @pytest.mark.asyncio
+    async def test_their_client_comes_off_the_panel(self, tmp_path, panel, clock):
+        # A client left from before 2026-12-02, when a ticket kept the reserve.
+        panel.clients = {EMAIL: UUID, FOREIGN[0]: FOREIGN[1]}
+        srv, _db = self._demo_ticket(tmp_path, panel)
+        await _timed_sub(srv)
+        await _flush(srv)
+        assert panel.clients == {FOREIGN[0]: FOREIGN[1]}
+        assert (panel.adds(), panel.deletes()) == (0, 1)
+
+    def test_the_kit_takes_it_off_too(self, tmp_path, panel, clock):
+        panel.clients = {EMAIL: UUID}
+        _srv, db = self._demo_ticket(tmp_path, panel)
+        bot = TestKit()._kit(db, _config(panel.url))
+        assert panel.clients == {}
+        for call in bot.send_document.call_args_list:
+            assert b'user_u1_1-de' not in call.kwargs['content'], call.kwargs['filename']
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize('previous, days', [('paid', None), ('demo', 10)])
+    async def test_a_payers_ticket_keeps_it(self, tmp_path, panel, clock, previous, days):
+        # 'paid' before the ticket, or a paid-until date ahead.
+        until = _utcnow() + timedelta(days=days) if days else None
+        srv, _db = _server(tmp_path, panel.url, status='support_topic',
+                           paid_until=until, previous_state=previous)
+        assert _de_served(await _sub(srv))
+        await _flush(srv)
+        assert panel.clients == {EMAIL: UUID}
+        assert panel.deletes() == 0
+
+    @pytest.mark.asyncio
+    async def test_a_payment_brings_it(self, tmp_path, panel, clock):
+        panel.clients = {EMAIL: UUID}
+        srv, db = self._demo_ticket(tmp_path, panel)
+        await _sub(srv)
+        await _flush(srv)
+        assert panel.clients == {}
+        user = db.get_user('1')
+        user.status = 'paid'
+        user.subscription_expiry = (_utcnow() + timedelta(days=30)).isoformat()
+        db.save_user(user)
+        assert _de_served(await _sub(srv))
+        await _flush(srv)
+        assert panel.clients == {EMAIL: UUID}                  # the same uuid
+
+
 class _UsersOnly:
     """A database whose users table is built by hand (prod's shape, say):
     the sweep reads it through ``_connect`` and nothing else."""
@@ -764,25 +826,30 @@ def _seed_mixed(db):
     past = (_utcnow() - timedelta(days=1)).isoformat()
     future = (_utcnow() + timedelta(days=10)).isoformat()
     cases = {
-        'lapsed':        ('paid', past),
-        'paying':        ('paid', future),
-        'no_date':       ('paid', None),
-        'demo_ticket':   ('support_topic', None),
-        'lapsed_ticket': ('support_topic', past),
-        'demo':          ('demo', None),
-        'banned':        ('banned', None),
+        'lapsed':        ('paid', past, None),
+        'paying':        ('paid', future, None),
+        'no_date':       ('paid', None, None),
+        'payer_ticket':  ('support_topic', None, 'paid'),
+        'demo_ticket':   ('support_topic', None, 'demo'),
+        'lapsed_ticket': ('support_topic', past, 'paid'),
+        'demo':          ('demo', None, None),
+        'banned':        ('banned', None, None),
     }
     out = {}
-    for n, (case, (status, until)) in enumerate(cases.items(), start=10):
+    for n, (case, (status, until, previous)) in enumerate(cases.items(), start=10):
         uuid = f'0f9e8d7c-6b5a-4f3e-8d2c-{n:012d}'
         db._users.save(User(chat_id=str(n), username=f'u{n}', status=status, uuid=uuid,
                             email=f'user_u{n}_{n}@nekovo.ru', quota_gb=100.0, lang='ru',
-                            subscription_expiry=until))
+                            subscription_expiry=until, previous_state=previous))
         out[case] = (str(n), uuid)
     return out
 
 
 FOREIGN = ('someone_else@example.com', '11111111-2222-4333-8444-555555555555')
+
+# _seed_mixed's cases by what the sweep does with their clients.
+KEPT = ('paying', 'no_date', 'payer_ticket')
+REMOVED = ('lapsed', 'demo_ticket', 'lapsed_ticket', 'demo', 'banned')
 
 
 def _panel_with(panel, cases):
@@ -805,14 +872,16 @@ class TestSweep:
         report = self._sweep(db, panel)
 
         kept = {u for u in panel.clients.values()}
-        assert kept == {cases[c][1] for c in ('paying', 'no_date', 'demo_ticket')} | {FOREIGN[1]}
+        assert kept == {cases[c][1] for c in KEPT} | {FOREIGN[1]}
         assert sorted(c for c, _reason in report['removed']) == sorted(
-            cases[c][0] for c in ('lapsed', 'lapsed_ticket', 'demo', 'banned'))
+            cases[c][0] for c in REMOVED)
         reasons = dict(report['removed'])
         assert reasons[cases['lapsed'][0]].startswith('paid until ')
+        assert reasons[cases['lapsed_ticket'][0]].startswith('paid until ')
         assert reasons[cases['demo'][0]] == 'status demo'
-        assert report['failed'] == [] and report['clients'] == 8
-        assert (panel.logins(), panel.adds(), panel.deletes()) == (1, 0, 4)
+        assert reasons[cases['demo_ticket'][0]] == 'status support_topic, previous_state demo'
+        assert report['failed'] == [] and report['clients'] == 9
+        assert (panel.logins(), panel.adds(), panel.deletes()) == (1, 0, 5)
 
     def test_a_second_run_finds_nothing(self, tmp_path, panel, clock):
         db = Database(str(tmp_path / 'bot.db'))
@@ -820,7 +889,7 @@ class TestSweep:
         self._sweep(db, panel)
         report = self._sweep(db, panel)
         assert report['removed'] == [] and report['failed'] == []
-        assert (panel.logins(), panel.deletes()) == (2, 4)
+        assert (panel.logins(), panel.deletes()) == (2, 5)
 
     def test_prods_users_table(self, tmp_path, panel, clock):
         # Prod's older table: no UNIQUE on uuid, so two rows may share one;
@@ -858,10 +927,9 @@ class TestSweep:
         panel.refuse_deletes = True
         report = self._sweep(db, panel)
         assert report['removed'] == []
-        assert sorted(report['failed']) == sorted(
-            cases[c][0] for c in ('lapsed', 'lapsed_ticket', 'demo', 'banned'))
+        assert sorted(report['failed']) == sorted(cases[c][0] for c in REMOVED)
         panel.refuse_deletes = False
-        assert len(self._sweep(db, panel)['removed']) == 4
+        assert len(self._sweep(db, panel)['removed']) == 5
 
     def test_a_silent_panel_ends_the_run(self, tmp_path, hanging, clock, monkeypatch):
         monkeypatch.setattr(fallback_node, '_PANEL_TIMEOUT_S', 0.5)
@@ -940,8 +1008,7 @@ class TestSweepJob:
         with db._connect() as conn:
             rows = conn.execute("SELECT admin_id, target_id, details FROM admin_actions"
                                 " WHERE action = 'de_sweep' ORDER BY target_id").fetchall()
-        assert [(r[0], r[1]) for r in rows] == sorted(
-            ('auto', cases[c][0]) for c in ('lapsed', 'lapsed_ticket', 'demo', 'banned'))
+        assert [(r[0], r[1]) for r in rows] == sorted(('auto', cases[c][0]) for c in REMOVED)
         assert dict((r[1], r[2]) for r in rows)[cases['banned'][0]] == 'status banned'
 
     def test_never_raises(self, tmp_path, monkeypatch):
@@ -1035,8 +1102,8 @@ class TestWhatTheLogShows:
 
     @pytest.mark.parametrize('case, outcome', [
         ('nothing_to_remove', 'sweep done, 3 clients on the panel: removed 0, failed 0'),
-        ('four_to_remove', 'sweep done, 8 clients on the panel: removed 4, failed 0'),
-        ('deletes_refused', 'sweep done, 8 clients on the panel: removed 0, failed 4'),
+        ('five_to_remove', 'sweep done, 9 clients on the panel: removed 5, failed 0'),
+        ('deletes_refused', 'sweep done, 9 clients on the panel: removed 0, failed 5'),
         ('login_refused', 'sweep skipped, no login to the panel'),
         ('inbound_unreadable', 'sweep skipped, the panel could not be read: '),
         ('skip_window',
