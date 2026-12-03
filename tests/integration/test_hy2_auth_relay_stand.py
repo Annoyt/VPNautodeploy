@@ -11,8 +11,8 @@ What it pins:
     does not; once the memory bound has passed, the remembered key does not
     either;
   * tunnel users cannot reach the relay: hysteria in a network namespace of
-    its own with the ACL of AGENTS.md §52 (read from AGENTS.md itself), the
-    relay listening on that namespace's loopback. Through the tunnel the
+    its own with the ACL of §52 (read from the section itself,
+    docs/insights/52-*.md), the relay listening on that namespace's loopback. Through the tunnel the
     relay is out of reach by every spelling of loopback (127.0.0.1,
     localhost, a name that resolves to 127.0.0.1, 0.0.0.0, the IPv4-mapped
     form) and by the server's own address (it listens on loopback only),
@@ -302,8 +302,11 @@ class TestBotUpAndDown:
 # --------------------------------------------- tunnel users and the listener --
 
 def _documented_acl():
-    """The ACL AGENTS.md §52 tells the owner to add to both hysteria configs."""
-    text = (REPO / 'AGENTS.md').read_text()
+    """The ACL §52 tells the owner to add to both hysteria configs. The
+    section's text lives in docs/insights/ since 2026-11-19 (the number is
+    the file's prefix, AGENTS.md's index)."""
+    (section,) = (REPO / 'docs' / 'insights').glob('52-*.md')
+    text = section.read_text()
     blocks = [b for b in re.findall(r'```yaml\n(.*?)```', text, re.S) if b.lstrip().startswith('acl:')]
     assert len(blocks) == 1, blocks
     acl = textwrap.dedent(blocks[0])
