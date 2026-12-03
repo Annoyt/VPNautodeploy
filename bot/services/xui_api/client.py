@@ -57,11 +57,12 @@ class XUIAPIClient:
           (RFC 6265); without the session cookie the login POST 403s. So
           the jar is created with ``unsafe=True``.
         * The bot's sync wrappers run each call in a fresh ``asyncio.run``
-          loop. An aiohttp session is bound to the loop it was created on,
-          so a session kept from a previous (now-closed) loop must be
-          discarded — reusing it raises "Event loop is closed". We detect a
-          loop change and rebuild, forcing a re-login (the old cookie jar
-          goes with the old session).
+          loop, and close the call's session before that loop ends
+          (``XUIService._run_sync``). An aiohttp session is bound to the
+          loop it was created on, so a session of another loop or a closed
+          one must be discarded — reusing it raises "Event loop is closed".
+          We detect that and rebuild, forcing a re-login (the old cookie
+          jar goes with the old session).
         """
         try:
             loop = asyncio.get_running_loop()
