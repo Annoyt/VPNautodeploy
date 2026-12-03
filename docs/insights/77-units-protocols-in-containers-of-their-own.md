@@ -78,6 +78,13 @@
   - `unit_report_batches`: the batch ids, kept 14 days.
 - **`GET /api/admin/units`.** The dashboard's view: no uuid, label or address.
 
+- **What does not fit is not refused.** A 400 would stall the agent's spool for good, so the bot answers 400 only for a broken shape: not an object, a bad node, a block that is not a list, a batch with a bad id, ts or rows.
+  - Batches past 1440 in one report are not acknowledged and come again.
+  - A batch over 5000 rows is neither stored nor acknowledged.
+  - A bad row is skipped and counted in `skipped`.
+- **A report is stored in one transaction.** A batch seen before is acknowledged again, not added.
+- **A label resolves to the chat_id of the keyed user whose uuid hashes to it.** Where two rows share a uuid (prod's users table has no UNIQUE on it), the one whose status holds a key wins.
+
 Unit traffic is recorded but not counted in the quota yet.
 
 ## Not yet
@@ -97,4 +104,5 @@ Unit traffic is recorded but not counted in the quota yet.
   - the lock lived as long as main()'s frame.
 - `tests/integration/test_unit_agent_stand.py` (`requires_docker`): real docker and the pinned image, from `new-unit` to `remove-unit`.
 - `tests/unit/test_install_unit_agent_sh.py`: the installer.
-- `tests/integration/test_units_api.py`: the bot's routes.
+- `tests/integration/test_units_api.py`: the bot's routes, 78 tests, 14 mutants killed.
+- `tests/integration/test_units_contract.py`: the agent's own `sync` against the bot's real routes and a real sqlite. It catches a drift on either side: another label, a batch counted twice, a field renamed, a timestamp in milliseconds (4 mutants killed).
