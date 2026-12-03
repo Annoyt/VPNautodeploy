@@ -168,7 +168,7 @@ flowchart TD
 | A6 | Синк xhr-exit оставляет в конфиге только ключи, которых пускает панель (то же правило: enable, квота, срок; и клиент с этим uuid в панели есть); байты этого запуска доливаются раньше. Выключенный вернётся, когда панель его снова включит. | `scripts/setup_xhr_exit.sh` · `cmd_gate`; `scripts/setup_xhr_exit.sh` · `off_reason` |
 | A7 | Колбэк hysteria на новое подключение решает по кэшу ответа панели, панель в этот момент не ждётся: enable = false или up + down ≥ total → отказ. Кэш старше 30 с обновляется в фоне, старше 6 ч забывается; без кэша (первое подключение после рестарта бота) пускает. Тем же правилом строится список ключей для реле на exit. | `bot/core/web_server.py` · `WebAppServer._hy2_quota_denies`; `bot/core/web_server.py` · `WebAppServer._schedule_hy2_quota_refresh`; `bot/core/web_server.py` · `WebAppServer._hy2_keys_payload` |
 | A8 | Задача traffic_botdb_sync в планировщике бота, каждые 10 мин. | `bot/services/notifications.py` · `NotificationService.start_scheduler`; `bot/services/notifications.py` · `NotificationService._sync_traffic_to_botdb_sync` |
-| A9 | Одно чтение панели на все ключи: {email: upload, download, total}. На entry локальной x-ui.db нет, поэтому через API; ошибка API даёт пустой ответ. | `bot/services/xui_service.py` · `XUIService.get_all_traffic`; `bot/services/xui_api/client.py` · `XUIAPIClient.get_all_clients_stats` |
+| A9 | Одно чтение панели на все ключи: {email: upload, download, total}. На entry локальной x-ui.db нет, поэтому через API; ошибка API даёт пустой ответ. Чтение идёт в своём цикле событий: вход в панель, список инбаундов; сессию к панели оно закрывает до конца цикла, следующий запуск входит заново. Пока закрытия не было (код до 03.12.2026), каждый запуск оставлял в bot.log пару ERROR «Unclosed client session» / «Unclosed connector». | `bot/services/xui_service.py` · `XUIService.get_all_traffic`; `bot/services/xui_service.py` · `XUIService._run_sync`; `bot/services/xui_service.py` · `XUIService._closing_session`; `bot/services/xui_api/client.py` · `XUIAPIClient.get_all_clients_stats` |
 | A10 | Пустой ответ — запуск кончается сразу. | `bot/services/notifications.py` · `NotificationService._sync_traffic_to_botdb_sync` |
 | A11 | До следующего запуска ничего не происходит. | `bot/services/notifications.py` · `NotificationService._sync_traffic_to_botdb_sync`; `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
 | A12 | Для каждого email панели: users.traffic_up / traffic_down в ГБ (3 знака) и last_traffic_update. Ошибка записи — запуск кончается без предупреждений. Колонки ГБ читает только перенос аккаунта при связке почты (§68); дашборд и /stats берут панель вживую, карточка дашборда показывает лишь last_traffic_update. | `bot/services/notifications.py` · `NotificationService._sync_traffic_to_botdb_sync` |
@@ -271,10 +271,10 @@ flowchart TD
 | A6 | `tests/unit/test_setup_xhr_exit_sh.py::TestPanelGate` |
 | A7 | `tests/unit/test_web_server.py::TestHy2AuthQuotaGate`; `tests/integration/test_hy2_auth_relay.py::TestKeyList::test_the_list_is_what_the_live_callback_lets_in` |
 | A8 | — |
-| A9 | `tests/unit/test_xui_api_mode.py`; `tests/unit/test_xui_api_client.py::TestXUIAPIClient::test_get_all_clients_stats` |
-| A10 | — |
+| A9 | `tests/unit/test_xui_api_mode.py`; `tests/unit/test_xui_api_client.py::TestXUIAPIClient::test_get_all_clients_stats`; `tests/integration/test_panel_session_closed.py::TestTrafficMirror::test_a_run_leaves_no_session_open`; `tests/integration/test_panel_session_closed.py::TestRunSync` |
+| A10 | `tests/integration/test_panel_session_closed.py::TestTrafficMirror::test_an_empty_panel_ends_the_run_with_nothing_written` |
 | A11 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_unlimited_and_low_usage_silent`; `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_dedup_within_month` |
-| A12 | — |
+| A12 | `tests/integration/test_panel_session_closed.py::TestTrafficMirror::test_a_run_reads_and_writes_what_it_did` |
 | A13 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_unlimited_and_low_usage_silent` |
 | A14 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_demo_gets_buy_hint` |
 | A15 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_demo_gets_buy_hint`; `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_paid_no_buy_hint`; `tests/integration/test_demo_tiers.py::TestQuotaWarnings` |
@@ -366,7 +366,8 @@ flowchart TD
 
 - A2, A5 — у hy2-моста нет ни одного теста: ни сложения байт в client_traffics, ни хранения невнесённого, ни разрыва сессий.
 - A4, C16 — внешнее поведение (панель выключает клиента, клиент показывает квоту) тестами не воспроизводится; тесты только подставляют поле enable.
-- A8, A10, A12 — сама задача-зеркало не тестируется: ни запись users.traffic_up/down, ни выход при пустом ответе панели, ни передача данных в предупреждения. Регистрацию задач в планировщике (A8, E1, E5) не проверяет ничего; B1 и B27 — `TestSchedulerWiring` с настоящим APScheduler (в CI; локально без него тест пропускается).
+- A8 — регистрацию задач в планировщике (A8, E1, E5) не проверяет ничего; B1 и B27 — `TestSchedulerWiring` с настоящим APScheduler (в CI; локально без него тест пропускается).
+- A9–A12 — задачу-зеркало тест запускает против фейковой панели по HTTP, настоящую панель не запускает.
 - A19 — письмо ext_*-пользователю (почтовая ветка доставки) для предупреждений и сбросов не проверено; проверен только Telegram.
 - B2, B10 — ключ со статусом support_topic на 1-е число не продлевает ни один проход; теста на это нет, как и самого продления.
 - B30 — повтор вручную после неудачного догоняющего (§74) не проверен.
