@@ -1,0 +1,72 @@
+# Runbook: the unit agent on exit (AGENTS.md §77)
+
+The agent keeps protocols in containers of their own on exit (`unit-<name>`). The bot decides their users; traffic and online addresses go back to it. Step 1 serves testers only. The panel and the users' tunnel are not touched.
+
+Every step on prod needs the owner's «да» first.
+
+## Before
+
+- **The bot answers the routes.** `deploy_to_entry.sh` with this change.
+- **The testers are set**, one-off, chat_ids separated by spaces:
+  ```
+  app_settings.unit_testers = "<chat_id> <chat_id>"
+  ```
+- **On exit the reporter's settings exist:** `/etc/exit-dpi.env` with `BOT_URL`, `BOT_CA_FILE`, `DPI_REPORT_TOKEN` (§53, §66).
+
+## Install (exit, root, from the rsynced copy)
+
+```bash
+bash /opt/vpn-bot/scripts/install_unit_agent.sh
+```
+
+This installs `/usr/local/lib/nekovpn-units/unit_agent.py`, `/usr/local/sbin/nekovpn-unit-agent`, the service and the timer. The timer does not start yet.
+
+## The first unit
+
+Pick a port free on exit's loopback that nothing else uses: not 443, 8444, 2026, 62789, 9979, 8400, 8402, 22022, 19460 or 8888 (the agent refuses these). Then:
+
+```bash
+nekovpn-unit-agent new-unit --name rt1 --port 19461 --dest www.google.com:443 --sni www.google.com
+nekovpn-unit-agent status
+```
+
+- Do not take `www.microsoft.com` as a dest. Its certificate chain outgrew xray's buffer (§23); the stand of 2026-12-03 failed on it.
+- Behind entry's haproxy the unit expects a PROXY v2 header, as Reality does. `--no-proxy-protocol` is only for a direct test.
+- `new-unit` prints the public half (pbk, short ids). The private key stays in `/etc/nekovpn-units/units.json` (0600).
+
+## Start
+
+```bash
+bash /opt/vpn-bot/scripts/install_unit_agent.sh --enable
+systemctl start nekovpn-unit-agent.service; journalctl -u nekovpn-unit-agent -n 20 --no-pager
+docker ps --filter label=nekovpn.unit --format '{{.Names}} {{.Status}} {{.Ports}}'
+```
+
+The journal shows `unit rt1: starting`, then nothing on a quiet minute.
+
+## Check
+
+```bash
+nekovpn-unit-agent status
+docker exec unit-rt1 xray api inboundusercount -s 127.0.0.1:10085 -tag=unit-in
+```
+
+- The count equals the testers who hold a key.
+- In the dashboard, `GET /api/admin/units` shows the unit `running`, its users, `online_now` and today's bytes.
+
+## When something is off
+
+- **`spec-failed` in the report.** A changed spec did not come up. The previous config runs and the agent retries after 30 min. Fix the spec (`/etc/nekovpn-units/units.json`, then a sync); a fixed spec goes in at once.
+- **`no user list from the bot`.** Users stay as they are. Look at the hop (§53) and the bot.
+- **`report not taken`.** Traffic waits in `/var/lib/nekovpn-units/spool.json`, up to a week. It goes when the bot answers, each batch counted once.
+- **`the bot lists nobody … kept`.** The bot's list is empty and the unit has users. If that is meant, put `UNIT_ALLOW_EMPTY=1` in `/etc/nekovpn-units.env` for one sync.
+
+## Roll back
+
+```bash
+bash /opt/vpn-bot/scripts/install_unit_agent.sh --disable
+nekovpn-unit-agent remove-unit --name rt1
+```
+
+- `--disable` stops the timer; the containers run on as they are.
+- `remove-unit` reads the unit's counters, removes its container, configs and spec, and reports it removed.
