@@ -27,7 +27,7 @@ flowchart TD
     A8 -->|кнопка| A15["«📦 Офлайн-комплект» или /kit"]
     A15 --> A16{"Ключ есть, за 10 мин не слали?"}
     A16 -->|нет| A17["Отказ или «⏳ Комплект уже отправлен»"]
-    A16 -->|да| A18["Платному: клиент DE до срока, после — снять"]
+    A16 -->|да| A18["Клиент DE: плательщику до срока, иначе снять"]
     A18 --> A19["Инструкция и два файла"]
     A19 -->|"не ушло"| A20["«⚠️ Не получилось», лимит снят"]
     A8 -->|кнопка| A21["«📶 Раздать VPN соседям» или /share"]
@@ -173,7 +173,7 @@ flowchart TD
 | A15 | `sos:kit` под ответом или /kit; файлы уходят в личку нажавшего, даже из группы. | `bot/handlers/callbacks/sos.py` · `SosCallbackHandler.handle`; `bot/handlers/commands.py` · `CommandHandler.handle_kit` |
 | A16 | Нужен ключ; один комплект в 10 минут (счётчик в памяти). | `bot/services/sos.py` · `SosService.send_kit`; `bot/services/sos.py` · `KIT_RATE_LIMIT_S` |
 | A17 | «⚠️ Сначала получите ключ» или «⏳ Комплект уже отправлен N мин назад — файлы выше в чате». | `bot/services/sos.py` · `no_key_text`; `bot/services/sos.py` · `kit_repeat_text` |
-| A18 | В фоновом потоке платному (paid, support_topic) сначала то же, что у /sub ([06](06-subscription-serving.md), C4): пока срок не прошёл, на резервной ноде DE заводится клиент, после срока — снимается; сбой — только в журнал. Файлы комплекта несут сервер DE только до срока. | `bot/services/sos.py` · `SosService.send_kit`; `bot/services/fallback_node.py` · `FallbackNodeService.sync_client` |
+| A18 | В фоновом потоке статусам paid и support_topic сначала то же, что у /sub ([06](06-subscription-serving.md), C4): плательщику, пока срок не прошёл, на резервной ноде DE заводится клиент; истёкшему плательщику и демо с открытым тикетом — снимается; сбой — только в журнал. Файлы комплекта несут сервер DE только плательщику до срока. | `bot/services/sos.py` · `SosService.send_kit`; `bot/services/fallback_node.py` · `FallbackNodeService.sync_client` |
 | A19 | Текст «📦 Офлайн-комплект», затем NekoVPN-emergency.yaml (аварийный каскад целиком, как `/sub?format=clash&emergency=1`, но без близнецов `-sf` и проверки big для NekoVPN и с `xhr`, если он включён) и NekoVPN-emergency.json (sing-box для Hiddify). | `bot/services/sos.py` · `build_kit`; `bot/services/sos.py` · `kit_intro_text`; `bot/services/sos.py` · `kit_captions` |
 | A20 | Файл не принят: «⚠️ Не получилось отправить комплект…», лимит снимается, можно повторить. | `bot/services/sos.py` · `kit_error_text`; `bot/services/sos.py` · `SosService.send_kit` |
 | A21 | `sos:share` под ответом или /share; ключ не нужен. | `bot/handlers/callbacks/sos.py` · `SosCallbackHandler.handle`; `bot/handlers/commands.py` · `CommandHandler.handle_share` |
@@ -267,7 +267,7 @@ flowchart TD
 | A15 | `tests/integration/test_sos_channels.py::TestShareAndRouting::test_buttons_under_the_sos_answer`; `tests/integration/test_sos_channels.py::TestShareAndRouting::test_kit_button_pressed_in_a_group_goes_to_the_presser` |
 | A16 | `tests/integration/test_sos_channels.py::TestKit::test_once_per_ten_minutes`; `tests/integration/test_sos_channels.py::TestKit::test_without_a_key_it_refuses` |
 | A17 | `tests/integration/test_sos_channels.py::TestKit::test_once_per_ten_minutes`; `tests/integration/test_sos_channels.py::TestKit::test_without_a_key_it_refuses` |
-| A18 | `tests/integration/test_sub_fallback_provisioning.py::TestKit::test_the_kit_provisions_a_paid_user`; `tests/integration/test_sub_fallback_provisioning.py::TestLapsedPayer::test_the_kit_takes_it_off_too`; `tests/integration/test_sub_fallback_provisioning.py::TestKit::test_inside_the_window_the_kit_does_not_wait` |
+| A18 | `tests/integration/test_sub_fallback_provisioning.py::TestKit::test_the_kit_provisions_a_paid_user`; `tests/integration/test_sub_fallback_provisioning.py::TestLapsedPayer::test_the_kit_takes_it_off_too`; `tests/integration/test_sub_fallback_provisioning.py::TestDemoTicket::test_the_kit_takes_it_off_too`; `tests/integration/test_sub_fallback_provisioning.py::TestKit::test_inside_the_window_the_kit_does_not_wait` |
 | A19 | `tests/integration/test_sos_channels.py::TestKit::test_two_documents_with_the_emergency_profile`; `tests/integration/test_sos_channels.py::TestKit::test_instruction_first_then_files`; `tests/integration/test_sos_channels.py::TestKit::test_english`; `tests/integration/test_sos_channels.py::TestEmergencySub::test_kit_yaml_is_what_the_emergency_link_serves`; `tests/integration/test_sos_channels.py::TestKitValidators` |
 | A20 | `tests/integration/test_sos_channels.py::TestKit::test_failed_upload_does_not_block_a_retry` |
 | A21 | `tests/integration/test_sos_channels.py::TestShareAndRouting::test_buttons_under_the_sos_answer`; `tests/integration/test_sos_channels.py::TestShareAndRouting::test_share_text_en_and_for_strangers` |

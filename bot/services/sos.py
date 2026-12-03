@@ -1221,8 +1221,10 @@ class SosService:
         def _worker() -> None:
             try:
                 if getattr(user, 'status', None) in PAID_STATUSES:
-                    # Provisioned before the date, taken off after it: the
-                    # kit's profiles carry the reserve only before it.
+                    # A payer's client is provisioned before the date; a
+                    # lapsed payer's and a demo user's ticket's are taken
+                    # off. The kit's profiles carry the reserve only for a
+                    # payer before the date.
                     try:
                         from bot.services.fallback_node import FallbackNodeService
                         FallbackNodeService(self.config).sync_client(user)

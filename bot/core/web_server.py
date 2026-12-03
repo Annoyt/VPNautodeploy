@@ -1552,9 +1552,10 @@ class WebAppServer:
             logger.warning(f"sub_fetches insert failed: {e}")
 
     def _schedule_fallback_provisioning(self, user) -> None:
-        """Provision a paid user on the DE reserve without making /sub wait,
-        or take a lapsed payer's client off it (``FallbackNodeService.
-        sync_client``: the paid-until date decides).
+        """Provision a payer on the DE reserve without making /sub wait, or
+        take the client of a user it is closed to off it: a lapsed payer, a
+        demo user's ticket (``FallbackNodeService.sync_client``:
+        ``reserve_allowed`` decides).
 
         A panel request may take its full 15-s timeout, and a failed call is
         not cached. Awaited inline, a blackholed panel held every paid fetch
@@ -1815,13 +1816,14 @@ class WebAppServer:
                 headers={'cache-control': 'no-store'},
             )
 
-        # Paid-tier users get the reserve fallback node appended by the
-        # builder below, whatever the panel says. Provision them there
-        # lazily (idempotent, cached) so the outbound actually
-        # authenticates when they switch to it — in the background: this
-        # response never waits for the reserve panel. A lapsed payer
-        # (status paid, the date passed) gets no reserve in the profile,
-        # and the same call takes their client off its panel.
+        # Payers get the reserve fallback node appended by the builder
+        # below (fallback_node.reserve_allowed), whatever the panel says.
+        # Provision them there lazily (idempotent, cached) so the outbound
+        # actually authenticates when they switch to it — in the
+        # background: this response never waits for the reserve panel. A
+        # lapsed payer (status paid, the date passed) and a demo user's
+        # ticket get no reserve in the profile, and the same call takes
+        # their client off its panel.
         if user.status in FALLBACK_ALLOWED_STATUSES:
             self._schedule_fallback_provisioning(user)
 

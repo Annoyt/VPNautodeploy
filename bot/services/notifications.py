@@ -2110,8 +2110,9 @@ class NotificationService:
             replace_existing=True,
         )
         # Hourly: the DE reserve's panel keeps only the clients of the users
-        # it is for (FallbackNodeService.sweep): a lapsed payer whose app
-        # stopped fetching the profile is never seen by /sub's own drop.
+        # it is for (FallbackNodeService.sweep): a lapsed payer or a demo
+        # user whose app stopped fetching the profile, and a demo user whose
+        # ticket closed, are never seen by /sub's own drop.
         self.scheduler.add_job(
             self._sweep_fallback_node_sync,
             IntervalTrigger(hours=1),

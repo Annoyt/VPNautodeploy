@@ -1,4 +1,5 @@
 """Fallback reserve node: provisioning, outbound building, revocation."""
+import itertools
 import json
 from datetime import datetime
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ from bot.services.fallback_node import (
     _ENSURE_CACHE_TTL,
     _PANEL_SKIP_S,
     reserve_allowed,
-    reserve_lapsed,
+    reserve_closed,
 )
 
 
@@ -363,34 +364,56 @@ class TestSubscriptionGating:
 
 
 class TestReserveGate:
-    """The status and the paid-until date (``user_status.lapsed``, the
-    menu's «⌛ Подписка закончилась»): a lapsed payer keeps status 'paid',
-    and the reserve's client has no expiry of its own."""
+    """Payers only (``user_status.is_payer``), until the paid-until date
+    (``user_status.lapsed``, the menu's «⌛ Подписка закончилась»): a lapsed
+    payer keeps status 'paid', and the reserve's client has no expiry of its
+    own. A ticket is a payer's with a date or with 'paid' before it; a demo
+    user's ticket gets no reserve (the owner's decision of 2026-12-02)."""
 
     NOW = datetime(2026, 12, 1, 12, 0, 0)
 
-    @pytest.mark.parametrize('status, expiry, allowed, lapsed', [
-        ('paid', None, True, False),
-        ('paid', '2026-12-02T00:00:00', True, False),
-        ('paid', '2026-12-01T12:00:00', True, False),            # not passed yet
-        ('paid', '2026-11-30T23:59:59.500000', False, True),
-        ('paid', 'not a date', True, False),                     # no limit, as the menu reads it
-        ('support_topic', None, True, False),
-        ('support_topic', '2026-12-31T00:00:00', True, False),
-        ('support_topic', '2026-11-30T00:00:00', False, True),
-        ('demo', None, False, False),
-        ('demo', '2026-11-30T00:00:00', False, False),
-        ('banned', '2026-12-31T00:00:00', False, False),
-        (None, None, False, False),
+    @pytest.mark.parametrize('status, expiry, previous, allowed, closed', [
+        ('paid', None, None, True, False),
+        ('paid', '2026-12-02T00:00:00', None, True, False),
+        ('paid', '2026-12-01T12:00:00', None, True, False),            # not passed yet
+        ('paid', '2026-11-30T23:59:59.500000', None, False, True),
+        ('paid', 'not a date', None, True, False),                     # no limit, as the menu reads it
+        ('support_topic', None, 'paid', True, False),                  # a payer's ticket
+        ('support_topic', '2026-12-31T00:00:00', 'paid', True, False),
+        ('support_topic', '2026-12-31T00:00:00', 'demo', True, False), # the date makes it a payer's
+        ('support_topic', '2026-11-30T00:00:00', 'paid', False, True), # a lapsed payer's
+        ('support_topic', None, 'demo', False, True),                  # a demo user's: none
+        ('support_topic', None, None, False, True),
+        ('support_topic', '', 'demo', False, True),                    # an empty date is none
+        ('demo', None, None, False, False),
+        ('demo', '2026-11-30T00:00:00', None, False, False),
+        ('demo', '2026-12-31T00:00:00', 'paid', False, False),
+        ('banned', '2026-12-31T00:00:00', 'paid', False, False),
+        (None, None, None, False, False),
     ])
-    def test_the_gate(self, status, expiry, allowed, lapsed):
-        user = SimpleNamespace(status=status, subscription_expiry=expiry, uuid=UUID)
+    def test_the_gate(self, status, expiry, previous, allowed, closed):
+        user = SimpleNamespace(status=status, subscription_expiry=expiry,
+                               previous_state=previous, uuid=UUID)
         assert reserve_allowed(user, self.NOW) is allowed
-        assert reserve_lapsed(user, self.NOW) is lapsed
+        assert reserve_closed(user, self.NOW) is closed
 
     def test_no_user(self):
         assert reserve_allowed(None) is False
-        assert reserve_lapsed(None) is False
+        assert reserve_closed(None) is False
+
+    def test_the_rule_is_the_ru_zones(self):
+        # One rule for the paid extras: the RU-zone, xhr and the SSH exit ask
+        # ru_exit.is_eligible. Naive UTC dates, as every writer stores them.
+        from bot.services.ru_exit import is_eligible
+        statuses = ('paid', 'support_topic', 'demo', 'banned', 'pending', '', None)
+        dates = (None, '', '2026-12-31T00:00:00', '2026-12-01T12:00:00',
+                 '2026-12-01T11:59:59.999999', '2026-11-30', 'not a date')
+        previous = (None, '', 'paid', 'demo', 'support_topic', 'banned')
+        for status, expiry, prev in itertools.product(statuses, dates, previous):
+            user = SimpleNamespace(status=status, subscription_expiry=expiry,
+                                   previous_state=prev, uuid=UUID)
+            assert reserve_allowed(user, self.NOW) is is_eligible(user, self.NOW), (
+                status, expiry, prev)
 
     @pytest.mark.parametrize('expiry, called', [
         ('2026-12-31T00:00:00', 'ensure_client'),
@@ -406,6 +429,41 @@ class TestReserveGate:
         assert ensure.called is (called == 'ensure_client')
         assert drop.called is (called == 'drop_client')
 
+    @pytest.mark.parametrize('previous, called', [
+        ('demo', 'drop_client'),
+        (None, 'drop_client'),
+        ('paid', 'ensure_client'),
+    ])
+    def test_sync_client_follows_the_ticket(self, previous, called):
+        svc = FallbackNodeService(make_config())
+        user = SimpleNamespace(status='support_topic', subscription_expiry=None,
+                               previous_state=previous, uuid=UUID, email=EMAIL,
+                               chat_id='123')
+        with patch.object(FallbackNodeService, 'ensure_client', return_value='e') as ensure, \
+                patch.object(FallbackNodeService, 'drop_client', return_value='d') as drop:
+            assert svc.sync_client(user, self.NOW) == called[0]
+        assert ensure.called is (called == 'ensure_client')
+        assert drop.called is (called == 'drop_client')
+
+    def test_a_user_that_cannot_be_read_is_left_alone(self):
+        # Neither ensured nor dropped: a client goes only on a definite «no».
+        class Unreadable:
+            status = 'support_topic'
+            uuid = UUID
+            chat_id = '123'
+
+            @property
+            def subscription_expiry(self):
+                raise RuntimeError('a broken row')
+
+        user = Unreadable()
+        assert reserve_allowed(user, self.NOW) is False
+        assert reserve_closed(user, self.NOW) is False
+        svc = FallbackNodeService(make_config())
+        with patch.object(FallbackNodeService, '_new_session') as session:
+            assert svc.sync_client(user, self.NOW) is None
+        session.assert_not_called()
+
     def test_sync_client_leaves_a_demo_user_alone(self):
         svc = FallbackNodeService(make_config())
         with patch.object(FallbackNodeService, '_new_session') as session:
@@ -417,6 +475,25 @@ class TestReserveGate:
         ('2020-01-01T00:00:00', False),
     ])
     def test_every_profile_follows_the_date(self, expiry, carried):
+        user = make_user()
+        user.subscription_expiry = expiry
+        assert self._carried(user) == (carried, carried, carried)
+
+    @pytest.mark.parametrize('expiry, previous, carried', [
+        (None, 'paid', True),
+        ('2099-01-01T00:00:00', 'demo', True),
+        (None, 'demo', False),
+        (None, None, False),
+    ])
+    def test_every_profile_follows_the_ticket(self, expiry, previous, carried):
+        user = make_user(status='support_topic')
+        user.subscription_expiry = expiry
+        user.previous_state = previous
+        assert self._carried(user) == (carried, carried, carried)
+
+    @staticmethod
+    def _carried(user):
+        """Does the sing-box profile, the xray one and the links carry it?"""
         from bot.services.subscription import SubscriptionService
         # The links builder wants the main node's settings even with no
         # protocol enabled; only the reserve is asked about here.
@@ -425,10 +502,7 @@ class TestReserveGate:
             HY2_HOST='', WS_HOST='', WS2_HOST='', STLS_HOST='',
         )
         svc = SubscriptionService(cfg)
-        user = make_user()
-        user.subscription_expiry = expiry
         tag = 'user_paidguy_123-de'
         singbox = [o['tag'] for o in svc.build_singbox_config(user, ())['outbounds']]
         xray = [o.get('tag') for o in svc.build_xray_config(user, ())['outbounds']]
-        assert (tag in singbox, tag in xray, tag in svc.build_links(user, ())) == (
-            carried, carried, carried)
+        return tag in singbox, tag in xray, tag in svc.build_links(user, ())

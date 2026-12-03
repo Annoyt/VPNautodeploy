@@ -14,8 +14,12 @@
   - **The bug.** The gate was `FALLBACK_ALLOWED_STATUSES` alone, and a lapsed payer keeps status `paid`: the exit panel's expiry is what switches the main key off. The reserve's client is added with `expiryTime` 0 and removed only when the key is revoked. A lapsed payer's profile kept the DE server, and their client on DE kept working.
   - **The profile.** Every format (sing-box, Clash, xray, links) and the /kit files carry the reserve only until the payer lapses, by the menu's own rule (`user_status.lapsed`, «⌛ Подписка закончилась»). No date, or one that does not parse, is no limit.
   - **The panel.** The background call of /sub and the /kit worker run `sync_client`. Before the date it runs `ensure_client`; after it, `drop_client` takes the client off the DE panel: delClient by uuid, once a read shows the client is there. That answer is reused for 10 minutes, like `ensure_client`'s. After a payment the next fetch adds the client back with the same uuid.
-  - **Unchanged.** A demo user with an open ticket (`support_topic` without a paid-until date) still gets the reserve, as the status rule always gave it; once the ticket closes, the sweep takes the client off. Whether they should is the owner's call; the RU-zone, xhr and the SSH exit use the stricter `ru_exit.is_eligible`.
-  - **The hourly sweep** (`FallbackNodeService.sweep`, job `fallback_sweep` in the bot's scheduler) takes off what no fetch reaches: a payer whose app stopped asking for the profile, a ticket that closed, payers who lapsed before this change.
+  - **Payers only** (2026-12-02, the owner's decision: «только платным демотикетом без de»).
+    - A ticket (`support_topic`) keeps the reserve only when it is a payer's: it has a paid-until date, or `paid` before it (`user_status.is_payer`).
+    - That is the RU-zone's rule, `ru_exit.is_eligible`, which xhr and the SSH exit ask too. `TestReserveGate::test_the_rule_is_the_ru_zones` holds the two equal. The reserve does not call it: it answers False when a field cannot be read, and the sweep keeps a client then.
+    - A demo user with an open ticket gets no reserve in any format or in /kit. Their own /sub or /kit takes a client left from before off the panel (`reserve_closed`), and the sweep takes off what no fetch reaches; the audit reason is «status support_topic, previous_state …».
+    - Until then the status rule gave such a user the reserve while the ticket was open (#104 kept that, for this decision).
+  - **The hourly sweep** (`FallbackNodeService.sweep`, job `fallback_sweep` in the bot's scheduler) takes off what no fetch reaches: a payer whose app stopped asking for the profile, a demo user's ticket, open or closed, payers who lapsed before this change.
     - A client goes when its uuid is a bot user's and no user holding that uuid passes `reserve_allowed`. Prod's users table may hold one uuid twice; the client stays while either holder passes.
     - Clients of other uuids stay: the DE panel holds clients that are not the bot's. A users table that cannot be read removes nothing.
     - One login and one read of the inbound per run. A panel that stops answering ends the run and is skipped for a minute; a refused delete is tried again an hour later.
@@ -28,11 +32,12 @@
 - **Prod:** deployed 2026-12-02 09:01 UTC (d49f7c1), on the owner's word.
   - Before the deploy, with the owner's OK, a read-only count found one bot client the first sweep would take off: a site's subscription that had lapsed.
   - On the owner's word that subscription was extended, and a recount found none.
-- **Diagram:** `docs/flows/09-payments.md` (PR #98): steps A10, A13, B8, B17, B18, C4, D2, D6, and a step for a payment delivered again.
+- **Diagram:** `docs/flows/09-payments.md` (PR #98): steps A10, A13, B8, B17, B18, C4, D2, D6, and a step for a payment delivered again. Payers only (2026-12-02): B17, D15 and D16 of 09, C3 and C4 of 06, A18 of 07.
 - **Tests** (real sqlite; each fix was undone by text replacement and its tests went red):
   - `tests/integration/test_stars_charge_once.py`: a polling run that stops before it confirms the batch, then a second one; a grant cut short before and after its write; the backup copy keeps the ledger.
   - `tests/integration/test_paid_until_extension.py`: the same date from all three surfaces; a server clock five hours off UTC.
   - `tests/integration/test_sub_fallback_provisioning.py::TestLapsedPayer`: a fake 2.8.x panel with delClient; every /sub format, /kit, a payment and a second lapse.
+  - `TestDemoTicket` there: a demo user's ticket in every format, its client taken off by /sub and by /kit, a payer's ticket with and without a date, a payment.
   - `TestSweep` and `TestSweepJob` there: one user per case and a client that is not the bot's, prod's users table with a shared uuid, a refused delete, a silent panel, a payment right after the sweep, the hourly job and its audit rows.
   - `TestWhatTheLogShows` there covers what bot.log shows:
     - a refused login in each of the four callers, with nothing but its status code;

@@ -15,14 +15,20 @@ Design
   background, /sub never waits for the panel. No changes to the
   key-issuance flow, and users who never fetch /sub never touch the
   reserve panel.
-- **The paid-until date is the gate** (``reserve_allowed``), not the
-  status alone: a lapsed payer keeps status 'paid', and the reserve's
-  client has no expiry of its own (``expiryTime`` 0). A lapsed payer's
-  profile carries no reserve, and their /sub or /kit takes the client off
-  the panel in the same background call (``sync_client``). A payment
-  brings it back on the next fetch, with the same uuid. An hourly sweep
-  (``sweep``) takes off the clients that no fetch reaches: a payer whose
-  app stopped asking for the profile, a ticket that closed.
+- **Payers only, until the paid-until date** (``reserve_allowed``), not
+  the status alone. A lapsed payer keeps status 'paid', and the reserve's
+  client has no expiry of its own (``expiryTime`` 0). A ticket
+  ('support_topic') counts only as a payer's: one with a paid-until date
+  or with 'paid' before it, the RU-zone's rule (``ru_exit.is_eligible``,
+  which xhr and the SSH exit ask too). A demo user with an open ticket
+  gets no reserve.
+- **Closed is taken off.** The profile of a user the reserve is closed to
+  (``reserve_closed``: a lapsed payer, a demo user's ticket) carries no
+  reserve, and their /sub or /kit takes the client off the panel in the
+  same background call (``sync_client``). A payment brings it back on the
+  next fetch, with the same uuid. An hourly sweep (``sweep``) takes off
+  the clients that no fetch reaches: a payer whose app stopped asking for
+  the profile, a demo user whose ticket closed.
 - **Same uuid as the main system** — one credential per user, revocation
   is a delete-by-uuid mirroring ``user_lifecycle.revoke_user_key``.
 - **Panel is 2.8.x**: form login → session cookie, classic
@@ -61,9 +67,11 @@ from bot.services import tls_fingerprint, user_status
 
 logger = logging.getLogger(__name__)
 
-# Statuses that get the fallback node. Mirrors PAID_USER_STATUSES in
-# callbacks/user.py — keep in sync. Not enough on its own: the paid-until
-# date must not have passed either (``reserve_allowed``).
+# The statuses that can hold the reserve at all (ru_exit.RU_ZONE_STATUSES
+# is the same set). Not enough on their own: ``reserve_allowed`` narrows
+# them down to payers before the paid-until date, and a ticket to a
+# payer's. Stricter than PAID_USER_STATUSES in callbacks/user.py, which
+# lets a demo user keep the paid protocols while a ticket is open.
 FALLBACK_ALLOWED_STATUSES = ('paid', 'support_topic')
 
 # The bot's users the sweep weighs: the columns ru_exit's server list reads
@@ -74,10 +82,15 @@ _SWEEP_SQL = (
 )
 
 
-def _sweep_reason(status, expiry) -> str:
-    """Why a client goes, for the audit row."""
-    if status in FALLBACK_ALLOWED_STATUSES:
-        return f'paid until {str(expiry or "")[:10]}'
+def _closed_reason(user) -> str:
+    """Why a client goes, for the log and the sweep's audit row."""
+    status = getattr(user, 'status', None)
+    if user_status.is_payer(user):
+        until = getattr(user, 'subscription_expiry', None)
+        return f'paid until {str(until or "")[:10]}'
+    if status == 'support_topic':
+        before = getattr(user, 'previous_state', None)
+        return f'status support_topic, previous_state {before or "-"}'
     return f'status {status or "-"}'
 
 
@@ -106,8 +119,7 @@ def _reserve_for(user, now=None) -> Optional[bool]:
     """``reserve_allowed``'s answer, None when the user's fields could not
     be read: the sweep removes a client only on a definite False."""
     try:
-        return bool(getattr(user, 'status', None) in FALLBACK_ALLOWED_STATUSES
-                    and not user_status.lapsed(user, now))
+        return bool(user_status.is_payer(user) and not user_status.lapsed(user, now))
     except Exception as e:
         logger.warning(f'fallback_node: reserve check failed: {e}')
         return None
@@ -115,10 +127,15 @@ def _reserve_for(user, now=None) -> Optional[bool]:
 
 def reserve_allowed(user, now=None) -> bool:
     """Does this user's profile carry the reserve, and may they have a
-    client on its panel? A status of ``FALLBACK_ALLOWED_STATUSES``, and not
-    a lapsed payer (``user_status.lapsed``: the paid-until date has passed,
+    client on its panel? A payer (``user_status.is_payer``: status 'paid',
+    or a ticket with a paid-until date or with 'paid' before it) who has
+    not lapsed (``user_status.lapsed``: the paid-until date has passed,
     what the menu shows as «⌛ Подписка закончилась»). No date, or one that
-    does not parse, is no limit.
+    does not parse, is no limit. The RU-zone's rule, ``ru_exit.is_eligible``,
+    which xhr and the SSH exit ask too: a test holds the two equal. It is
+    not called here because it answers False when a field cannot be read,
+    and the sweep keeps a client then (``_reserve_for``). A demo user with
+    an open ticket gets no reserve, the owner's decision of 2026-12-02.
 
     A lapsed payer keeps status 'paid': the exit panel's expiry is what
     switches their main key off. The reserve's client has no expiry, so with
@@ -126,13 +143,17 @@ def reserve_allowed(user, now=None) -> bool:
     return _reserve_for(user, now) is True
 
 
-def reserve_lapsed(user, now=None) -> bool:
-    """A status of ``FALLBACK_ALLOWED_STATUSES`` and a lapsed payer
-    (``user_status.lapsed``): their client on the reserve's panel goes.
-    Never raises."""
+def reserve_closed(user, now=None) -> bool:
+    """A status of ``FALLBACK_ALLOWED_STATUSES`` that ``reserve_allowed``
+    turns down: a lapsed payer, or a ticket that is not a payer's (a demo
+    user's). Their own /sub or /kit takes their client off the reserve's
+    panel (``sync_client``). False when the user's fields could not be
+    read. A demo user without a ticket is not asked about here: their /sub
+    never asks the panel, and the hourly sweep takes off what is left
+    there. Never raises."""
     try:
         return (getattr(user, 'status', None) in FALLBACK_ALLOWED_STATUSES
-                and user_status.lapsed(user, now))
+                and _reserve_for(user, now) is False)
     except Exception as e:
         logger.warning(f'fallback_node: reserve check failed: {e}')
         return False
@@ -381,18 +402,21 @@ class FallbackNodeService:
             return False
 
     def sync_client(self, user, now=None) -> Optional[bool]:
-        """The reserve's panel follows the paid-until date: a user the
-        reserve is for gets their client (``ensure_client``), a lapsed
-        payer's client goes (``drop_client``). None for anyone else, without
-        a panel call. /sub (in the background) and /kit call this."""
+        """The reserve's panel follows ``reserve_allowed``: a user the
+        reserve is for gets their client (``ensure_client``), one it is
+        closed to (``reserve_closed``: a lapsed payer, a demo user's ticket)
+        loses it (``drop_client``). None for anyone else, without a panel
+        call. /sub (in the background) and /kit call this."""
         if reserve_allowed(user, now):
             return self.ensure_client(user)
-        if reserve_lapsed(user, now):
+        if reserve_closed(user, now):
             return self.drop_client(user)
         return None
 
     def drop_client(self, user) -> bool:
-        """Take a lapsed payer's client off the reserve's panel. Idempotent.
+        """Take the client of a user the reserve is closed to
+        (``reserve_closed``: a lapsed payer, a demo user's ticket) off its
+        panel. Idempotent.
 
         True when the panel has no client of this uuid any more: removed
         now, or not there. That answer is reused for ``_ENSURE_CACHE_TTL``
@@ -418,7 +442,8 @@ class FallbackNodeService:
             if uuid in self._get_client_uuids(s).values():
                 if not self._delete(s, uuid):
                     return False
-                logger.info(f'fallback_node: removed the client of lapsed payer {who}')
+                logger.info(f'fallback_node: removed the client of {who} '
+                            f'({_closed_reason(user)})')
             self._forget(uuid)
             self._remember_dropped(uuid)
             return True
@@ -441,7 +466,8 @@ class FallbackNodeService:
 
         A client goes when its uuid is a bot user's (users.uuid) and no
         user holding that uuid is ``reserve_allowed``: a lapsed payer, a
-        demo user whose ticket closed, any status without the reserve.
+        demo user with a ticket open or closed, any status without the
+        reserve.
         Other uuids are not the bot's (the panel holds others' clients
         too) and stay, and so does a uuid whose user's fields could not be
         read. Nothing is removed when the users table cannot be read.
@@ -475,7 +501,7 @@ class FallbackNodeService:
                                    previous_state=previous)
             if _reserve_for(user, now) is False:
                 drop.setdefault(key, (str(uuid).strip(), str(chat_id),
-                                      _sweep_reason(status, expiry)))
+                                      _closed_reason(user)))
             else:
                 keep.add(key)
         for key in keep:
