@@ -1075,8 +1075,12 @@ def parse_fresh_output(stdout, stderr, rc, secrets=()) -> dict:
 def collect_env() -> dict:
     """The names clients send, from the bot's .env (ENV_NAMES only): hy2's
     SNI and the users' address. ``ok`` False: the file could not be read,
-    and nothing that needs a name is judged."""
-    vals = _read_env_values(BOT_ENV, ENV_NAMES)
+    and nothing that needs a name is judged. Never raises: it runs before
+    the layers, and a bad byte in the .env must not cost the whole run."""
+    try:
+        vals = _read_env_values(BOT_ENV, ENV_NAMES)
+    except Exception as e:                    # noqa: BLE001 - e.g. a non-UTF-8 .env
+        return {'ok': False, 'error': f'{BOT_ENV} не прочитан: {type(e).__name__}'}
     if vals is None:
         return {'ok': False, 'error': f'{BOT_ENV} не прочитан'}
     return {'ok': True, 'hy2_sni': vals.get('HY2_SNI') or vals.get('HY2_HOST'),

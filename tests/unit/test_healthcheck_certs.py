@@ -635,3 +635,31 @@ class TestTheReport:
         got = hc.parse_exit_json(blob)
         assert got['tls'] == EXIT_TLS_0412 and got['acme'] == ACME_0412
         assert hc.parse_exit_json(json.dumps({'tls': 'x', 'acme': []}))['tls'] == {}
+
+
+class TestEnv:
+
+    def test_only_the_names_are_read(self, tmp_path, monkeypatch):
+        env = tmp_path / '.env'
+        env.write_text('BOT_TOKEN=123:SECRET-MARKER\nHY2_HOST=radar.example.org\n'
+                       'SUB_PUBLIC_URL="https://radar.example.org:8443"\nHY2_SNI=\n')
+        monkeypatch.setattr(hc, 'BOT_ENV', str(env))
+        got = hc.collect_env()
+        assert got == {'ok': True, 'hy2_sni': 'radar.example.org',
+                       'sub_url': 'https://radar.example.org:8443'}
+        assert 'SECRET' not in json.dumps(got)
+
+    def test_hy2_sni_wins_over_the_host(self, tmp_path, monkeypatch):
+        env = tmp_path / '.env'
+        env.write_text('HY2_HOST=1.2.3.4\nHY2_SNI=radar.example.org\n')
+        monkeypatch.setattr(hc, 'BOT_ENV', str(env))
+        assert hc.collect_env()['hy2_sni'] == 'radar.example.org'
+
+    def test_an_unreadable_env_judges_nothing_and_never_raises(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(hc, 'BOT_ENV', str(tmp_path / 'missing'))
+        assert hc.collect_env()['ok'] is False
+        bad = tmp_path / '.env'
+        bad.write_bytes(b'HY2_HOST=\xff\xfe\n')
+        monkeypatch.setattr(hc, 'BOT_ENV', str(bad))
+        got = hc.collect_env()
+        assert got['ok'] is False and 'UnicodeDecodeError' in got['error']
