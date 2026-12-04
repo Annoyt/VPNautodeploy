@@ -1595,8 +1595,9 @@ class WebAppServer:
         self._bg_tasks.add(task)
         task.add_done_callback(self._bg_tasks.discard)
 
-    def _schedule_neko_app(self, user, version: str) -> None:
-        """A profile fetch by the NekoVPN app: record it, and raise a demo
+    def _schedule_neko_app(self, user, version: str, mode=None) -> None:
+        """A profile fetch by the NekoVPN app: record it and the app's
+        ``neko_mode`` (bot/services/client_mode.py, §78), and raise a demo
         key to the app allowance (bot/services/demo_tiers.py) without
         making /sub wait. The panel call may take its 15-s timeout, so
         it runs like the reserve provisioning above: at most one call per
@@ -1606,8 +1607,10 @@ class WebAppServer:
             return
 
         def _work():
-            from bot.services import demo_tiers
+            from bot.services import client_mode, demo_tiers
             demo_tiers.mark_app_seen(self.db, user.chat_id, version)
+            if mode is not None:
+                client_mode.record(self.db, user.chat_id, mode)
             if demo_tiers.grant_app_allowance(self.db, self.config, self.xui, user.chat_id):
                 logger.info(f'sub: {user.chat_id} got the NekoVPN demo allowance')
 
@@ -1832,7 +1835,8 @@ class WebAppServer:
         from bot.services.demo_tiers import neko_app_version
         neko_version = neko_app_version(request.headers.get('User-Agent'))
         if neko_version:
-            self._schedule_neko_app(user, neko_version)
+            self._schedule_neko_app(user, neko_version,
+                                    mode=request.rel_url.query.get('neko_mode'))
 
         # Format selection: default is the sing-box config (Hiddify).
         # ``?format=xray`` gets the Xray-core JSON (imports into Happ as
@@ -2628,7 +2632,18 @@ class WebAppServer:
                 'usage_ratio': round(usage_ratio, 4),
             },
             'recent_admin_actions': history,
+            # §78: how the user's NekoVPN picks its server; None until the
+            # app reports it (0.9.5-neko.2 and later)
+            'client_mode': self._client_mode_of(chat_id),
         })
+
+    def _client_mode_of(self, chat_id):
+        from bot.services import client_mode
+        try:
+            return client_mode.of(self.db, chat_id)
+        except Exception as e:
+            logger.warning(f"user_detail: client mode read failed: {e}")
+            return None
 
     async def handle_admin_audit(self, request: web.Request) -> web.Response:
         """Most-recent admin actions (any target). Used by the Audit section."""
