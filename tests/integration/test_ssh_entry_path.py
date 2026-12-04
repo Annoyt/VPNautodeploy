@@ -147,7 +147,7 @@ class TestTheVeryLast:
         groups = {g['name']: g for g in prof['proxy-groups']}
         assert groups['Cascade']['type'] == 'fallback'
         assert groups['Cascade']['proxies'][-2:] == ['u1-ssh', 'u1-ssh-entry']
-        assert groups['VPN']['proxies'][-2:] == ['u1-ssh', 'u1-ssh-entry']
+        assert groups['VPN']['proxies'][-2:] == ['ssh → Cascade', 'ssh-entry → Cascade']
         for name in ('Auto', 'Calls'):
             assert not {'u1-ssh', 'u1-ssh-entry'} & set(groups[name]['proxies']), name
 
