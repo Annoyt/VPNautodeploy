@@ -159,3 +159,25 @@ class TestGlobalDemotions:
     def test_bad_json_is_nothing(self):
         assert ds.global_demotions('{x', '{y', NOW) == {}
         assert ds.global_demotions(None, None, NOW) == {}
+
+
+class TestSwitchedOffSince:
+    """A protocol switched off in the cascade (§78): since the order's last save."""
+
+    def test_since_the_last_save(self):
+        assert ds.switched_off_since({'reality'}, '2026-11-14 07:38:11', NOW) == {
+            'reality': datetime(2026, 11, 14, 7, 38, 11)}
+
+    def test_unparsable_or_ahead_is_now(self):
+        assert ds.switched_off_since({'reality'}, 'garbage', NOW) == {'reality': NOW}
+        assert ds.switched_off_since({'reality'}, None, NOW) == {'reality': NOW}
+        assert ds.switched_off_since({'xhr'}, '2026-11-16 00:00:00', NOW) == {'xhr': NOW}
+
+    def test_nothing_off(self):
+        assert ds.switched_off_since(set(), '2026-11-14 07:38:11', NOW) == {}
+        assert ds.switched_off_since(None, None, NOW) == {}
+
+    def test_its_span_in_the_journal(self):
+        demoted = ds.switched_off_since({'reality'}, '2026-11-14 07:38:11', NOW)
+        spans, changed = ds.update({}, demoted, NOW)
+        assert changed and spans == {'reality': [[datetime(2026, 11, 14, 7, 38, 11), None]]}
