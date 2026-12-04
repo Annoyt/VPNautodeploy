@@ -84,6 +84,11 @@ def _groups(cfg):
     return {g['name']: g for g in cfg['proxy-groups']}
 
 
+def _picks(*names):
+    """VPN's manual picks of these servers (§78): «<server> → Cascade»."""
+    return [n.removeprefix('u1-') + ' → Cascade' for n in names]
+
+
 def _names(*protos):
     return [NAME[p] for p in protos]
 
@@ -117,13 +122,49 @@ class TestCascadeGroup:
                      config=_config(**FALLBACK))
         assert _groups(cfg)['Cascade']['proxies'] == _names('ws', 'stls', 'reality', 'hy2', 'de')
 
-    def test_vpn_defaults_to_cascade_and_lists_every_server(self):
+    def test_vpn_defaults_to_cascade_and_offers_every_server(self):
         cfg = _build(('ws', 'stls', 'reality', 'hy2'))
         names = [p['name'] for p in cfg['proxies']]
         assert names == _names('ws', 'stls', 'reality', 'hy2')
-        vpn = _groups(cfg)['VPN']
+        g = _groups(cfg)
+        vpn = g['VPN']
         # a select group's first member is its default
-        assert vpn['type'] == 'select' and vpn['proxies'] == ['Cascade', 'Auto'] + names
+        assert vpn['type'] == 'select' and vpn['proxies'] == ['Cascade', 'Auto'] + _picks(*names)
+        assert _picks(*names) == ['cdn-ws → Cascade', 'stls → Cascade',
+                                  'reality → Cascade', 'hy2 → Cascade']
+
+    def test_a_server_picked_by_hand_has_cascade_behind_it(self):
+        """A select group never falls over, and the app keeps a pick across
+        restarts and profile updates (04.12: a pick of hy2 held a dead hy2
+        for three hours while Cascade had stls up). So VPN offers no bare
+        server: each is a fallback group, the server first, Cascade after,
+        checked like Cascade."""
+        cfg = _build(user=_user('paid'), config=_config(**FALLBACK))
+        g = _groups(cfg)
+        names = [p['name'] for p in cfg['proxies']]
+        assert not set(names) & set(g['VPN']['proxies'])
+        for name, pick in zip(names, _picks(*names)):
+            assert g[pick] == {'name': pick, 'type': 'fallback', 'proxies': [name, 'Cascade'],
+                               'url': g['Cascade']['url'],
+                               'interval': g['Cascade']['interval']}, pick
+        # the groups a pick leans on come first: every name it lists exists
+        defined = set(names) | set(g)
+        for pick in _picks(*names):
+            assert set(g[pick]['proxies']) <= defined
+
+    def test_pick_names_keep_unique_without_the_user_prefix(self):
+        svc = SubscriptionService(_config())
+        user = SimpleNamespace(email='u1@x')
+        picks = svc._clash_manual_picks(['u1-hy2', 'u1-hy2-sf', 'other-hy2', 'u1-'], user, GSTATIC)
+        assert [p['name'] for p in picks] == ['hy2 → Cascade', 'hy2-sf → Cascade',
+                                               'other-hy2 → Cascade', 'u1- → Cascade']
+        # no email, no prefix to drop; a clash keeps the full name
+        assert [p['name'] for p in svc._clash_manual_picks(['a-hy2'], None, GSTATIC)] == [
+            'a-hy2 → Cascade']
+        # two servers that come out the same are told apart
+        clash = svc._clash_manual_picks(['u1-hy2', 'hy2', 'hy2'], user, GSTATIC)
+        assert [p['name'] for p in clash] == ['hy2 → Cascade', 'hy2 #2 → Cascade',
+                                              'hy2 #3 → Cascade']
 
     def test_auto_has_the_cascade_set(self):
         g = _groups(_build(('stls', 'ws', 'hy2', 'reality')))
@@ -139,7 +180,7 @@ class TestCascadeGroup:
         # the manual pick and the calls group keep them (Calls moves the
         # demoted to its end — here every call server is demoted, so the
         # order stays)
-        assert g['VPN']['proxies'] == ['Cascade', 'Auto'] + _names(*ALL)
+        assert g['VPN']['proxies'] == ['Cascade', 'Auto'] + _picks(*_names(*ALL))
         assert g['Calls']['proxies'] == _names('hy2', 'reality')
         assert [p['name'] for p in cfg['proxies']] == _names(*ALL)
 
@@ -273,8 +314,11 @@ class TestProviders:
 
     def test_groups_take_the_providers(self):
         g = _groups(_build(config=_config(SUB_MIRROR_URLS='https://m1.example.net')))
-        for name in ('VPN', 'Cascade', 'Auto', 'Calls'):
+        for name in ('Cascade', 'Auto', 'Calls'):
             assert g[name]['use'] == ['emergency', 'mirror-1'], name
+        # no channel copies among the manual picks: a pick of one would be
+        # a bare server again, with nothing behind it (§78)
+        assert 'use' not in g['VPN']
         # Calls takes only the channels' copies of its own servers
         assert g['Calls']['filter'] == r'(?:u1\-hy2|u1\-reality)$'
 
@@ -463,8 +507,8 @@ class TestProfileDemotions:
         assert g['Cascade']['proxies'] == _names('hy2', 'stls', 'de')
         assert g['Auto']['proxies'] == _names('hy2', 'stls', 'de')
         # get_cascade_order already sank the demoted ones to the tail
-        assert g['VPN']['proxies'] == ['Cascade', 'Auto'] + _names('hy2', 'stls',
-                                                                   'reality', 'ws', 'de')
+        assert g['VPN']['proxies'] == ['Cascade', 'Auto'] + _picks(*_names(
+            'hy2', 'stls', 'reality', 'ws', 'de'))
 
     @pytest.mark.asyncio
     async def test_falls_back_to_stored_asn(self, tmp_path, geo):

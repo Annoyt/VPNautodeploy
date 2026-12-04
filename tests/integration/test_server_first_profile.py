@@ -77,6 +77,12 @@ def _by_name(clash):
     return {p['name']: p for p in clash['proxies']}
 
 
+def _pick_of(clash, name):
+    """VPN's manual pick of a server: the «<server> → Cascade» group (§78)."""
+    return next(g['name'] for g in clash['proxy-groups']
+                if g['type'] == 'fallback' and g['proxies'] == [name, 'Cascade'])
+
+
 def _plain_names():
     plain = _clash(server_first=False)
     reality = next(p['name'] for p in plain['proxies'] if p['type'] == 'vless')
@@ -120,10 +126,14 @@ class TestTwins:
     def test_every_group_lists_the_twin_before_its_server(self):
         plain, reality, stls = _plain_names()
         clash = _clash(server_first=True)
-        for group in ('VPN', 'Cascade', 'Auto'):
+        for group in ('Cascade', 'Auto'):
             members = _group(clash, group)['proxies']
             for name in (reality, stls):
                 assert members.index(f'{name}-sf') == members.index(name) - 1, group
+        picks = _group(clash, 'VPN')['proxies']
+        for name in (reality, stls):
+            assert picks.index(_pick_of(clash, f'{name}-sf')) == \
+                picks.index(_pick_of(clash, name)) - 1
 
     def test_the_reality_twin_carries_calls_before_reality(self):
         plain, reality, _ = _plain_names()
@@ -139,7 +149,8 @@ class TestTwins:
         assert reality not in cascade
         assert f'{reality}-sf' in cascade
         # the manual pick keeps both
-        assert {reality, f'{reality}-sf'} <= set(_group(clash, 'VPN')['proxies'])
+        assert {_pick_of(clash, reality), _pick_of(clash, f'{reality}-sf')} <= set(
+            _group(clash, 'VPN')['proxies'])
         calls = _group(clash, 'Calls')['proxies']
         assert calls.index(f'{reality}-sf') < calls.index(reality)
 

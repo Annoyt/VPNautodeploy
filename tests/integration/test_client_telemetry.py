@@ -122,7 +122,10 @@ class TestTelemetryProviders:
             assert not [u for u in group.get('use', ()) if u.startswith('p-')], group['name']
             assert not [p for p in group['proxies'] if p.startswith('[P]')], group['name']
         g = {x['name']: x for x in cfg['proxy-groups']}
-        assert g['VPN']['use'] == ['emergency', 'mirror-1']
+        # VPN takes no provider at all since §78: a channel copy picked by
+        # hand would be a bare server with nothing behind it
+        assert 'use' not in g['VPN']
+        assert g['Cascade']['use'] == ['emergency', 'mirror-1']
         assert g['Cascade']['url'] == GSTATIC        # the groups keep gstatic
 
     def test_demo_profile_reports_its_own_tier_only(self):

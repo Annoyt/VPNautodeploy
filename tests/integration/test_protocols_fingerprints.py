@@ -461,7 +461,10 @@ class TestSshIsTheLastResort:
         ssh = next(p['name'] for p in clash['proxies'] if p['type'] == 'ssh')
         assert ssh not in groups['Auto']['proxies']
         assert groups['Cascade']['proxies'][-1] == ssh
-        assert ssh in groups['VPN']['proxies']
+        # picked by hand it has Cascade behind it, like every server (§78)
+        pick = ssh.removeprefix('u1-') + ' → Cascade'
+        assert pick in groups['VPN']['proxies']
+        assert groups[pick]['proxies'] == [ssh, 'Cascade']
         sb = SubscriptionService(cfg).build_singbox_config(_user(), ALL, lockdown=True)
         ob = {o['tag']: o for o in sb['outbounds']}
         ssh_tag = next(t for t, o in ob.items() if o.get('type') == 'ssh')

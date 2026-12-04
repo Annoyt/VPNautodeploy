@@ -114,9 +114,11 @@ class TestGroups:
     def test_vpn_auto_calls(self):
         g = self._groups()
         names = [p['name'] for p in _build()[0]['proxies']]
-        # Cascade (fallback, the cascade order) is the default since E3.
+        # Cascade (fallback, the cascade order) is the default since E3;
+        # each server is picked by hand as «<server> → Cascade» (§78).
         assert g['VPN']['type'] == 'select'
-        assert g['VPN']['proxies'] == ['Cascade', 'Auto'] + names
+        assert g['VPN']['proxies'] == ['Cascade', 'Auto'] + [
+            n.removeprefix('u1-') + ' → Cascade' for n in names]
         assert g['Auto']['type'] == 'url-test' and g['Auto']['proxies'] == names
         # Calls (IMPROVEMENT_PLAN F, A1): a fallback group, hy2 first, then
         # Reality (UDP inside its TCP stream); never ws or ShadowTLS.

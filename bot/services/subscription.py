@@ -588,6 +588,37 @@ class SubscriptionService:
         except TypeError:
             return frozenset()
 
+    # What a manual pick in VPN is called: the server's name without the
+    # user's prefix, then where it goes when the server does not answer.
+    MANUAL_PICK_SUFFIX = ' → Cascade'
+
+    @classmethod
+    def _clash_manual_picks(cls, names: List[str], user, test_url: str) -> List[dict]:
+        """One fallback group per server for VPN's manual pick: the server
+        first, Cascade after it. Chosen by hand, the server serves while its
+        check passes, and Cascade takes over when it does not, instead of
+        the select group holding a dead server. Named ``hy2 → Cascade``:
+        the server's name without the ``<user>-`` prefix all of a profile's
+        servers share, so a pick an older profile left (the bare server)
+        names nothing here, and the app starts on Cascade."""
+        email = (getattr(user, 'email', '') or '') if user else ''
+        prefix = f"{email.split('@')[0]}-" if email else ''
+        picks, taken = [], set()
+        for name in names:
+            short = name[len(prefix):] if prefix and name.startswith(prefix) \
+                and len(name) > len(prefix) else name
+            pick = f'{short}{cls.MANUAL_PICK_SUFFIX}'
+            if pick in taken:
+                pick = f'{name}{cls.MANUAL_PICK_SUFFIX}'
+            n = 2
+            while pick in taken:
+                pick = f'{name} #{n}{cls.MANUAL_PICK_SUFFIX}'
+                n += 1
+            taken.add(pick)
+            picks.append({'name': pick, 'type': 'fallback', 'proxies': [name, 'Cascade'],
+                          'url': test_url, 'interval': cls._CLASH_GROUP_INTERVAL})
+        return picks
+
     @staticmethod
     def _calls_order(tags: List[str], protocol_of: dict, demoted) -> List[str]:
         """The calls group in priority order, with the protocols DPIMonitor
@@ -1360,15 +1391,19 @@ class SubscriptionService:
           * ``demoted`` — protocols DPIMonitor holds at the tail for this
             user's ASN; Cascade and Auto leave them out, ``VPN`` (the
             manual pick) keeps them, ``Calls`` moves them to its end.
+          * ``VPN`` (select): Cascade, Auto, then one ``<server> → Cascade``
+            fallback group per server (``_clash_manual_picks``): a server
+            picked by hand serves while it answers, then Cascade does. Never
+            a bare server: a select group does not fall over (§78).
           * ``Calls`` (fallback, since 2026-11) — the servers that carry
             UDP, hy2 first, then Reality and the DE reserve (xudp inside
             TCP), Turbo last; the channels' copies after them.
           * the groups health-check gstatic, like the sing-box profile;
             our ``/probe/<token>/<provider>`` is the providers' health
             check only — telemetry, never a failover input.
-          * ``Cascade``, ``Auto`` and ``VPN`` also take the proxies of
-            the ``emergency`` / ``mirror-<n>`` providers, after the
-            profile's own.
+          * ``Cascade`` and ``Auto`` also take the proxies of the
+            ``emergency`` / ``mirror-<n>`` providers, after the profile's
+            own (``Calls`` its call servers among them); ``VPN`` does not.
           * telemetry (E8): one ``p-<proto>`` provider per protocol the
             profile holds, ``lazy: false``, used by no group — each
             health-checks only its own protocol on our ``/probe``, so
@@ -1415,10 +1450,16 @@ class SubscriptionService:
         base_url = public_base_url(self.config)
         test_url = (f'{base_url}/probe-big' if big_check and base_url
                     else self._CLASH_TEST_URL)
+        # The manual pick (2026-12-04, AGENTS.md §78): «<server> → Cascade»
+        # for each server, never the bare server. A select group never falls
+        # over, and the app keeps a pick across restarts and profile
+        # updates: a user who once tapped hy2 stayed on a dead hy2 for three
+        # hours while Cascade had stls up. No provider copies in VPN for
+        # the same reason; they stay in Cascade, Auto and Calls.
+        picks = self._clash_manual_picks(names, user, test_url) if names else []
         groups = [{'name': 'VPN', 'type': 'select',
-                   'proxies': (['Cascade', 'Auto'] + names) if names else ['DIRECT']}]
-        if use:
-            groups[0]['use'] = use
+                   'proxies': (['Cascade', 'Auto'] + [g['name'] for g in picks])
+                   if names else ['DIRECT']}]
         if names:
             excluded = self._clash_excluded(names, protocol_of, demoted)
             kept = [n for n in names if n not in excluded]
@@ -1436,14 +1477,14 @@ class SubscriptionService:
                 if use:
                     group['use'] = use
                     if excluded:
-                        # The providers carry every server (VPN needs them
-                        # all); their copies of the demoted ones go by name.
+                        # The providers carry every server; their copies of
+                        # the demoted ones go by name.
                         # Anchored at the end: provider names carry a
                         # prefix, and u1-hy2 must not catch u1-hy2t.
                         group['exclude-filter'] = (
                             '(?:' + '|'.join(re.escape(n) for n in excluded) + ')$'
                         )
-            groups += [cascade, auto]
+            groups += [cascade, auto] + picks
         if calls:
             # IMPROVEMENT_PLAN F, A1/A2: a fallback group — the first live
             # server in priority order (hy2, Reality, the DE reserve, Turbo;

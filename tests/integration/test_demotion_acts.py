@@ -268,7 +268,8 @@ class TestPersonalDemotion:
         clash = await fetch({'format': 'clash'})
         groups = {g['name']: g for g in clash['proxy-groups']}
         assert 'u1-hy2' not in groups['Cascade']['proxies']
-        assert 'u1-hy2' in groups['VPN']['proxies']
+        # the manual pick keeps it, with Cascade behind it (§78)
+        assert 'hy2 → Cascade' in groups['VPN']['proxies']
         assert groups['Calls']['proxies'][-1] == 'u1-hy2'
         assert 'p-hy2' in clash['proxy-providers']            # telemetry keeps checking
         singbox = await fetch({})
