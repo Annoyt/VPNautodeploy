@@ -1,9 +1,12 @@
 """When each protocol was demoted for everyone, kept for the inbound-drop
-alert (AGENTS.md §48).
+alert (AGENTS.md §48), or switched off in the cascade (§78).
 
 A demotion moves users off a protocol on purpose, so its exit inbound goes
 quiet: the inbound-drop alert must not page for it, and those quiet blocks
-must not drag the protocol's baseline down once it is back. The cascade's
+must not drag the protocol's baseline down once it is back. Switching a
+protocol off in the cascade does the same, and its hours are kept here too
+(``switched_off_since``): reality, off since 2026-11-20, paged «0 за 8 ч»
+every two hours for two weeks. The cascade's
 stores hold only the demotions in force: ``cascade_manual`` (the operator's,
 ``since`` + ``until``) and ``cascade_auto`` (DPIMonitor's, ``since``). An
 ended one leaves nothing usable behind: a hand demotion's TTL runs out
@@ -67,6 +70,19 @@ def global_demotions(auto_raw, manual_raw, now: datetime) -> Dict[str, datetime]
     for proto, entry in cascade_manual.parse_live(manual_raw, now)['global'].items():
         note(proto, entry.get('since'))
     return found
+
+
+def switched_off_since(protos, updated_at, now: datetime) -> Dict[str, datetime]:
+    """The protocols switched off in the cascade (``protos``, from
+    ``probe_rules.operator_disabled``), each since the cascade order was last
+    saved (``app_settings.updated_at``): the order keeps no time per
+    protocol. A later save for another reason only starts the span later, so
+    some quiet hours count in the baseline, which can only lower it. ``now``
+    when the time does not parse or lies ahead. Never raises."""
+    ts = _parse_ts(updated_at) if updated_at is not None else None
+    if ts is None or ts > now:
+        ts = now
+    return {proto: ts for proto in protos or ()}
 
 
 def load_spans(raw) -> Spans:

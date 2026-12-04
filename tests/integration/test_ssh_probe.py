@@ -142,7 +142,7 @@ def pager_run(db):
     cfg.DB_PATH = db.db_path
     check = next(c for c in build_default_checks(cfg, Mock())
                  if c.__name__ == 'check_protocol_probe_down')
-    prefix, alerts, judged = check()
+    prefix, alerts, judged = check()[:3]     # [3]: the quiet set (§78)
     assert prefix == 'protocol_down:'
     return {a.key: a for a in alerts}, judged
 

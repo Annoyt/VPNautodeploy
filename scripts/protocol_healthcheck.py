@@ -89,6 +89,27 @@ is OFF: outside the exit code, the ИТОГ line and "every protocol dark".
 Answers through it still prove the channel up, as for the pager. Without
 layer A the cascade is unknown and nothing is OFF.
 
+CERTIFICATES AND A FRESH hy2 SESSION (AGENTS.md §78)
+----------------------------------------------------
+2026-12-04 10:47-14:01 UTC acme.sh on exit renewed an old domain into the
+files hysteria reads and exit pushes to entry's :8443: every NEW hy2
+handshake failed and /sub went dark, while this script said "[hy2] OK". The
+probe's QUIC session had been up since the day before, and nothing compared
+a certificate with the name clients send. Now:
+
+  * the certificate entry serves for the users' address (SUB_PUBLIC_URL, read
+    on loopback) and the file each hysteria serves (layer C) must cover the
+    name clients send (the address's host; HY2_SNI, else HY2_HOST) and stay
+    valid: ``entry_tls:sub``, ``exit_tls:<unit>``. A wrong name or an expired
+    certificate is critical, fewer than CERT_WARN_DAYS left warn, fewer than
+    CERT_CRIT_DAYS critical;
+  * acme.sh on exit installs no two domains into one file, and what it
+    installs into hysteria's certificate covers the hy2 name: ``acme_paths``;
+  * every run a throwaway sing-box in the probe sidecar, with a copy of the
+    probe's hy2 outbound, makes a NEW session (``collect_hy2_fresh``). Two
+    attempts failed: hy2 is DOWN whatever the probe rows say, and
+    ``entry_fresh:hy2`` pages.
+
 HOW TO RUN (as root on the ENTRY host; plain python3, no bot imports)
 ---------------------------------------------------------------------
     python3 /opt/vpn-bot/scripts/protocol_healthcheck.py          # human report (RU)
@@ -120,10 +141,15 @@ import argparse
 import ipaddress
 import json
 import os
+import random
 import re
+import socket
+import ssl
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -204,6 +230,31 @@ AUDIT_LINES_MAX = 45         # BROKEN summary + up to 40 problem lines + "… an
 # hardcoded 8192-byte buffer; microsoft's grew to 8273 on 2026-07-20 and
 # killed Reality for everyone. Flag well before the edge.
 CERT_LIMIT_BYTES = 8000
+
+# The certificates clients check (§78): the users' address on entry and the
+# file hysteria serves on exit. Let's Encrypt renews 30 days before the end,
+# so fewer than CERT_WARN_DAYS left means the renewal has failed for days.
+CERT_WARN_DAYS = 20
+CERT_CRIT_DAYS = 7
+# The bot's .env keys that name what clients send: hy2's SNI is HY2_SNI, else
+# HY2_HOST (bot/config/settings.py); the users' address is SUB_PUBLIC_URL (§60).
+ENV_NAMES = ('HY2_SNI', 'HY2_HOST', 'SUB_PUBLIC_URL')
+
+# A fresh hy2 session every run (§78): a throwaway sing-box in the probe
+# sidecar with a copy of the outbound the probe's hy2 inbound routes to. The
+# probe's own sing-box keeps one QUIC session for days, so its rows never see
+# a handshake fail. Two attempts, each a new process, each its own target.
+PROBE_SIDECAR = 'probe-proxy'
+PROBE_SIDECAR_CONFIG = '/etc/sing-box/config.json'
+FRESH_INBOUND = 'probe-in-hy2'
+FRESH_TARGETS = ('http://www.gstatic.com/generate_204', 'http://cp.cloudflare.com/generate_204')
+FRESH_PORTS = (18900, 18999)     # the sidecar's loopback; the probe's own are 18081..18089
+FRESH_RUN_S = 20                 # the throwaway sing-box lives at most this long
+FRESH_WGET_S = 12
+FRESH_GAP_S = 5                  # between the two attempts
+# Keys whose values are secrets in a sing-box outbound: scrubbed from what the
+# throwaway sing-box prints before a line of it reaches the report.
+SECRET_KEYS = ('password', 'uuid', 'private_key', 'pre_shared_key', 'psk', 'auth_str', 'token')
 
 # Which exit inbound serves which probed protocol (xhttp inbound-2054
 # is not probed — sing-box has no XHTTP transport).
@@ -398,6 +449,23 @@ try:
 except Exception as ex:
     guard["error"] = str(ex)[:200]
 out["guard"] = guard
+# The certificate each hysteria serves, and where acme.sh installs every
+# domain it renews (AGENTS.md 78). Only paths, names and dates leave the
+# host: the configs also hold the auth URL and the obfs password, acme.sh's
+# confs the reload commands.
+tls = {}
+for u in ("hysteria", "hysteria-turbo"):
+    try:
+        rc, o, e = sh("systemctl cat " + u, 10)
+        tls[u] = hy_tls_facts(o, guard_read) if rc == 0 else {
+            "missing": (e.strip() or "rc=" + str(rc))[:160]}
+    except Exception as ex:
+        tls[u] = {"error": str(ex)[:200]}
+out["tls"] = tls
+try:
+    out["acme"] = acme_installs(ACME_HOME)
+except Exception as ex:
+    out["acme"] = {"error": str(ex)[:200]}
 # The servers setup_ssh_exit.sh / setup_xhr_exit.sh run (AGENTS.md 51): raw
 # answers only, judged on entry (exit_servers()).
 srv = {}
@@ -413,11 +481,17 @@ out["exit_servers"] = srv
 print(json.dumps(out))
 '''
 
-# Helpers of the layer-C script, sent ahead of it (not %-formatted). They are
-# plain functions so the tests can run them on sample text.
+# Helpers of the layer-C script, sent ahead of it (not %-formatted): the exit
+# guard's (§52) and the certificates' (§78). They are plain functions so the
+# tests can run them on sample text, and this module runs the certificate
+# ones on entry too (``_HELPERS`` below). ASCII only: the remote python reads
+# them from stdin.
 GUARD_HELPERS = r'''
 import json as _gjson
+import os as _gos
 import re as _gre
+import ssl as _gssl
+import subprocess as _gsub
 
 
 def guard_read(path):
@@ -425,12 +499,12 @@ def guard_read(path):
         return fh.read(262144)
 
 
-def guard_acl_block(text):
-    """The top-level `acl` block of a hysteria YAML config, as lines."""
+def yaml_top_block(text, key):
+    """A top-level block of a YAML text (``key:`` and the lines under it)."""
     out, inside = [], False
-    for line in text.splitlines():
+    for line in (text or "").splitlines():
         if not inside:
-            if _gre.match(r"acl\s*:", line):
+            if _gre.match(_gre.escape(key) + r"\s*:", line):
                 inside = True
                 out.append(line)
             continue
@@ -439,6 +513,22 @@ def guard_acl_block(text):
             break
         out.append(line)
     return out
+
+
+def guard_acl_block(text):
+    """The top-level `acl` block of a hysteria YAML config, as lines."""
+    return yaml_top_block(text, "acl")
+
+
+def hy_config_path(unit_text):
+    """The -c/--config path on a unit's ExecStart (``systemctl cat``)."""
+    path = None
+    for line in (unit_text or "").splitlines():
+        if line.startswith("ExecStart="):
+            m = _gre.search(r"\s(?:-c|--config)(?:\s+|=)(\S+)", line)
+            if m:
+                path = m.group(1).strip("\"'")
+    return path
 
 
 # The auth relay's URL in a hysteria config: http on loopback (AGENTS.md 56).
@@ -450,12 +540,7 @@ def guard_hysteria(unit_text, read):
     """The ACL facts of one hysteria unit: its config path and the `acl`
     block (or, for a JSON config, the `acl` object), plus the rules file the
     block names. ``read(path)`` returns a file's text or raises."""
-    path = None
-    for line in unit_text.splitlines():
-        if line.startswith("ExecStart="):
-            m = _gre.search(r"\s(?:-c|--config)(?:\s+|=)(\S+)", line)
-            if m:
-                path = m.group(1).strip("\"'")
+    path = hy_config_path(unit_text)
     if not path:
         return {"error": "no -c/--config in ExecStart"}
     try:
@@ -545,7 +630,131 @@ def guard_xray_view(cfg):
         "api": {"tag": api.get("tag"), "listen": api.get("listen")},
         "metrics": {"tag": met.get("tag"), "listen": met.get("listen")},
     }
+
+
+# --- certificates (AGENTS.md 78) ---------------------------------------
+
+def cert_names(decoded):
+    """The DNS names of a certificate in the ``ssl`` module's shape: its
+    subjectAltName, else the subject's commonName."""
+    names = [v for k, v in decoded.get("subjectAltName") or () if k == "DNS"]
+    if not names:
+        names = [v for rdn in decoded.get("subject") or () for k, v in rdn if k == "commonName"]
+    return names
+
+
+def cert_file_facts(path):
+    """``{"names", "not_after"}`` (epoch seconds) of the first certificate in
+    a PEM file, or ``{"error"}``. Python's own decoder; openssl's text where
+    this Python has none."""
+    try:
+        decoded = _gssl._ssl._test_decode_cert(path)
+    except AttributeError:
+        decoded = None
+    except Exception as e:
+        return {"error": (str(e) or type(e).__name__)[:200]}
+    if decoded is not None:
+        try:
+            return {"names": cert_names(decoded),
+                    "not_after": int(_gssl.cert_time_to_seconds(decoded["notAfter"]))}
+        except Exception as e:
+            return {"error": "decode: " + str(e)[:160]}
+    try:
+        p = _gsub.run(["openssl", "x509", "-in", path, "-noout", "-subject", "-enddate",
+                       "-ext", "subjectAltName"], capture_output=True, text=True, timeout=10)
+    except Exception as e:
+        return {"error": str(e)[:200]}
+    m = _gre.search(r"notAfter=(.+)", p.stdout)
+    if p.returncode != 0 or not m:
+        return {"error": (p.stderr.strip() or "openssl rc=" + str(p.returncode))[:200]}
+    names = _gre.findall(r"DNS:([^,\s]+)", p.stdout)
+    if not names:
+        names = _gre.findall(r"CN\s*=\s*([^,/\s]+)", p.stdout)[:1]
+    return {"names": names, "not_after": int(_gssl.cert_time_to_seconds(m.group(1).strip()))}
+
+
+def hy_tls_facts(unit_text, read):
+    """The certificate a hysteria unit serves: its config's ``tls.cert`` (a
+    YAML block or a JSON object) with the names and the end date of the first
+    certificate in that file. ``{"acme": True}`` for a config that gets its
+    certificate by ACME itself: nothing on disk to look at."""
+    path = hy_config_path(unit_text)
+    if not path:
+        return {"error": "no -c/--config in ExecStart"}
+    try:
+        text = read(path)
+    except Exception as e:
+        return {"config": path, "error": str(e)[:200]}
+    cert = None
+    if path.endswith(".json"):
+        try:
+            data = _gjson.loads(text)
+        except Exception as e:
+            return {"config": path, "error": "config json: " + str(e)[:160]}
+        data = data if isinstance(data, dict) else {}
+        tls = data.get("tls")
+        if isinstance(tls, dict) and tls.get("cert"):
+            cert = str(tls["cert"])
+        acme = bool(data.get("acme"))
+    else:
+        for line in yaml_top_block(text, "tls"):
+            m = _gre.match(r"\s+cert\s*:\s*(\S+)", line)
+            if m:
+                cert = m.group(1).strip("\"'")
+        acme = any(_gre.match(r"acme\s*:", line) for line in text.splitlines())
+    if not cert:
+        if acme:
+            return {"config": path, "acme": True}
+        return {"config": path, "error": "no tls.cert in the config"}
+    info = {"config": path, "cert": cert}
+    info.update(cert_file_facts(cert))
+    return info
+
+
+# acme.sh's home, and the fields of its per-domain conf that are read: the
+# file also holds the reload command and the hooks.
+ACME_HOME = _gos.environ.get("NEKO_ACME_HOME") or "/root/.acme.sh"
+ACME_FIELDS = {"Le_Domain": "domain", "Le_Alt": "alt", "Le_NextRenewTimeStr": "next",
+               "Le_RealFullChainPath": "fullchain", "Le_RealKeyPath": "key",
+               "Le_RealCertPath": "cert", "Le_RealCACertPath": "ca"}
+
+
+def acme_installs(home):
+    """Every domain acme.sh renews here and the files each renewal is
+    installed to: ``{"home", "installs": [{"domain", "alt", "next",
+    "paths": {kind: path}}]}``; home None where there is no acme.sh. A domain
+    acme.sh no longer renews (``--remove`` renames its conf ``.removed``) is
+    not read."""
+    if not _gos.path.isdir(home):
+        return {"home": None, "installs": []}
+    installs = []
+    for name in sorted(_gos.listdir(home)):
+        domain = name[:-4] if name.endswith("_ecc") else name
+        conf = _gos.path.join(home, name, domain + ".conf")
+        if not _gos.path.isfile(conf):
+            continue
+        vals = {}
+        with open(conf, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                m = _gre.match(r"\s*(Le_\w+)\s*=\s*(.*?)\s*$", line)
+                if m and m.group(1) in ACME_FIELDS:
+                    vals[ACME_FIELDS[m.group(1)]] = m.group(2).strip("'\"")
+        alt = vals.get("alt") or ""
+        installs.append({
+            "domain": vals.get("domain") or domain,
+            "alt": [] if alt in ("", "no") else [a for a in alt.split(",") if a],
+            "next": vals.get("next") or None,
+            "paths": {k: vals[k] for k in ("fullchain", "key", "cert", "ca") if vals.get(k)},
+        })
+    return {"home": home, "installs": installs}
 '''
+
+# The certificate helpers serve entry too: the certificate the users' address
+# serves is decoded by the same code as the files on exit.
+_HELPERS: dict = {}
+exec(GUARD_HELPERS, _HELPERS)
+cert_names = _HELPERS['cert_names']
+cert_file_facts = _HELPERS['cert_file_facts']
 
 
 # ---------------------------------------------------------------------------
@@ -629,7 +838,8 @@ def parse_exit_json(text: str) -> dict:
     base = {'ok': False, 'error': None, 'services': {}, 'runtime': {}, 'config': {},
             'accepted': {}, 'last_accepted': {}, 'nat_prerouting': [],
             'hy2_connections_1h': {}, 'cert_lines': [], 'cert_sni': None,
-            'free_ram_mb': None, 'errors': {}, 'guard': {}, 'exit_servers': {}}
+            'free_ram_mb': None, 'errors': {}, 'guard': {}, 'exit_servers': {},
+            'tls': {}, 'acme': {}}
     text = (text or '').strip()
     # ssh banners / MOTD may precede the blob: take the last line that parses.
     candidate = None
@@ -679,9 +889,299 @@ def _read_env_value(path: str, key: str) -> Optional[str]:
     return None
 
 
+def _read_env_values(path: str, keys) -> Optional[Dict[str, str]]:
+    """``{key: value}`` for those of ``keys`` the .env sets to something (the
+    first line wins, as in ``_read_env_value``); None when the file cannot be
+    read. Only these keys are read: the file also holds the bot token."""
+    found: Dict[str, str] = {}
+    try:
+        with open(path, encoding='utf-8') as fh:
+            for line in fh:
+                line = line.strip()
+                for key in keys:
+                    if line.startswith(key + '=') and key not in found:
+                        value = line.split('=', 1)[1].strip().strip('"').strip("'")
+                        if value:
+                            found[key] = value
+    except OSError:
+        return None
+    return found
+
+
+def parse_https_url(url) -> Optional[Tuple[str, int]]:
+    """``(host, port)`` of an https URL, None for anything else. Pure."""
+    try:
+        parts = urllib.parse.urlsplit(str(url or '').strip())
+        port = parts.port or 443
+    except ValueError:
+        return None
+    if parts.scheme != 'https' or not parts.hostname:
+        return None
+    return parts.hostname, port
+
+
+def scrub(text, secrets=()) -> str:
+    """``text`` without the given secret values and without anything shaped
+    like a key or a token: a uuid, 32+ hex digits, 32+ base64 characters."""
+    text = str(text or '')
+    for value in sorted({str(s) for s in secrets or () if s and len(str(s)) >= 4},
+                        key=len, reverse=True):
+        text = text.replace(value, '‹скрыто›')
+    text = re.sub(r'\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b',
+                  '‹uuid›', text)
+    text = re.sub(r'[0-9a-fA-F]{32,}', '‹hex›', text)
+    return re.sub(r'[A-Za-z0-9+_-]{32,}={0,2}', '‹…›', text)
+
+
+def _secret_values(obj) -> List[str]:
+    """Every string under a SECRET_KEYS key, at any depth."""
+    out: List[str] = []
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if key in SECRET_KEYS and isinstance(value, str) and value:
+                out.append(value)
+            else:
+                out.extend(_secret_values(value))
+    elif isinstance(obj, list):
+        for value in obj:
+            out.extend(_secret_values(value))
+    return out
+
+
+def fresh_config(probe_cfg, port: int, inbound: str = FRESH_INBOUND):
+    """``(config, secrets, sni)`` for the throwaway sing-box of a fresh hy2
+    session: the outbound the probe's ``inbound`` routes to (and the detours
+    it names), unchanged, behind an HTTP inbound on loopback ``port``; every
+    request goes through it. None: the probe config has no such route. Pure."""
+    if not isinstance(probe_cfg, dict):
+        return None
+    tag = None
+    for rule in (probe_cfg.get('route') or {}).get('rules') or []:
+        if not isinstance(rule, dict):
+            continue
+        inbounds = rule.get('inbound')
+        inbounds = [inbounds] if isinstance(inbounds, str) else inbounds or []
+        if inbound in inbounds and isinstance(rule.get('outbound'), str):
+            tag = rule['outbound']
+            break
+    by_tag = {o.get('tag'): o for o in probe_cfg.get('outbounds') or [] if isinstance(o, dict)}
+    if tag not in by_tag:
+        return None
+    chain, cur = [], tag
+    while isinstance(cur, str) and cur in by_tag and cur not in {o['tag'] for o in chain}:
+        chain.append(json.loads(json.dumps(by_tag[cur])))
+        cur = by_tag[cur].get('detour')
+    sni = (chain[0].get('tls') or {}).get('server_name')
+    config = {
+        'log': {'level': 'warn', 'timestamp': False},
+        'inbounds': [{'type': 'http', 'tag': 'hc-fresh-in', 'listen': '127.0.0.1',
+                      'listen_port': int(port)}],
+        'outbounds': chain,
+        'route': {'final': tag},
+    }
+    return config, _secret_values(chain), sni
+
+
+# Inside the probe sidecar (alpine, busybox): the config arrives on stdin and
+# lives in its /tmp only while the throwaway sing-box runs. The listener is
+# awaited in /proc/net/tcp (127.0.0.1:<port>, state LISTEN). wget's status 0
+# is a 2xx: an error status may be the HTTP inbound's own 502 for a dial that
+# failed, never proof the tunnel works.
+FRESH_SH = r'''
+f=$(mktemp /tmp/hc-fresh.XXXXXX) || { echo "FRESH=nomktemp"; exit 0; }
+trap 'rm -f "$f" "$f.log" "$f.out"' EXIT
+cat > "$f"
+timeout %(run_s)d sing-box run -c "$f" > "$f.log" 2>&1 &
+pid=$!
+up=0
+i=0
+while [ $i -lt 50 ]; do
+  if grep -q "0100007F:%(hex)s 00000000:0000 0A" /proc/net/tcp 2>/dev/null; then up=1; break; fi
+  kill -0 $pid 2>/dev/null || break
+  sleep 0.1
+  i=$((i+1))
+done
+echo "FRESH=ran"
+echo "UP=$up"
+if [ $up -eq 1 ]; then
+  http_proxy=http://127.0.0.1:%(port)d wget -q -S -O /dev/null -T %(wget_s)d '%(target)s' > "$f.out" 2>&1
+  echo "RC=$?"
+fi
+kill $pid 2>/dev/null
+wait $pid 2>/dev/null
+echo "--- wget"
+head -c 800 "$f.out" 2>/dev/null
+echo
+echo "--- singbox"
+head -c 3000 "$f.log"
+'''
+
+# sing-box's log line: level, the seconds counter, the connection's id and age.
+_SB_LINE = re.compile(r'^(?:\x1b\[[0-9;]*m)*(FATAL|ERROR|WARN)(?:\x1b\[[0-9;]*m)*'
+                      r'(?:\[\d+\])?\s*(?:\[\d+ [^\]]*\]\s*)?(.*)$')
+# What a finished request leaves in the log of a session that worked.
+_SB_BENIGN = ('use of closed network connection',)
+
+
+def _singbox_error(log_text) -> Optional[str]:
+    """The first FATAL/ERROR line of a sing-box log (else the first WARN),
+    without its prefix and the HTTP inbound's "process connection from …"."""
+    found: Dict[str, str] = {}
+    for line in str(log_text or '').splitlines():
+        m = _SB_LINE.match(line.strip())
+        if not m or any(b in m.group(2) for b in _SB_BENIGN):
+            continue
+        msg = re.sub(r'inbound/http\[[^\]]*\]: process connection from \S+: ', '', m.group(2))
+        found.setdefault('ERROR' if m.group(1) == 'FATAL' else m.group(1), msg.strip())
+    return found.get('ERROR') or found.get('WARN')
+
+
+def parse_fresh_output(stdout, stderr, rc, secrets=()) -> dict:
+    """One attempt of FRESH_SH: ``state`` ok (a 2xx came back through the
+    session), fail (it did not; ``error`` = why, from sing-box's log or
+    wget), or error (the check itself could not run: no sidecar, no
+    sing-box, a config it refused). Everything shown is scrubbed. Pure."""
+    text = str(stdout or '')
+    lines = text.splitlines()
+    head, _, rest = text.partition('--- wget')
+    wget_out, _, singbox_log = rest.partition('--- singbox')
+    if 'FRESH=ran' not in lines:
+        why = 'mktemp в контейнере не сработал' if 'FRESH=nomktemp' in lines else (
+            (str(stderr or '').strip().splitlines() or [f'docker exec rc={rc}'])[0])
+        return {'state': 'error', 'error': scrub(why, secrets)[:200]}
+    sb_err = _singbox_error(singbox_log)
+    if 'UP=1' not in lines:
+        why = 'временный sing-box не открыл порт' + (f': {sb_err}' if sb_err else '')
+        return {'state': 'error', 'error': scrub(why, secrets)[:200]}
+    m = re.search(r'^RC=(\d+)\s*$', head, re.M)
+    status = re.search(r'HTTP/\d(?:\.\d)?\s+(\d{3})', wget_out)
+    out = {'status': int(status.group(1)) if status else None}
+    if m and m.group(1) == '0':
+        out['state'] = 'ok'
+        return out
+    if m and m.group(1) == '127':
+        return {'state': 'error', 'error': 'в контейнере нет wget'}
+    wget_line = next((ln.strip() for ln in wget_out.splitlines()
+                      if ln.strip() and not ln.strip().startswith('HTTP/')), '')
+    why = sb_err or wget_line or f"wget rc={m.group(1) if m else '?'}"
+    out.update(state='fail', error=scrub(why, secrets)[:200])
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Collectors (host side effects; not unit-tested beyond the parsers)
 # ---------------------------------------------------------------------------
+
+def collect_env() -> dict:
+    """The names clients send, from the bot's .env (ENV_NAMES only): hy2's
+    SNI and the users' address. ``ok`` False: the file could not be read,
+    and nothing that needs a name is judged."""
+    vals = _read_env_values(BOT_ENV, ENV_NAMES)
+    if vals is None:
+        return {'ok': False, 'error': f'{BOT_ENV} не прочитан'}
+    return {'ok': True, 'hy2_sni': vals.get('HY2_SNI') or vals.get('HY2_HOST'),
+            'sub_url': vals.get('SUB_PUBLIC_URL')}
+
+
+def der_facts(der: bytes) -> dict:
+    """``cert_file_facts`` of a DER certificate (a TLS peer's)."""
+    fd, path = tempfile.mkstemp(suffix='.pem')
+    try:
+        with os.fdopen(fd, 'w') as fh:
+            fh.write(ssl.DER_cert_to_PEM_cert(der))
+        return cert_file_facts(path)
+    finally:
+        os.unlink(path)
+
+
+def collect_entry_tls(url, cafile: Optional[str] = None, timeout: float = 8) -> dict:
+    """What a client gets from the users' address (SUB_PUBLIC_URL, §60): a
+    TLS handshake on entry's loopback at the URL's port, its host as SNI.
+    ``verified``: a client with the system's CAs (``cafile`` in tests) takes
+    the certificate for that name — chain, name and dates; either way
+    ``names`` and ``not_after`` say what it is. ``skip``: no https address to
+    check. ``error``: no TLS answer at all."""
+    target = parse_https_url(url)
+    if target is None:
+        return {'skip': True}
+    host, port = target
+    out: dict = {'host': host, 'port': port}
+    try:
+        ctx = ssl.create_default_context(cafile=cafile)
+        with socket.create_connection(('127.0.0.1', port), timeout=timeout) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host) as tls:
+                cert = tls.getpeercert()
+        out.update(verified=True, names=cert_names(cert),
+                   not_after=int(ssl.cert_time_to_seconds(cert['notAfter'])))
+        return out
+    except ssl.SSLCertVerificationError as e:
+        out['verified'] = False
+        out['verify_error'] = str(getattr(e, 'verify_message', '') or e)[:200]
+    except (OSError, ValueError, KeyError) as e:
+        out['error'] = (str(e) or type(e).__name__)[:200]
+        return out
+    try:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        with socket.create_connection(('127.0.0.1', port), timeout=timeout) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host) as tls:
+                der = tls.getpeercert(binary_form=True)
+        facts = der_facts(der)
+    except (OSError, ValueError) as e:
+        facts = {'error': (str(e) or type(e).__name__)[:200]}
+    if 'error' in facts:
+        out['decode_error'] = facts['error']
+    else:
+        out.update(facts)
+    return out
+
+
+def collect_hy2_fresh(run=None, sleep=time.sleep, pick_port=None) -> dict:
+    """A NEW hy2 session, the way a user's next connection makes one (§78):
+    a throwaway sing-box in the probe sidecar with a copy of the probe's hy2
+    outbound, one request through it; a second attempt (a new process, the
+    other target) only after a failure. ``ok`` True: a session came up;
+    False: both attempts failed; None: the check could not run (``error``),
+    ``absent`` when the probe has no hy2 at all. Nothing secret leaves:
+    the config goes in on stdin, what comes back is scrubbed."""
+    run = run or _run
+    pick_port = pick_port or (lambda: random.randint(*FRESH_PORTS))
+    rc, so, se = run(['docker', 'exec', PROBE_SIDECAR, 'cat', PROBE_SIDECAR_CONFIG], 15)
+    if rc != 0:
+        return {'ok': None, 'error': ('конфиг пробы не прочитан: '
+                                      + (se.strip() or f'rc={rc}'))[:200]}
+    try:
+        probe_cfg = json.loads(so)
+    except ValueError:
+        return {'ok': None, 'error': 'конфиг пробы не JSON'}
+    tries: List[dict] = []
+    sni = None
+    for i, target in enumerate(FRESH_TARGETS):
+        if i:
+            sleep(FRESH_GAP_S)
+        port = pick_port()
+        built = fresh_config(probe_cfg, port)
+        if built is None:
+            return {'ok': None, 'absent': True, 'error': f'в конфиге пробы нет {FRESH_INBOUND}'}
+        config, secrets, sni = built
+        script = FRESH_SH % {'run_s': FRESH_RUN_S, 'hex': '%04X' % port, 'port': port,
+                             'wget_s': FRESH_WGET_S, 'target': target}
+        started = time.monotonic()
+        rc, so, se = run(['docker', 'exec', '-i', PROBE_SIDECAR, 'sh', '-c', script],
+                         FRESH_RUN_S + 10, stdin=json.dumps(config))
+        attempt = parse_fresh_output(so, se, rc, secrets)
+        attempt.update(target=target, secs=round(time.monotonic() - started, 1))
+        tries.append(attempt)
+        if attempt['state'] != 'fail':
+            break
+    states = {t['state'] for t in tries}
+    ok = True if 'ok' in states else (False if states == {'fail'} else None)
+    out = {'ok': ok, 'sni': sni, 'tries': tries}
+    if ok is None:
+        out['error'] = next((t.get('error') for t in tries if t['state'] == 'error'), None)
+    return out
+
 
 def collect_layer_a() -> dict:
     """Probe rows + alerts + panel audit from inside the bot container, and
@@ -716,11 +1216,20 @@ def collect_layer_a() -> dict:
     return out
 
 
-def collect_layer_b() -> dict:
+def collect_layer_b(env: Optional[dict] = None) -> dict:
     """Entry host: front daemons, sidecar containers, the UDP rules to exit
-    and the relays behind them, the ssh relay, the reverse tunnels."""
+    and the relays behind them, the ssh relay, the reverse tunnels, and the
+    certificate the users' address serves (``tls_sub``; None when the .env
+    could not say which address that is)."""
     out = {'ok': True, 'error': None, 'services': {}, 'containers': {},
            'nat_prerouting': []}
+    if env and env.get('ok'):
+        try:
+            out['tls_sub'] = collect_entry_tls(env.get('sub_url'))
+        except Exception:                     # noqa: BLE001 - not looked, never "fine"
+            out['tls_sub'] = None
+    else:
+        out['tls_sub'] = None
     errors = []
     for unit in ('shadow-tls', 'haproxy'):
         rc, so, se = _run(['systemctl', 'is-active', unit], 10)
@@ -921,16 +1430,24 @@ def collect_layer_c(sni: str) -> dict:
 
 
 def collect_all(sni: str) -> dict:
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    """The three layers, the fresh hy2 session (run beside them, kept in
+    layer B: it is made on entry) and the names from the .env (``env``)."""
+    env = collect_env()
+    with ThreadPoolExecutor(max_workers=4) as pool:
         fa = pool.submit(collect_layer_a)
-        fb = pool.submit(collect_layer_b)
+        fb = pool.submit(collect_layer_b, env)
         fc = pool.submit(collect_layer_c, sni)
-        layers = {}
+        ff = pool.submit(collect_hy2_fresh)
+        layers = {'env': env}
         for name, fut in (('a', fa), ('b', fb), ('c', fc)):
             try:
                 layers[name] = fut.result()
             except Exception as e:                # noqa: BLE001 - a layer must never take the run down
                 layers[name] = {'ok': False, 'error': f'collector crashed: {e!r}'}
+        try:
+            layers['b']['hy2_fresh'] = ff.result()
+        except Exception as e:                    # noqa: BLE001 - not looked, never "fine"
+            layers['b']['hy2_fresh'] = {'ok': None, 'error': f'проверка упала: {e!r}'[:200]}
     return layers
 
 
@@ -1157,6 +1674,25 @@ def _hy2_suspects(tag: str, b: dict, c: dict, exit_hop: set) -> List[dict]:
                         'title': f'hop rules gone — нет REDIRECT {", ".join(missing)} на exit '
                                  '(основной порт работает, порт-хоп нет)',
                         'next': "ssh exit-node \"iptables -t nat -S PREROUTING | grep -E '8400|8402'\""})
+    return out
+
+
+def _hy2_cert_suspects(tag: str, fresh: Optional[dict], by_key: Dict[str, dict]) -> List[dict]:
+    """hy2's suspects from §78's findings: a certificate hysteria serves for
+    the wrong name, or expired (and acme.sh's shared files behind it), and,
+    without such a finding, new sessions that fail while old ones live."""
+    out = []
+    cert = by_key.get(f'exit_tls:{HYSTERIA_UNIT[tag]}')
+    if cert and cert.get('severity') == 'critical':
+        out.append({'rank': 3, 'protocol': tag, 'title': cert['title'], 'next': cert['next']})
+        acme = by_key.get('acme_paths')
+        if acme:
+            out.append({'rank': 6, 'protocol': tag, 'title': acme['title'], 'next': acme['next']})
+    elif tag == 'hy2' and (fresh or {}).get('ok') is False:
+        out.append({'rank': 4, 'protocol': tag,
+                    'title': (f'новые сессии hy2 не устанавливаются ({fresh_failure(fresh)}), а старые '
+                              'живут — сертификат hysteria (имя, срок), его sniGuard, hy2-auth-relay'),
+                    'next': HY2_FRESH_NEXT})
     return out
 
 
@@ -1831,24 +2367,315 @@ def entry_tunnels(b: dict) -> Tuple[List[dict], List[str]]:
     return out, []
 
 
+# ---------------------------------------------------------------------------
+# Certificates and a fresh hy2 session (§78): pure verdicts over what layer B
+# (the users' address, the fresh session) and layer C (hysteria's
+# certificate, acme.sh's installs) collected.
+# ---------------------------------------------------------------------------
+
+TLS_UNITS = (('hysteria', 'hy2'), ('hysteria-turbo', 'hy2t'))
+HY2_CERT_NEXT = ("ssh exit-node \"openssl x509 -in {path} -noout -subject -ext subjectAltName "
+                 "-enddate; grep -H '^Le_Real' /root/.acme.sh/*/*.conf\"  # §78: свой сертификат "
+                 "назад — acme.sh --install-cert -d <имя hy2> --ecc --fullchain-file … --key-file …")
+HY2_FRESH_NEXT = ("ssh exit-node 'openssl x509 -in /etc/ssl/hy2/fullchain.pem -noout -subject "
+                  "-ext subjectAltName -enddate; systemctl is-active hysteria hy2-auth-relay; "
+                  "journalctl -u hysteria -n 30 --no-pager'  # §78")
+ACME_NEXT = ("ssh exit-node \"grep -H '^Le_Real' /root/.acme.sh/*/*.conf\"  # §78: лишний домен — "
+             "acme.sh --remove -d <домен> --ecc; свой путь — acme.sh --install-cert -d <домен> "
+             "--ecc --fullchain-file <файл> --key-file <файл>")
+
+
+def name_covers(names, want) -> bool:
+    """Does a certificate for ``names`` serve SNI ``want``: the same name in
+    any case, or a wildcard one label deep. Pure."""
+    want = str(want or '').strip().lower().rstrip('.')
+    if not want:
+        return False
+    for name in names or ():
+        name = str(name).strip().lower().rstrip('.')
+        if name == want or (name.startswith('*.') and want.partition('.')[2] == name[2:]):
+            return True
+    return False
+
+
+def _cert_end(facts) -> Optional[datetime]:
+    """A certificate's end as naive UTC, None when unknown."""
+    try:
+        return datetime.fromtimestamp(int(facts['not_after']), timezone.utc).replace(tzinfo=None)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def cert_problem(facts: dict, want: str, now: datetime) -> Optional[Tuple[str, str, str]]:
+    """``(severity, kind, what)`` wrong with a certificate for clients that
+    send ``want``, or None. kind: ``name`` (issued for other names, critical),
+    ``expired`` (critical), ``soon`` (fewer than CERT_CRIT_DAYS left critical,
+    fewer than CERT_WARN_DAYS warn). ``facts``: ``names``, ``not_after``. Pure."""
+    names = [str(n) for n in facts.get('names') or []]
+    if not name_covers(names, want):
+        shown = (', '.join(names[:3]) + (' …' if len(names) > 3 else '')) if names else 'без имён'
+        return 'critical', 'name', f'выдан на {shown}, а клиенты ждут {want}'
+    end = _cert_end(facts)
+    if end is None:
+        return None
+    left = (end - now).total_seconds() / 86400
+    day = end.strftime('%Y-%m-%d')
+    if left <= 0:
+        return 'critical', 'expired', f'истёк {day}'
+    if left < CERT_CRIT_DAYS:
+        return 'critical', 'soon', f'истекает через {int(left)} дн. ({day}), продление не проходит'
+    if left < CERT_WARN_DAYS:
+        return 'warn', 'soon', f'истекает через {int(left)} дн. ({day}), продление не проходит'
+    return None
+
+
+def cert_summary(facts: dict, now: datetime) -> str:
+    """``radar.example.org до 2027-01-04 (31 дн.)`` — for the evidence."""
+    names = [str(n) for n in facts.get('names') or []]
+    shown = (', '.join(names[:3]) + (' …' if len(names) > 3 else '')) if names else 'без имён'
+    end = _cert_end(facts)
+    if end is None:
+        return shown
+    return f'{shown} до {end:%Y-%m-%d} ({int((end - now).total_seconds() // 86400)} дн.)'
+
+
+def _hy2_name(env) -> Optional[str]:
+    return (env or {}).get('hy2_sni') if (env or {}).get('ok') else None
+
+
+def entry_tls_verdict(b: dict, now: datetime) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for the certificate the users' address
+    serves on entry (``entry_tls:sub``, §60): /sub, the rule lists and the
+    NekoVPN app's handles all go through it. Critical when no client takes
+    it (another name, expired, a chain the system's CAs refuse, no TLS at
+    all); a warn or a critical as its end nears. No https address: nothing to
+    say. Not looked: the key stays as it was."""
+    key = 'entry_tls:sub'
+    tls = b.get('tls_sub')
+    if not isinstance(tls, dict):
+        return [], [key]
+    if tls.get('skip'):
+        return [], []
+    host, port = tls.get('host'), tls.get('port')
+    where = f'адрес подписок {host}:{port} на entry'
+    broken = '/sub и ручки NekoVPN не открываются'
+    nxt = (f'openssl s_client -connect 127.0.0.1:{port} -servername {host} </dev/null 2>/dev/null '
+           '| openssl x509 -noout -subject -ext subjectAltName -enddate; ls -l /etc/ssl/decoy  '
+           '# копию кладёт exit из /etc/ssl/hy2 (nekovpn-push-certs, §60, §78)')
+
+    def found(severity, title):
+        return [{'key': key, 'severity': severity, 'layer': 'b', 'title': title, 'next': nxt}], []
+
+    if tls.get('error'):
+        return found('critical', f'{where} не отвечает по TLS ({tls["error"]}): {broken}')
+    if 'not_after' in tls:
+        problem = cert_problem(tls, host, now)
+        if problem:
+            severity, kind, what = problem
+            return found(severity, f'{where}: сертификат {what}'
+                                   + (f' — {broken}' if kind in ('name', 'expired') else ''))
+    if tls.get('verified') is False:
+        return found('critical', f'{where}: клиент не принимает сертификат '
+                                 f'({tls.get("verify_error") or "?"}) — {broken}')
+    if 'not_after' not in tls:
+        return [], [key]
+    return [], []
+
+
+def exit_tls_verdict(c: dict, env: dict, off, now: datetime) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for the certificate each hysteria serves
+    (``exit_tls:<unit>``). hysteria 2.9 reloads its certificate file by
+    itself, and its sniGuard refuses a handshake for a name the certificate
+    lacks: a wrong file breaks every NEW hy2 session at once, and old ones
+    live on (2026-12-04). The unit of a protocol switched off in the cascade,
+    or a stopped one, serves nobody: nothing to say. What could not be read,
+    or hy2's name with the .env unread, leaves the key as it was and is named
+    in ``exit_tls_unread`` (warn)."""
+    keys = [f'exit_tls:{unit}' for unit, _tag in TLS_UNITS]
+    tls = c.get('tls')
+    if not isinstance(tls, dict) or not tls:
+        return [], keys + ['exit_tls_unread']          # a collector without these facts
+    services = c.get('services') or {}
+    want = _hy2_name(env)
+    findings: List[dict] = []
+    unjudged: List[str] = []
+    blind: List[str] = []
+    for unit, tag in TLS_UNITS:
+        key = f'exit_tls:{unit}'
+        if tag in off or services.get(unit) in ('inactive', 'failed'):
+            continue
+        info = tls.get(unit)
+        if not isinstance(info, dict) or info.get('missing'):
+            unjudged.append(key)
+            blind.append(f"{unit}: {str((info or {}).get('missing') or 'нет данных')[:80]}")
+            continue
+        if info.get('acme') and not info.get('cert'):
+            continue                               # hysteria's own ACME: nothing on disk
+        if info.get('error') or 'not_after' not in info:
+            unjudged.append(key)
+            blind.append(f"{unit}: {str(info.get('error') or 'сертификат не разобран')[:100]}"
+                         + (f" ({info['cert']})" if info.get('cert') else ''))
+            continue
+        if not (env or {}).get('ok'):
+            unjudged.append(key)
+            blind.append(f'{unit}: имя hy2 неизвестно ({(env or {}).get("error") or ".env не прочитан"})')
+            continue
+        if not want:
+            continue                               # no hy2 for users: no name to serve
+        problem = cert_problem(info, want, now)
+        if problem:
+            severity, kind, what = problem
+            tail = (' — новые hy2-рукопожатия рвутся (так было 04.12)'
+                    if kind in ('name', 'expired') else '')
+            findings.append({'key': key, 'severity': severity, 'layer': 'c',
+                             'title': f"{unit} на exit: сертификат {info.get('cert')} {what}{tail}",
+                             'next': HY2_CERT_NEXT.format(path=info.get('cert'))})
+    if blind:
+        findings.append({'key': 'exit_tls_unread', 'severity': 'warn', 'layer': 'c',
+                         'title': 'сертификат hysteria не проверен: ' + '; '.join(blind),
+                         'next': "ssh exit-node 'systemctl cat hysteria | grep ExecStart; "
+                                 "grep -A3 ^tls: /etc/hysteria/config.yaml'"})
+    return findings, unjudged
+
+
+def acme_verdict(c: dict, env: dict) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for acme.sh on exit (``acme_paths``,
+    critical): no two domains are installed into one file — renewing one
+    overwrites the other, as happycloudfriends.duckdns.org overwrote radar on
+    2026-12-04 — and what is installed into a file a hysteria serves covers
+    hy2's name. No acme.sh on exit: nothing to say."""
+    key = 'acme_paths'
+    acme = c.get('acme')
+    if not isinstance(acme, dict) or 'installs' not in acme:
+        return [], [key]
+    if acme.get('home') is None:
+        return [], []
+    installs = [i for i in acme.get('installs') or [] if isinstance(i, dict)]
+    by_path: Dict[str, set] = {}
+    for inst in installs:
+        for path in (inst.get('paths') or {}).values():
+            if path:
+                by_path.setdefault(str(path), set()).add(str(inst.get('domain')))
+    shared: Dict[tuple, List[str]] = {}
+    for path, domains in sorted(by_path.items()):
+        if len(domains) > 1:
+            shared.setdefault(tuple(sorted(domains)), []).append(path)
+    problems = [f"ставит {' и '.join(domains)} в одни файлы ({', '.join(paths)})"
+                for domains, paths in shared.items()]
+    involved = {d for domains in shared for d in domains}
+    want = _hy2_name(env)
+    served = {str(i.get('cert')) for i in (c.get('tls') or {}).values()
+              if isinstance(i, dict) and i.get('cert')}
+    if want:
+        for inst in installs:
+            hits = sorted(p for kind, p in (inst.get('paths') or {}).items()
+                          if kind in ('fullchain', 'cert') and p in served)
+            if hits and not name_covers([inst.get('domain')] + list(inst.get('alt') or []), want):
+                problems.append(f"ставит {inst.get('domain')} в {', '.join(hits)}, который отдаёт "
+                                f"hysteria, а клиенты hy2 шлют {want}")
+                involved.add(str(inst.get('domain')))
+    if not problems:
+        return [], []
+    renew = [f"{i.get('domain')} {str(i.get('next'))[:10]}" for i in installs
+             if str(i.get('domain')) in involved and i.get('next')]
+    return [{'key': key, 'severity': 'critical', 'layer': 'c',
+             'title': ('acme.sh на exit ' + '; '.join(problems)
+                       + ': продление одного затрёт сертификат другого (04.12 так легли hy2 и /sub)'
+                       + (f"; продления: {', '.join(renew)}" if renew else '')),
+             'next': ACME_NEXT}], []
+
+
+def fresh_failure(fresh: dict) -> str:
+    """Why the fresh hy2 session failed, in a few words."""
+    tries = [t for t in fresh.get('tries') or [] if isinstance(t, dict)]
+    last = next((t.get('error') for t in reversed(tries) if t.get('error')), None)
+    return f'{len(tries)} попытки через {PROBE_SIDECAR}' + (f': {last}' if last else '')
+
+
+def fresh_evidence(fresh: dict) -> str:
+    """The fresh session's line in hy2's evidence."""
+    ok = fresh.get('ok')
+    if ok:
+        good = next((t for t in fresh.get('tries') or [] if t.get('state') == 'ok'), {})
+        return (f"свежая сессия через {PROBE_SIDECAR}: ответ {good.get('status') or '2xx'} "
+                f"за {good.get('secs', '?')} с — новое рукопожатие проходит")
+    if ok is False:
+        return f'свежая сессия НЕ устанавливается ({fresh_failure(fresh)}) — новые юзеры не подключатся'
+    if fresh.get('absent'):
+        return 'свежая сессия не проверялась: в конфиге пробы нет hy2'
+    return f"свежая сессия не проверена: {fresh.get('error') or '?'}"
+
+
+def entry_fresh_verdict(b: dict, off) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for the fresh hy2 session (§78):
+    ``entry_fresh:hy2`` critical when both attempts failed; a check that
+    could not run is ``entry_fresh_unread:hy2`` (warn) and leaves the first
+    key as it was. hy2 switched off in the cascade, or a probe without hy2:
+    nothing to say."""
+    key, unread = 'entry_fresh:hy2', 'entry_fresh_unread:hy2'
+    fresh = b.get('hy2_fresh')
+    if not isinstance(fresh, dict):
+        return [], [key, unread]
+    if 'hy2' in off or fresh.get('absent'):
+        return [], []
+    if fresh.get('ok') is None:
+        return [{'key': unread, 'severity': 'warn', 'layer': 'b',
+                 'title': f"свежая сессия hy2 не проверена: {fresh.get('error') or '?'}",
+                 'next': f'docker ps -a --filter name={PROBE_SIDECAR}; '
+                         f'docker exec {PROBE_SIDECAR} sing-box version  # §78'}], [key]
+    if fresh.get('ok') is False:
+        return [{'key': key, 'severity': 'critical', 'layer': 'b',
+                 'title': (f'hy2: новая сессия не устанавливается ({fresh_failure(fresh)}); '
+                           'живут только старые, пробы на своей долгой сессии этого не видят'),
+                 'next': HY2_FRESH_NEXT}], []
+    return [], []
+
+
+def cert_lines(layers: dict, now: datetime) -> List[str]:
+    """What each checked certificate is, one line each, for the report."""
+    b = layers.get('b') or {}
+    c = layers.get('c') or {}
+    out = []
+    tls = b.get('tls_sub')
+    if isinstance(tls, dict) and not tls.get('skip'):
+        where = f"адрес подписок {tls.get('host')}:{tls.get('port')}"
+        if tls.get('error'):
+            out.append(f"{where}: TLS не отвечает ({tls['error']})")
+        elif 'not_after' in tls:
+            out.append(f'{where}: {cert_summary(tls, now)}'
+                       + ('' if tls.get('verified') else f" — не проверяется: {tls.get('verify_error')}"))
+        else:
+            out.append(f"{where}: не разобран ({tls.get('decode_error') or tls.get('verify_error')})")
+    if c.get('ok'):
+        for unit, _tag in TLS_UNITS:
+            info = (c.get('tls') or {}).get(unit)
+            if isinstance(info, dict) and 'not_after' in info:
+                out.append(f"{unit} ({info.get('cert')}): {cert_summary(info, now)}")
+    return out
+
+
 def _cascade_off(layers: dict):
     """The protocols switched off in the cascade, or None without layer A."""
     a = layers.get('a') or {}
     return probe_rules.operator_disabled(a.get('cascade_order')) if a.get('ok') else None
 
 
-def unjudged_for(layers: dict) -> List[str]:
+def unjudged_for(layers: dict, now: Optional[datetime] = None) -> List[str]:
     """Finding keys this run could not look at, while their layer did look."""
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     b = layers.get('b') or {}
     c = layers.get('c') or {}
+    env = layers.get('env') or {}
+    off = _cascade_off(layers) or frozenset()
     out: List[str] = []
     if b.get('ok'):
         out += entry_relay(b)[1] + entry_tunnels(b)[1]
-        off = _cascade_off(layers) or frozenset()
         out += [f'entry_dnat:{tag}' for tag in ENTRY_DNAT_FOR
                 if tag not in off and entry_udp_gaps(tag, b) is None]
+        out += entry_tls_verdict(b, now)[1] + entry_fresh_verdict(b, off)[1]
     if c.get('ok'):
         out += exit_guard(c)[1] + exit_servers(c, _cascade_off(layers))[1]
+        out += exit_tls_verdict(c, env, off, now)[1] + acme_verdict(c, env)[1]
     return out
 
 
@@ -1860,13 +2687,16 @@ def unjudged_for(layers: dict) -> List[str]:
 CERT_WARN_BYTES = 7000       # the dest cert is creeping towards the 8192 buffer
 
 
-def findings_for(layers: dict) -> List[dict]:
+def findings_for(layers: dict, now: Optional[datetime] = None) -> List[dict]:
     """``[{key, severity, title, next, layer}]`` from the raw layers. Pure.
     ``layer`` is the one that looked ('a' bot db, 'b' entry, 'c' exit): the
-    bot keeps a finding's alert as it is while its layer could not look."""
+    bot keeps a finding's alert as it is while its layer could not look.
+    ``now`` (naive UTC) dates the certificates."""
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     a = layers.get('a') or {}
     b = layers.get('b') or {}
     c = layers.get('c') or {}
+    env = layers.get('env') or {}
     out: List[dict] = []
     # Protocols the operator switched off (hy2t since 2026-09-21): their
     # units and rules may be gone on purpose, nothing to page about.
@@ -1907,6 +2737,11 @@ def findings_for(layers: dict) -> List[dict]:
                                 'next': "ssh exit-node \"iptables -t nat -S PREROUTING | grep -E '8400|8402'\""})
         out.extend(exit_guard(c)[0])
         out.extend(exit_servers(c, _cascade_off(layers))[0])
+        out.extend(exit_tls_verdict(c, env, off, now)[0])
+        out.extend(acme_verdict(c, env)[0])
+    # Their own looks, whatever entry's iptables answered (§78).
+    out.extend(entry_tls_verdict(b, now)[0])
+    out.extend(entry_fresh_verdict(b, off)[0])
     if b.get('ok'):
         for tag in ENTRY_DNAT_FOR:
             gaps = entry_udp_gaps(tag, b)
@@ -1934,6 +2769,7 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
     a = layers.get('a') or {}
     b = layers.get('b') or {}
     c = layers.get('c') or {}
+    env = layers.get('env') or {}
     a_ok = bool(a.get('ok'))
     b_ok = bool(b.get('ok'))
     c_ok = bool(c.get('ok'))
@@ -2039,7 +2875,28 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
             protocols[tag]['evidence'].append(
                 f'exit: {unit} {(c.get("services") or {}).get(unit, "?")}, '
                 f'client connected за 1ч: {"?" if conns is None else conns} '
-                '(долгие QUIC-сессии → 0 не значит падение)')
+                '(долгие QUIC-сессии → 0 не значит падение; новые проверяет свежая сессия)')
+            info = (c.get('tls') or {}).get(unit)
+            if isinstance(info, dict) and 'not_after' in info:
+                protocols[tag]['evidence'].append(
+                    f"сертификат {unit} ({info.get('cert')}): {cert_summary(info, now)}"
+                    + (f', клиенты шлют {_hy2_name(env)}' if _hy2_name(env) else ''))
+
+    # --- a fresh hy2 session (§78) -------------------------------------------
+    # The probe's sing-box keeps one QUIC session for days: its rows stay
+    # green while every NEW handshake fails (2026-12-04, 3 h). Two failed
+    # attempts of a new session make hy2 DOWN whatever the rows say; a check
+    # that could not run changes nothing.
+    fresh = b.get('hy2_fresh') if isinstance(b.get('hy2_fresh'), dict) else None
+    if fresh is not None and 'hy2' in protocols:
+        line = fresh_evidence(fresh)
+        if fresh.get('sni') and _hy2_name(env) and fresh['sni'] != _hy2_name(env):
+            line += (f" (проба шлёт SNI {fresh['sni']}, клиенты — {_hy2_name(env)}: "
+                     'перегенерируй конфиг пробы)')
+        protocols['hy2']['evidence'].append(line)
+        if fresh.get('ok') is False and protocols['hy2']['state'] != 'DOWN':
+            protocols['hy2']['state'] = 'DOWN'
+            protocols['hy2'].pop('degraded_reason', None)
 
     # --- hy2t: layer C (+ entry NAT) ---------------------------------------------
     # Without probe rows it is the ONLY source (pre-18085 behaviour). With
@@ -2134,6 +2991,8 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
                              for t in off if t not in probe_rules.NON_CASCADE_TAGS)
 
     # --- suspects ---------------------------------------------------------------
+    findings = findings_for(layers, now)
+    findings_by_key = {f['key']: f for f in findings}
     states = {t: protocols[t]['state'] for t in REPORT_ORDER if t in protocols}
     # The DE reserve is meant to outlive exit, the SSH path skips entry:
     # alive while every cascade protocol is dark they are that same upstream
@@ -2239,7 +3098,8 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
 
         for tag in ('hy2', 'hy2t'):
             if states.get(tag) in ('DOWN', 'DEGRADED'):
-                found = _hy2_suspects(tag, b, c, exit_hop)
+                found = (_hy2_suspects(tag, b, c, exit_hop)
+                         + _hy2_cert_suspects(tag, fresh, findings_by_key))
                 if not found and states.get(tag) == 'DOWN':
                     unit = HYSTERIA_UNIT[tag]
                     found = [{'rank': 40, 'protocol': tag,
@@ -2328,8 +3188,9 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
         'exit_code': exit_code,
         'protocols': protocols,
         'suspects': suspects,
-        'findings': findings_for(layers),
-        'unjudged': unjudged_for(layers),
+        'findings': findings,
+        'unjudged': unjudged_for(layers, now),
+        'certs': cert_lines(layers, now),
         'layers': {
             'a': 'ok' if a_ok else f'FAILED: {a.get("error") or "нет данных"}',
             'b': 'ok' if b.get('ok') else f'FAILED: {b.get("error") or "нет данных"}',
@@ -2412,6 +3273,9 @@ def render_human(report: dict) -> str:
     out.append(f"Слои: A(бот/пробы/аудит) {lay.get('a')} · B(entry) {lay.get('b')} · C(exit) {lay.get('c')}"
                f" · бот {ctx.get('bot_version') or '?'}"
                + (f" · exit RAM {ctx['free_ram_mb']} MB свободно" if ctx.get('free_ram_mb') is not None else ''))
+    certs = report.get('certs') or []
+    if certs:
+        out.append('Сертификаты: ' + '; '.join(certs))
     out.append('')
     for tag in REPORT_ORDER:
         p = (report.get('protocols') or {}).get(tag)
