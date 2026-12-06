@@ -680,6 +680,10 @@
             ['Последнее соединение', lastSeen],
             ['Язык', d.lang || '—'],
             ['Платформа', d.platform || '—'],
+            // §78: how the user's NekoVPN picks its server
+            ['Выбор сервера', d.client_mode
+                ? `${esc(d.client_mode.text)}${d.client_mode.way_out ? '' : ' ⚠️'}`
+                : '—'],
             ['Создан', d.created_at || '—'],
             ['Подписка до', d.subscription_expiry || '—'],
             ['Reject count', d.reject_count || 0],
