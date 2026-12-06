@@ -56,7 +56,23 @@
 - **Left as it is, the owner's call.**
   - ws is enabled in the cascade (only demoted) and dark since 2026-11-18 21:08. Switching it off stops its alerts by the rule above.
   - The direct SSH path dials exit's IPv4, blocked from Russia since 11-18 (§59); `ssh-entry` works.
-  - An `inbound_drop` incident open for more than ~17 days has fewer than 4 usable baseline days in the 21 it looks back. It then gets no verdict and stays open for good, though silent.
+
+**A long `inbound_drop` incident (2026-12-06).** The baseline skips the key's own incident and looks at most 21 days back (`dpi_metrics` keeps 30), and it needs 4 usable days.
+- **The trap.** After ~17 days open, fewer than 4 days were left. The key got no verdict ever again:
+  - it stayed open for good, though silent;
+  - it never posted «Восстановилось», even once users were back;
+  - it was blind to the next drop, since the open incident kept growing over every day back.
+- **Now.** An open incident 18 days old (`INBOUND_DROP_AGED_DAYS`, the incident's own age from `opened_ts`) with no baseline left is judged. Its alert closes with «⏹ Снято: …» and a note instead of «Восстановилось»: nothing recovered, there is nothing left to compare with.
+  - The quiet set may carry a text per key (`AlertManager._closing`). The text goes only where the alert was announced.
+  - Pause and ack are cleared as on a recovery.
+  - The incident's blocks stay out of the baseline, so "usual" is built anew from the days after the close. A new drop pages once 4 of them are in.
+- **What does not age out.**
+  - A younger incident whose history is thin for another reason (a gap in the exit's reports before it) waits with no verdict, as before.
+  - A gap inside an 18-day incident does not hold it longer.
+  - An incident already closed is not closed again.
+- **Why not the alternatives.**
+  - Looking further back than 21 days only postpones the trap: `dpi_metrics` keeps 30 days.
+  - Freezing the baseline from before the incident would page a protocol users have left for good for ever.
 
 **Rollout.**
 1. Deploy the bot (`./scripts/deploy_to_entry.sh`): `alert_manager`, `demotion_spans`.
@@ -72,4 +88,10 @@
 - `tests/unit/test_healthcheck_certs.py`: names and dates, the verdicts on the 04.12 layers and today's, the throwaway config and its output, scrubbing, the collector with a fake `docker exec`.
 - `tests/integration/test_healthcheck_certs.py`: real certificates from `cryptography`; a TLS server on loopback (right, 04.12, expired, an unknown CA, ending soon, nothing listening); exit's files as on 04.12 read by the helpers and by the whole layer-C script under fake systemctl. No password, token or reload command comes back. Entry's keys are kept while entry could not look.
 - `TestInboundDropSwitchedOff`, `TestProtocolDownRepeats` and `TestQuietClose` in `tests/integration/test_alert_no_verdict.py`; `TestSwitchedOffSince` in `tests/unit/test_demotion_spans.py`.
-- 20 mutants were killed and restored by a positional reverse replacement with a hash check (§28).
+- `TestInboundDropLongIncident` (2026-12-06), real sqlite:
+  - an incident 18.7 days old closes with the note, and so does one whose users came back five days ago (both stayed open on the old code);
+  - a reporting gap inside it does not hold it;
+  - nobody told, nobody is told;
+  - a young incident behind a gap and a closed one are left alone;
+  - after the close a new drop pages again.
+- 20 mutants were killed, and 9 more of the long-incident rule. Each was restored by a positional reverse replacement with a hash check (§28).

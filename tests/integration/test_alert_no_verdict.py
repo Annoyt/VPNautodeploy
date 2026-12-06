@@ -202,13 +202,13 @@ def seed_series(db, value_at, *, days, tag='cf-ws', beats=True, beat_rows=2):
         conn.commit()
 
 
-def incident(db, key, *, opened_h_ago, closed_h_ago=None):
+def incident(db, key, *, opened_h_ago, closed_h_ago=None, notify=1):
     now = time.time()
     with db._connect() as conn:
         conn.execute(
             "INSERT INTO alert_state (key, last_fired_ts, open, notify, title, opened_ts, "
-            "closed_ts) VALUES (?, ?, ?, 1, 't', ?, ?)",
-            (key, now - opened_h_ago * 3600, 0 if closed_h_ago is not None else 1,
+            "closed_ts) VALUES (?, ?, ?, ?, 't', ?, ?)",
+            (key, now - opened_h_ago * 3600, 0 if closed_h_ago is not None else 1, notify,
              now - opened_h_ago * 3600,
              0 if closed_h_ago is None else now - closed_h_ago * 3600))
         conn.commit()
@@ -253,6 +253,92 @@ class TestInboundDropBaseline:
             conn.execute("DELETE FROM exit_reports WHERE ts BETWEEN ? AND ?", (lo, hi))
             conn.commit()
         assert 'inbound_drop:ws' in drop_alerts(config)[0]
+
+
+class TestInboundDropLongIncident:
+    """An incident open longer than its history (2026-12-06). The baseline
+    skips the key's own incident and looks 21 days back; after ~17 days
+    open fewer than 4 days are left, and until now the key got no verdict
+    ever again: open for good, no recovery, and blind to the next drop.
+    Now an open incident whose own days took 18 of the 21 closes with a
+    note instead of «Восстановилось», and the baseline starts over."""
+
+    def run(self, db, config, ticks_n=am.RECOVERY_TICKS + 1):
+        check = named_check(config, 'check_inbound_drop')
+        m = mgr(db, config, check)
+        for _ in range(ticks_n):
+            check.cache['at'] = 0.0
+            m.run_once()
+        return m
+
+    def test_a_drop_older_than_its_history_closes_with_a_note(self, db, config):
+        seed_series(db, lambda h: 0 if h < 19 * 24 else 10, days=25)
+        incident(db, 'inbound_drop:ws', opened_h_ago=19 * 24 - 8)
+        alerts, judged = drop_alerts(config)
+        assert 'inbound_drop:ws' not in alerts and 'inbound_drop:ws' in judged
+        m = self.run(db, config)
+        assert not m._state['inbound_drop:ws'].open
+        [closed] = texts(m)
+        assert closed.startswith('⏹') and 'сравнивать не с чем' in closed
+        assert '18 д' in closed and 'inbound_drop:ws' in closed
+        assert recovered(m) == []
+
+    def test_traffic_back_long_after_still_frees_the_key(self, db, config):
+        # dead for three weeks, back five days ago: the key cannot see it
+        # recovered (no baseline left) and must not stay open for ever
+        seed_series(db, lambda h: 0 if 5 * 24 <= h < 25 * 24 else 10, days=28)
+        incident(db, 'inbound_drop:ws', opened_h_ago=25 * 24 - 8)
+        m = self.run(db, config)
+        assert not m._state['inbound_drop:ws'].open
+
+    def test_after_it_the_next_drop_pages_once_four_new_days_are_in(self, db, config):
+        # aged out five days ago, users back since; then 8.5 quiet hours
+        seed_series(db, lambda h: 0 if (h < 8.5 or 5 * 24 <= h < 25 * 24) else 10, days=28)
+        incident(db, 'inbound_drop:ws', opened_h_ago=25 * 24 - 8, closed_h_ago=5 * 24)
+        alerts, _judged = drop_alerts(config)
+        assert '0 из ~240' in alerts['inbound_drop:ws'].detail
+
+    def test_a_reporting_gap_inside_it_does_not_hold_it(self, db, config):
+        # five of its days the exit did not report: its age is its own
+        seed_series(db, lambda h: 0 if h < 19 * 24 else 10, days=25)
+        with db._connect() as conn:
+            lo = (datetime.utcnow() - timedelta(days=12)).isoformat()
+            hi = (datetime.utcnow() - timedelta(days=7)).isoformat()
+            conn.execute("DELETE FROM dpi_metrics WHERE snapshot_at BETWEEN ? AND ?", (lo, hi))
+            conn.execute("DELETE FROM exit_reports WHERE ts BETWEEN ? AND ?", (lo, hi))
+            conn.commit()
+        incident(db, 'inbound_drop:ws', opened_h_ago=19 * 24 - 8)
+        assert not self.run(db, config)._state['inbound_drop:ws'].open
+
+    def test_nobody_was_told_nobody_is_told(self, db, config):
+        # an incident whose page never reached the chat closes without a word
+        seed_series(db, lambda h: 0 if h < 19 * 24 else 10, days=25)
+        incident(db, 'inbound_drop:ws', opened_h_ago=19 * 24 - 8, notify=0)
+        m = self.run(db, config)
+        assert not m._state['inbound_drop:ws'].open and texts(m) == []
+
+    def test_a_young_incident_with_a_reporting_gap_waits(self, db, config):
+        # two days open, the exit silent for the fortnight before: the
+        # history is thin because of the gap, not because of the incident
+        seed_series(db, lambda h: 0 if h < 2 * 24 else 10, days=21)
+        with db._connect() as conn:
+            lo = (datetime.utcnow() - timedelta(days=18)).isoformat()
+            hi = (datetime.utcnow() - timedelta(days=3)).isoformat()
+            conn.execute("DELETE FROM dpi_metrics WHERE snapshot_at BETWEEN ? AND ?", (lo, hi))
+            conn.execute("DELETE FROM exit_reports WHERE ts BETWEEN ? AND ?", (lo, hi))
+            conn.commit()
+        incident(db, 'inbound_drop:ws', opened_h_ago=2 * 24 - 8)
+        alerts, judged = drop_alerts(config)
+        assert 'inbound_drop:ws' not in alerts and 'inbound_drop:ws' not in judged
+
+    def test_a_closed_incident_is_not_closed_again(self, db, config):
+        # the incident closed an hour ago and its days still fill the window:
+        # no verdict, no second note
+        seed_series(db, lambda h: 0 if h < 19 * 24 else 10, days=25)
+        incident(db, 'inbound_drop:ws', opened_h_ago=19 * 24 - 8, closed_h_ago=1)
+        result = named_check(config, 'check_inbound_drop')()
+        assert 'inbound_drop:ws' not in result[2]
+        assert 'inbound_drop:ws' not in (result[3] if len(result) > 3 else {})
 
 
 class TestInboundDropAcrossARestart:
