@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§76: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§78: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -188,6 +188,8 @@ Files with this mark: `test_database.py`, `test_security.py`, `test_state_machin
 | `scripts/hermes_model_guard.py` (`GuardIO`, `parse_env_file`, `effective_bot_token`, `save_state`) | `scripts/hermes_release_notice.py` loads them from its own directory, `tests/unit/test_hermes_release_notice.py` |
 | `bot/services/exit_reach.py` (the PROXY header's marker, `MARK_SRC`) | `WebAppServer._dpi_exit_rows` drops that source, `tests/integration/test_exit_reach.py` |
 | `scripts/exit_dpi_reporter.py` (a reject's `origin`, the users' addresses), `WebAppServer._dpi_exit_rows` (`hsfail_users`, `user_ips_json`), the DPI handshake checks in `bot/services/alert_manager.py` | `tests/unit/test_exit_dpi_reporter.py`, `tests/integration/test_hsfail_users.py`, `skills/dpi-analysis/SKILL.md`; the reporter runs on exit, installed by hand (§66) |
+| The healthcheck's certificates and fresh hy2 session in `scripts/protocol_healthcheck.py`: `collect_entry_tls`, `collect_hy2_fresh` / `fresh_config` / `FRESH_SH` / `parse_fresh_output`, the certificate helpers in `GUARD_HELPERS` (`hy_tls_facts`, `acme_installs`, `cert_file_facts`), `entry_tls_verdict`, `exit_tls_verdict`, `acme_verdict`, `entry_fresh_verdict` | `tests/unit/test_healthcheck_certs.py`, `tests/integration/test_healthcheck_certs.py` (real certificates and TLS, the layer-C script under fake systemctl: no secret comes back); a new layer-C fact needs its key in `parse_exit_json`, a new entry key starts with `entry_` (`_finding_layer` in `bot/services/alert_manager.py` reads it as layer B); `docs/flows/11-monitoring-dpi.md` (C4, C25, C26); re-run `install_protocol_healthcheck.sh` on entry after the script changes; §78 |
+| Which alerts repeat and which close quietly: `repeat` in `check_protocol_probe_down`, the switched-off protocols in `check_inbound_drop`, `demotion_spans.switched_off_since`, the quiet set in `AlertManager.run_once` / `_mark_healthy` | `TestInboundDropSwitchedOff`, `TestProtocolDownRepeats`, `TestQuietClose` in `tests/integration/test_alert_no_verdict.py`, `tests/unit/test_demotion_spans.py`; `docs/flows/11-monitoring-dpi.md` (A13, A22–A23, B7, F26–F27); §78 |
 | `bot/services/tunnel_jam.py` (what counts as our tunnel's jam), `TUNNEL_KEYS` in `scripts/protocol_healthcheck.py`, R3's freeze in `bot/services/dpi_monitor.py` (`TUNNEL_JAM_COLLECTORS`) | `tests/integration/test_dpi_monitor.py::TestTunnelJam`, `tests/integration/test_hsfail_users.py` (a test keeps the keys and the prefix equal) |
 | `bot/utils/public_url.py` (`entry_public_host`), the entry-address builders in `bot/services/subscription.py`, `vpn.py`, `ssh_exit.py` | `tests/integration/test_entry_public_host.py` (every entry server follows `ENTRY_PUBLIC_HOST`; unset is byte-identical) |
 | `bot/services/hop_tls.py`, `scripts/caddy_entry_hop.py`, `systemd/hysteria-entry-hop.conf` | `tests/integration/test_hop_tls.py`, `tests/integration/test_hop_tls_stand.py`, `docs/runbooks/entry_hop_tls.md` (its blocks run in the tests) |
@@ -327,3 +329,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §74. A demo key lasts to the 8th of next month; a missed renewal is caught up at start (2026-12-01) — [docs/insights/74-demo-expiry-by-the-calendar.md](docs/insights/74-demo-expiry-by-the-calendar.md)
 - §75. Paid access: a charge grants once, one date rule, the reserve follows the date, every payer reminded (2026-12-01) — [docs/insights/75-paid-access-a-charge-grants-once.md](docs/insights/75-paid-access-a-charge-grants-once.md)
 - §76. The admin's side of requests: each button and command does what it says (2026-12-01) — [docs/insights/76-admin-request-handlers-do-what-they-say.md](docs/insights/76-admin-request-handlers-do-what-they-say.md)
+- §78. Certificates and a fresh hy2 session in the healthcheck; no repeats for what the operator already acted on (2026-12-04) — [docs/insights/78-certificates-and-a-fresh-hy2-session.md](docs/insights/78-certificates-and-a-fresh-hy2-session.md)
