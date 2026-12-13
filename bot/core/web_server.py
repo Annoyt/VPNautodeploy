@@ -214,6 +214,10 @@ class WebAppServer:
         self.app.router.add_post('/api/healthcheck/report', self.handle_healthcheck_report)
         self.app.router.add_get('/api/ssh/users', self.handle_ssh_users)
         self.app.router.add_get('/api/xhr/users', self.handle_xhr_users)
+        # Units (bot/services/units.py): the agent on a node asks whom each
+        # unit carries and reports back. The exit's token.
+        self.app.router.add_get('/api/units/users', self.handle_units_users)
+        self.app.router.add_post('/api/units/report', self.handle_units_report)
         # Sing-box subscription endpoint. Public — the path token is
         # the auth (HMAC of the user's UUID with the pinned subscription
         # secret as key, SubscriptionService.derive_token).
@@ -267,6 +271,7 @@ class WebAppServer:
         self.app.router.add_get('/api/admin/alerts', self.handle_admin_alerts_get)
         self.app.router.add_get('/api/admin/protocol_stats', self.handle_admin_protocol_stats)
         self.app.router.add_get('/api/admin/dpi_reports', self.handle_admin_dpi_reports_get)
+        self.app.router.add_get('/api/admin/units', self.handle_admin_units)
         self.app.router.add_post('/api/admin/alerts/{alert_id}/ack', self.handle_admin_alerts_ack)
 
         # Admin — write
@@ -1153,6 +1158,59 @@ class WebAppServer:
             # 503, never an empty list: the sync would drop every user
             return web.json_response({'ok': False}, status=503)
         return web.json_response({'ok': True, 'server': server, **payload},
+                                 headers={'Cache-Control': 'no-store'})
+
+    async def handle_units_users(self, request: web.Request) -> web.Response:
+        """GET /api/units/users?unit=<name>&unit=<name> — whom each unit on a
+        node carries (scripts/unit_agent.py, bot/services/units.py):
+        ``{"units": {name: {"audience": "testers", "users": [{"uuid",
+        "label"}]}}}``. 1-16 names, each a unit name, else 400. The exit
+        report's token."""
+        if not self._dpi_token_ok(request):
+            return web.json_response({'ok': False}, status=403)
+        from bot.services import units
+        names = units.unit_names(request.query.getall('unit', []))
+        if names is None:
+            return web.json_response(
+                {'ok': False, 'error': f'unit: 1-{units.MAX_UNITS_ASKED} names, '
+                                       'each [a-z][a-z0-9-]{0,31}'}, status=400)
+        try:
+            payload = await asyncio.to_thread(units.users_payload, self.db, names)
+        except Exception as e:
+            logger.warning(f"units users: read failed: {type(e).__name__}: {e}")
+            # 503, never an empty list: the agent would drop every user
+            return web.json_response({'ok': False}, status=503)
+        return web.json_response({'ok': True, **payload},
+                                 headers={'Cache-Control': 'no-store'})
+
+    async def handle_units_report(self, request: web.Request) -> web.Response:
+        """POST /api/units/report — what the agent on a node saw: each unit's
+        status, who is online from which addresses, per-user traffic in
+        batches (bot/services/units.py ``store_report``, one transaction).
+        Answers ``{"ok": true, "acked": [batch ids], "skipped": n}``; 400 a
+        malformed report (the error names the field), 413 over 512 KB, 500
+        when storing failed (nothing of the report kept). The exit report's
+        token."""
+        if not self._dpi_token_ok(request):
+            return web.json_response({'ok': False}, status=403)
+        from bot.services import units
+        raw = await read_body(request, units.MAX_REPORT_BYTES)
+        if raw is None:
+            return web.json_response({'ok': False}, status=413)
+        try:
+            payload = json.loads(raw.decode('utf-8'))
+        except (ValueError, RecursionError):
+            return web.json_response({'ok': False, 'error': 'the body: not JSON'},
+                                     status=400)
+        try:
+            result = await asyncio.to_thread(units.store_report, self.db, payload)
+        except units.BadReport as e:
+            logger.warning(f"units report: refused: {e}")
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        except Exception as e:
+            logger.warning(f"units report: not stored: {type(e).__name__}: {e}")
+            return web.json_response({'ok': False}, status=500)
+        return web.json_response({'ok': True, **result},
                                  headers={'Cache-Control': 'no-store'})
 
     def _store_healthcheck(self, exit_code, verdict: str, payload: dict) -> bool:
@@ -2544,6 +2602,26 @@ class WebAppServer:
             data = await asyncio.to_thread(client_health.collect, self.db, hours)
         except Exception as e:
             logger.exception("client_health: db read failed")
+            return web.json_response({'error': str(e)}, status=500)
+        return web.json_response(data)
+
+    async def handle_admin_units(self, request: web.Request) -> web.Response:
+        """``GET /api/admin/units`` — the units on the nodes
+        (bot/services/units.py ``admin_summary``)::
+
+            {"day": "2026-12-03",                      # today, UTC
+             "units": [{"node", "unit", "kind", "state", "users", "mem_kb",
+                        "updated_at", "public", "online_now",
+                        "today": {"up", "down"}}, ...]}
+
+        Counts and sums only: no uuid, label or address."""
+        if not self._validate_admin(request):
+            return web.json_response({'error': 'Unauthorized'}, status=401)
+        from bot.services import units
+        try:
+            data = await asyncio.to_thread(units.admin_summary, self.db)
+        except Exception as e:
+            logger.exception("admin units: db read failed")
             return web.json_response({'error': str(e)}, status=500)
         return web.json_response(data)
 
