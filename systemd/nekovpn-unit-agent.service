@@ -1,0 +1,18 @@
+[Unit]
+Description=NekoVPN units on exit: users from the bot, traffic back (oneshot, timer-driven)
+Documentation=file:///opt/vpn-bot/docs/runbooks/unit_agent.md
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# BOT_URL, BOT_CA_FILE and DPI_REPORT_TOKEN: the exit reporter's, root-only.
+EnvironmentFile=/etc/exit-dpi.env
+# UNIT_NODE, UNIT_ALLOW_EMPTY: optional overrides, root-only.
+EnvironmentFile=-/etc/nekovpn-units.env
+# A root-owned copy (install_unit_agent.sh), never the rsync target.
+ExecStart=/usr/bin/python3 -I /usr/local/lib/nekovpn-units/unit_agent.py sync
+TimeoutStartSec=300
+MemoryMax=128M
+CPUQuota=30%
+NoNewPrivileges=true
