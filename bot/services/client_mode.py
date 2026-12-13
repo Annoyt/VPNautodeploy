@@ -1,4 +1,4 @@
-"""How a user's NekoVPN app picks its server (AGENTS.md §78).
+"""How a user's NekoVPN app picks its server (AGENTS.md §79).
 
 Since 2026-12-04 the Clash profile offers each server in VPN as
 ``<server> → Cascade``: picked by hand, with Cascade taking over when the
@@ -9,7 +9,7 @@ The app (client PR #39, NekoVPN 0.9.5-neko.2 and later) adds ``neko_mode``
 to each download of its profile from our bot. The values:
   * ``cascade``, ``auto``: VPN's automatic groups;
   * ``pick:<server>``: a server picked by hand, Cascade behind it;
-  * ``server``: a bare server, a pick from a profile older than §78 with
+  * ``server``: a bare server, a pick from a profile older than §79 with
     nothing behind it. The one mode without a way out;
   * ``zone``: a country.
 This module keeps the last one per user (``client_modes``) for the

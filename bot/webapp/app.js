@@ -680,7 +680,7 @@
             ['Последнее соединение', lastSeen],
             ['Язык', d.lang || '—'],
             ['Платформа', d.platform || '—'],
-            // §78: how the user's NekoVPN picks its server
+            // §79: how the user's NekoVPN picks its server
             ['Выбор сервера', d.client_mode
                 ? `${esc(d.client_mode.text)}${d.client_mode.way_out ? '' : ' ⚠️'}`
                 : '—'],

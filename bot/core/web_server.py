@@ -1597,7 +1597,7 @@ class WebAppServer:
 
     def _schedule_neko_app(self, user, version: str, mode=None) -> None:
         """A profile fetch by the NekoVPN app: record it and the app's
-        ``neko_mode`` (bot/services/client_mode.py, §78), and raise a demo
+        ``neko_mode`` (bot/services/client_mode.py, §79), and raise a demo
         key to the app allowance (bot/services/demo_tiers.py) without
         making /sub wait. The panel call may take its 15-s timeout, so
         it runs like the reserve provisioning above: at most one call per
@@ -2632,7 +2632,7 @@ class WebAppServer:
                 'usage_ratio': round(usage_ratio, 4),
             },
             'recent_admin_actions': history,
-            # §78: how the user's NekoVPN picks its server; None until the
+            # §79: how the user's NekoVPN picks its server; None until the
             # app reports it (0.9.5-neko.2 and later)
             'client_mode': self._client_mode_of(chat_id),
         })

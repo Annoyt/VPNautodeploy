@@ -1,5 +1,5 @@
 """How a user's NekoVPN app picks its server (bot/services/client_mode.py,
-AGENTS.md §78): the ``neko_mode`` a download of the profile carries, kept per
+AGENTS.md §79): the ``neko_mode`` a download of the profile carries, kept per
 user, shown on the dashboard's user card.
 
 What is pinned:
@@ -8,7 +8,7 @@ What is pinned:
     bookkeeping as the app's version; another client, a provider refresh or
     a fetch without the parameter records nothing;
   * the card says what the mode means, and flags the one without a way out
-    (a bare server from a profile older than §78).
+    (a bare server from a profile older than §79).
 """
 
 import importlib.util
