@@ -326,6 +326,8 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §67. The NekoVPN app's network diagnostics, `/start app` and the new settings fields (2026-11-20, NEKO6) — [docs/insights/67-the-nekovpn-app-s-network-diagnostics.md](docs/insights/67-the-nekovpn-app-s-network-diagnostics.md)
 - §68. Email and Telegram as one account: a code mailed to the address (2026-11-24) — [docs/insights/68-email-and-telegram-as-one-account.md](docs/insights/68-email-and-telegram-as-one-account.md)
 - §69. iPhone: Clash Mi only (2026-11-25) — [docs/insights/69-iphone-clash-mi-only.md](docs/insights/69-iphone-clash-mi-only.md)
+- §70. DE through its own reverse tunnel: entry reaches the reserve again (2026-11-25) — [docs/insights/70-de-through-its-own-reverse-tunnel.md](docs/insights/70-de-through-its-own-reverse-tunnel.md)
+- §71. DE as the stls backup: when exit's tunnel is down, stls goes to DE (2026-11-25) — [docs/insights/71-de-as-the-stls-backup.md](docs/insights/71-de-as-the-stls-backup.md)
 - §72. The bot's flow: the device at /start, one key card, the plan in the menu (2026-12-01) — [docs/insights/72-the-bot-flow-device-at-start-one-key-card.md](docs/insights/72-the-bot-flow-device-at-start-one-key-card.md)
 - §73. The monthly renewal: counters first, a re-read after it, quota alerts that wait (2026-12-01) — [docs/insights/73-the-monthly-renewal-counters-first.md](docs/insights/73-the-monthly-renewal-counters-first.md)
 - §74. A demo key lasts to the 8th of next month; a missed renewal is caught up at start (2026-12-01) — [docs/insights/74-demo-expiry-by-the-calendar.md](docs/insights/74-demo-expiry-by-the-calendar.md)
