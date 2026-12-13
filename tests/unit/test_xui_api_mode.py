@@ -308,14 +308,46 @@ def test_renew_client_missing_in_panel_is_false(svc):
     svc.api.reset_client_traffic.assert_not_awaited()
 
 
-def test_renew_client_no_reset_when_update_fails(svc):
+def test_renew_client_resets_before_it_writes(svc):
+    """2026-12-01: written first, the new quota met last month's
+    counters until the reset, and the panel turned the client off in
+    that gap. The write must come last."""
+    order = []
+    svc.api.get_inbound = AsyncMock(return_value=_inbound_with(
+        {"email": "u@x", "id": "uuid1", "totalGB": 1, "expiryTime": 111}))
+
+    async def reset(email):
+        order.append("reset")
+        return True
+
+    async def update(email, client, ids, **kw):
+        order.append("update")
+        return True
+
+    svc.api.reset_client_traffic = reset
+    svc.api.update_client = update
+
+    assert svc.renew_client_sync("u@x", 999000) is True
+    assert order == ["reset", "update"]
+
+
+def test_renew_client_writes_nothing_when_reset_fails(svc):
+    svc.api.get_inbound = AsyncMock(return_value=_inbound_with(
+        {"email": "u@x", "id": "uuid1"}))
+    svc.api.update_client = AsyncMock(return_value=True)
+    svc.api.reset_client_traffic = AsyncMock(return_value=False)
+
+    assert svc.renew_client_sync("u@x", 999000) is False
+    svc.api.update_client.assert_not_awaited()
+
+
+def test_renew_client_refused_write_is_false(svc):
     svc.api.get_inbound = AsyncMock(return_value=_inbound_with(
         {"email": "u@x", "id": "uuid1"}))
     svc.api.update_client = AsyncMock(return_value=False)
     svc.api.reset_client_traffic = AsyncMock(return_value=True)
 
     assert svc.renew_client_sync("u@x", 999000) is False
-    svc.api.reset_client_traffic.assert_not_awaited()
 
 
 def test_renew_client_without_api_is_false():

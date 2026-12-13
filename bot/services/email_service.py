@@ -38,10 +38,10 @@ def _key_email(sub_url: str, lang: str, platform: str = None) -> tuple[str, str]
     button to tap.
 
     iOS gets its own variant with Clash Mi, the one iPhone app we name
-    (AGENTS.md §69): the RU App Store pulled Hiddify and Happ. Clash Mi
-    reads only the Clash profile, so its key is ``sub_url?format=clash``;
-    the general letter carries that link on its own line for iPhones.
-    ``sub_url`` is the plain subscription URL, no query.
+    (AGENTS.md §69): the RU App Store pulled Hiddify and Happ. The general
+    letter names one app per device, NekoVPN, FlClash and Clash Mi, which
+    all read the Clash profile: the key is ``sub_url?format=clash``
+    (AGENTS.md §72). ``sub_url`` is the plain subscription URL, no query.
     """
     clash_url = f'{sub_url}?format=clash'
     from bot.services.neko_client import CLASH_MI_URL
@@ -114,6 +114,13 @@ def _key_email(sub_url: str, lang: str, platform: str = None) -> tuple[str, str]
             )
         return subject, body
 
+    # Android, computers and anything else: one key for every app we name,
+    # the Clash profile (AGENTS.md §72). On Android the app page adds it to
+    # NekoVPN by itself; it lives next to /sub, under the same token.
+    from bot.config.constants import FLCLASH_DOWNLOAD_URL
+    from bot.services.neko_client import RELEASES_URL
+    app_url = (sub_url.replace('/sub/', '/app/', 1) if '/sub/' in sub_url
+               else RELEASES_URL)
     if lang == 'en':
         subject = "Your NekoVPN access key + setup guide"
         body = (
@@ -121,26 +128,27 @@ def _key_email(sub_url: str, lang: str, platform: str = None) -> tuple[str, str]
             "step-by-step setup guide. It takes about 2 minutes.\n"
             "\n"
             "=== YOUR KEY (subscription link) ===\n"
-            f"{sub_url}\n"
+            f"{clash_url}\n"
             "\n"
             "=== SETUP (step by step) ===\n"
-            "1. Install the free app:\n"
-            "   - Android: Google Play, search \"Hiddify\"\n"
-            "   - Windows/Mac: https://hiddify.com/\n"
-            f"   - iPhone/iPad: Clash Mi from the App Store: {CLASH_MI_URL}\n"
-            "     Clash Mi takes its own form of the key:\n"
-            f"     {clash_url}\n"
+            "1. Install the free app and add the key:\n"
+            "   - Android: open this page\n"
+            f"     {app_url}\n"
+            "     Download NekoVPN there, then tap \"Add subscription\":\n"
+            "     the app adds the key by itself.\n"
+            "   - Windows, macOS, Linux: FlClash from its official site\n"
+            f"     {FLCLASH_DOWNLOAD_URL}\n"
+            "     In FlClash: \"Profiles\" → \"+\" → \"URL\" → paste the key.\n"
+            "   - iPhone/iPad: Clash Mi from the App Store\n"
+            f"     {CLASH_MI_URL}\n"
+            "     In Clash Mi: \"My Profiles\" → \"+\" → \"Import From\n"
+            "     Clipboard\" → \"Save\".\n"
             "\n"
-            "2. Copy your key link above (the long line starting with\n"
-            "   https://; for Clash Mi, its own link from step 1). Tap\n"
-            "   and hold it, then choose \"Copy\".\n"
+            "2. To paste the key, copy the whole link above (the long line\n"
+            "   starting with https://): tap and hold it, then \"Copy\".\n"
             "\n"
-            "3. Open the app. In Hiddify: \"+\" → \"Add from clipboard\".\n"
-            "   In Clash Mi: \"My Profiles\" → \"+\" → \"Import From\n"
-            "   Clipboard\". Then Save.\n"
-            "\n"
-            "4. A profile appears. Tap the big round Power/Connect button\n"
-            "   in the center. When it turns green you are connected.\n"
+            "3. Turn the VPN on in the app. When it shows connected you\n"
+            "   are done.\n"
             "\n"
             "=== GOOD TO KNOW ===\n"
             "- Don't change any settings - it's tuned already.\n"
@@ -157,27 +165,27 @@ def _key_email(sub_url: str, lang: str, platform: str = None) -> tuple[str, str]
             "пошаговая инструкция по настройке. Займёт около 2 минут.\n"
             "\n"
             "=== ВАШ КЛЮЧ (ссылка-подписка) ===\n"
-            f"{sub_url}\n"
+            f"{clash_url}\n"
             "\n"
             "=== НАСТРОЙКА (по шагам) ===\n"
-            "1. Установите бесплатное приложение:\n"
-            "   - Android: Google Play, поиск \"Hiddify\"\n"
-            "   - Windows/Mac: https://hiddify.com/\n"
-            f"   - iPhone/iPad: Clash Mi из App Store: {CLASH_MI_URL}\n"
-            "     Для Clash Mi ключ в своём виде:\n"
-            f"     {clash_url}\n"
+            "1. Установите бесплатное приложение и добавьте ключ:\n"
+            "   - Android: откройте страницу\n"
+            f"     {app_url}\n"
+            "     Скачайте там NekoVPN, затем нажмите \"Добавить подписку\" —\n"
+            "     приложение добавит ключ само.\n"
+            "   - Windows, macOS, Linux: FlClash с официального сайта\n"
+            f"     {FLCLASH_DOWNLOAD_URL}\n"
+            "     В FlClash: \"Профили\" → \"+\" → \"URL\" → вставьте ключ.\n"
+            "   - iPhone/iPad: Clash Mi из App Store\n"
+            f"     {CLASH_MI_URL}\n"
+            "     В Clash Mi: \"Профили\" → \"+\" → \"Импорт из буфера\n"
+            "     обмена\" → \"Сохранить\".\n"
             "\n"
-            "2. Скопируйте ссылку-ключ целиком (длинная строка выше,\n"
-            "   начинается с https://; для Clash Mi — его ссылку из\n"
-            "   шага 1). Нажмите и удерживайте её, затем выберите\n"
-            "   \"Копировать\".\n"
+            "2. Чтобы вставить ключ, скопируйте ссылку целиком (длинная\n"
+            "   строка выше, начинается с https://): нажмите и удерживайте\n"
+            "   её, затем выберите \"Копировать\".\n"
             "\n"
-            "3. Откройте приложение. В Hiddify: \"+\" → \"Добавить из\n"
-            "   буфера обмена\". В Clash Mi: \"Профили\" → \"+\" →\n"
-            "   \"Импорт из буфера обмена\". Затем сохраните.\n"
-            "\n"
-            "4. Появится профиль. Нажмите большую круглую кнопку\n"
-            "   включения в центре. Стала зелёной — вы подключены.\n"
+            "3. Включите VPN в приложении. Подключились — готово.\n"
             "\n"
             "=== ПОЛЕЗНО ЗНАТЬ ===\n"
             "- Ничего в настройках менять не нужно, всё уже настроено.\n"

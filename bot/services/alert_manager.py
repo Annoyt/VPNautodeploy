@@ -325,7 +325,7 @@ class AlertManager:
         t.last_fired_ts = now
         self._save_state(alert.key, t)
 
-    def _mark_healthy(self, key: str, t: _Tracker) -> None:
+    def _mark_healthy(self, key: str, t: _Tracker, closing: Optional[str] = None) -> None:
         """A tick on which a check judged ``key`` and did not report it.
         The streak breaks at once; an OPEN alert closes after
         ``RECOVERY_TICKS`` quiet ticks in a row. For the families whose
@@ -333,7 +333,12 @@ class AlertManager:
         repeat cooldown and the ack: the admin has just been told it is
         over, so a new failure is a new incident and pages at once. Other
         families keep both — a DPI bucket or the disk hovering at its
-        threshold must not page and start an agent turn on every flap."""
+        threshold must not page and start an agent turn on every flap.
+        ``closing`` says how a close is told when it is not a recovery: ''
+        closes it without a word (the operator switched the protocol off,
+        §78), a text is posted as «⏹ Снято» instead of «Восстановилось»
+        (an inbound-drop incident older than its history, §78). None: the
+        recovery as above."""
         t.consecutive_fails = 0
         if not t.open:
             return
@@ -350,12 +355,30 @@ class AlertManager:
         notify, title = t.notify, t.open_title
         t.notify = False
         self._save_state(key, t)
+        if closing is not None:
+            if closing and notify and announced:
+                self._deliver_to_admin(
+                    f"⏹ <b>Снято:</b> {html.escape(title or key)}\n"
+                    f"{html.escape(closing)}\n<code>{html.escape(key)}</code>",
+                )
+            logger.info(f"ALERT closed, not recovered: {key}")
+            return
         if notify and announced:
             self._deliver_to_admin(
                 f"✅ <b>Восстановилось:</b> {html.escape(title or key)}\n"
                 f"<code>{html.escape(key)}</code>",
             )
         logger.info(f"ALERT recovered: {key}")
+
+    @staticmethod
+    def _closing(quiet, key: str) -> Optional[str]:
+        """How ``key`` is told when it closes: None — «Восстановилось» as
+        usual; '' — not at all; a text — that text instead (§78)."""
+        if key not in quiet:
+            return None
+        if isinstance(quiet, dict):
+            return str(quiet.get(key) or '')
+        return ''
 
     @staticmethod
     def _judged(judged, key: str) -> bool:
@@ -391,6 +414,11 @@ class AlertManager:
             no fire. "Could not look" (a failed read, stale probes, every
             protocol dark at once, a thin window, missing exit reports) is
             never "recovered".
+          - ``(prefix, [Alert, ...], judged, quiet)`` — the same; a key in
+            ``quiet`` closes without «Восстановилось»: the operator switched
+            its protocol off in the cascade, nothing recovered (§78). A dict
+            ``{key: text}`` posts that text as «⏹ Снято» instead (an empty
+            text: nothing).
 
         A check that RAISES says nothing: no key of it changes. An open key
         loaded from ``alert_state`` that no check of this process has spoken
@@ -411,17 +439,18 @@ class AlertManager:
                     raised = True
                     logger.exception(f"alert check {check.__name__} crashed: {e}")
                     continue
-                # Multi-bucket shape: (prefix, [Alert, ...][, judged])
-                if (isinstance(result, tuple) and len(result) in (2, 3)
+                # Multi-bucket shape: (prefix, [Alert, ...][, judged[, quiet]])
+                if (isinstance(result, tuple) and len(result) in (2, 3, 4)
                         and isinstance(result[0], str)):
                     prefix, alerts = result[0], result[1]
-                    judged = result[2] if len(result) == 3 else None
+                    judged = result[2] if len(result) >= 3 else None
+                    quiet = result[3] if len(result) == 4 else {}
                     covered.append(prefix)
                     live_keys = {a.key for a in alerts}
                     for k, tr in list(self._state.items()):
                         if (k.startswith(prefix) and k not in live_keys
                                 and self._judged(judged, k)):
-                            self._mark_healthy(k, tr)
+                            self._mark_healthy(k, tr, closing=self._closing(quiet, k))
                     for alert in alerts:
                         self._process_alert(alert, now)
                     continue
@@ -1312,7 +1341,17 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
         Returns the judged set too: only keys this run had a verdict for can
         heal. A failed read, stale probes, every protocol dark at once and a
         thin window are "could not tell" — an open per-protocol alert keeps
-        its state through them instead of posting «Восстановилось».
+        its state through them instead of posting «Восстановилось». An open
+        alert of a protocol the operator switched off closes WITHOUT it (the
+        quiet set, §78): nothing recovered.
+
+        Which alerts repeat every two hours (§78): only a critical one of a
+        protocol users are still handed first. One that is demoted for
+        everyone (``cascade_auto`` / ``cascade_manual``) was already acted
+        on, and a warn only adds a dashboard row: each is said once per
+        incident (``repeat=False``), and its recovery is still posted.
+        2026-11-19…12-04: ws (dead, demoted by probe_bulk since 11-13) paged
+        critical 177 times, the direct SSH path 177 warn rows.
         """
         try:
             db_path = getattr(config, 'DB_PATH', None) or '/var/lib/vpn-bot/bot.db'
@@ -1339,9 +1378,12 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
                         "ORDER BY ts DESC LIMIT ?",
                         (tag, cutoff, limit),
                     ).fetchall()
-                order = conn.execute(
-                    "SELECT value FROM app_settings WHERE key = 'cascade_protocol_order'"
-                ).fetchone()
+                # cascade_auto: DPIMonitor's demotions; cascade_manual: the
+                # operator's (cascade_manual.SETTING_KEY)
+                stored = dict(conn.execute(
+                    "SELECT key, value FROM app_settings WHERE key IN "
+                    "('cascade_protocol_order', 'cascade_auto', 'cascade_manual')"
+                ).fetchall())
         except Exception as e:
             # A monitoring read failure is itself worth a line in the
             # log at a level someone will see — this check exists
@@ -1368,7 +1410,16 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
                 ),
             )], frozenset())
 
-        disabled = _pr.operator_disabled(order[0] if order else None)
+        disabled = _pr.operator_disabled(stored.get('cascade_protocol_order'))
+        # Demoted for everyone right now: said once per incident. A failed
+        # read only brings the repeats back, it never silences the pager.
+        try:
+            from bot.services import cascade_manual, demotion_spans
+            demoted = demotion_spans.global_demotions(
+                stored.get('cascade_auto'), stored.get(cascade_manual.SETTING_KEY), now)
+        except Exception as e:
+            logger.warning(f"protocol-probe alert: demotions not read: {e}")
+            demoted = {}
         windows = {tag: _pr.judge_window(rows) for tag, rows in samples.items()}
         live = {t: w for t, w in windows.items() if t not in disabled}
         summary = _pr.summary_line(sorted(windows.items()), disabled)
@@ -1389,8 +1440,10 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
             return {f'protocol_down:{tag}', f'protocol_down:{tag}:degraded'}
 
         judged = {'protocol_down:probe_pipeline'}
+        quiet = set()
         for tag in disabled:
-            judged |= _keys(tag)               # switched off: nothing to page
+            judged |= _keys(tag)               # switched off: nothing to page,
+            quiet |= _keys(tag)                # and nothing recovered either
         for tag, w in live.items():
             if w['verdict'] != _pr.VERDICT_THIN:
                 judged |= _keys(tag)
@@ -1575,7 +1628,18 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
                     f"Сейчас по пробам: {summary}."
                 ),
             ))
-        return ("protocol_down:", alerts, frozenset(judged))
+        for alert in alerts:
+            tag = alert.key[len('protocol_down:'):].split(':')[0]
+            if tag in demoted:
+                alert.repeat = False
+                alert.detail += (
+                    f"\nПонижен для всех с {demoted[tag]:%d.%m %H:%M} UTC: сообщение одно "
+                    f"на инцидент, без повторов раз в 2 ч; «Восстановилось» придёт, когда "
+                    f"протокол оживёт. Совсем убрать его у юзеров — выключить в каскаде."
+                )
+            elif alert.severity == 'warn':
+                alert.repeat = False           # a dashboard row: once per incident
+        return ("protocol_down:", alerts, frozenset(judged), frozenset(quiet))
 
     # ---- DPI / fingerprint checks (Phase C) ----
     # All three checks share the same DB read pattern: roll up the last
@@ -1941,10 +2005,22 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
     # would have "recovered" on day four.
     INBOUND_DROP_BASELINE_MAX_DAYS = 21
     INBOUND_DROP_BASELINE_MIN_DAYS = 4
+    # An incident open this many days has taken all but 3 of the days back,
+    # and its blocks never count: the baseline is short of
+    # INBOUND_DROP_BASELINE_MIN_DAYS, and there is nothing left to compare
+    # with, ever. Until 2026-12-06 such a key got no verdict again — open for
+    # good, no recovery, and blind to the next drop. Now, when its history
+    # has run out, it closes with a note («⏹ Снято», not «Восстановилось»)
+    # and the baseline starts over from the days after it (§78). The age is
+    # the incident's own, from opened_ts: a gap in the exit's reports inside
+    # it does not hold it longer, and a younger incident whose history is
+    # thin for another reason (a reporting gap before it) waits, as before.
+    INBOUND_DROP_AGED_DAYS = INBOUND_DROP_BASELINE_MAX_DAYS - INBOUND_DROP_BASELINE_MIN_DAYS + 1
     INBOUND_DROP_MIN_MEDIAN = 50     # too quiet an inbound proves nothing
     INBOUND_DROP_RATIO = 0.2         # below a fifth of its usual count
     # A protocol demoted for everyone (cascade_manual or cascade_auto, the
-    # global part) has users leaving it on purpose. Its blocks give no
+    # global part), or switched off in the cascade (§78), has users leaving
+    # it on purpose. Its blocks give no
     # verdict while it is demoted and for a tail after: the tail lasts as
     # long as the demotion did, at most this many hours, because a client
     # takes the protocol back only at its next profile fetch, and FlClash
@@ -1996,8 +2072,16 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
         A protocol demoted for everyone gives no verdict either, while it
         is demoted and for the tail after (INBOUND_DROP_DEMOTION_TAIL_H):
         an alert already open stays open, without repeats or a recovery.
+        A protocol switched off in the cascade (§78) is judged and says
+        nothing: an open alert closes without «Восстановилось» (2026-11-20…
+        12-04: reality, switched off, paged «0 за 8 ч при обычных ~2478»
+        every two hours, its baseline the days before its own incident).
+        Its hours join the demotion journal: out of the baseline, and the
+        same tail once it is switched back on. An open incident older than
+        its history (INBOUND_DROP_AGED_DAYS of its own days back) is judged
+        and closes with a note, «⏹ Снято», instead of staying open for good.
         Recomputed every 10 min; each recompute also samples the demotion
-        stores into ``demotion_spans``."""
+        stores and the cascade order into ``demotion_spans``."""
         now_ts = time.time()
         if (_drop_cache['result'] is not None
                 and now_ts - _drop_cache['at'] < INBOUND_DROP_RECOMPUTE_S):
@@ -2018,6 +2102,7 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
             marks = ','.join('?' * len(tags))
             with sqlite3.connect(db_path) as conn:
                 incidents = {}
+                open_since = {}                # open incidents: key -> opened_ts
                 try:
                     for key, is_open, opened, closed in conn.execute(
                             "SELECT key, open, opened_ts, closed_ts FROM alert_state "
@@ -2026,8 +2111,10 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
                         end = now_ts if is_open else float(closed or 0)
                         if opened and end > opened and end > horizon:
                             incidents[key] = (opened - window_s, end)
+                        if is_open and opened:
+                            open_since[key] = opened
                 except sqlite3.Error:
-                    incidents = {}
+                    incidents, open_since = {}, {}
                 back_days = INBOUND_DROP_BASELINE_MAX_DAYS
                 span = INBOUND_DROP_BLOCKS + per_day * back_days
                 since = (now - timedelta(hours=INBOUND_DROP_BLOCK_H * span)).isoformat()
@@ -2067,10 +2154,21 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
                     "SELECT key, value FROM app_settings WHERE key IN (?, ?, ?)",
                     ('cascade_auto', cascade_manual.SETTING_KEY, demotion_spans.SETTING_KEY),
                 ).fetchall())
+                order = conn.execute(
+                    "SELECT value, updated_at FROM app_settings "
+                    "WHERE key = 'cascade_protocol_order'").fetchone()
                 protos = set(INBOUND_DROP_TAGS.values())
                 demoted = {p: since for p, since in demotion_spans.global_demotions(
                                stored.get('cascade_auto'), stored.get(cascade_manual.SETTING_KEY),
                                now).items() if p in protos}
+                # Switched off in the cascade (§78): users are handed none of
+                # it, so its inbound goes quiet on purpose, like a demotion
+                # for everyone — and its hours join the same journal (out of
+                # the baseline, a tail once it is back on).
+                switched_off = set(_pr.operator_disabled(order[0] if order else None)) & protos
+                for proto, since in demotion_spans.switched_off_since(
+                        switched_off, order[1] if order else None, now).items():
+                    demoted[proto] = min(demoted.get(proto, since), since)
                 spans, changed = demotion_spans.update(
                     demotion_spans.load_spans(stored.get(demotion_spans.SETTING_KEY)),
                     demoted, now)
@@ -2138,9 +2236,14 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
 
         alerts = []
         judged = {'inbound_drop:no_reports', 'inbound_drop:empty_reports'}
+        quiet: Dict[str, str] = {}     # key -> what its close says ('' = nothing)
         for tag, proto in INBOUND_DROP_TAGS.items():
             key = f'inbound_drop:{proto}'
             bot_tag = tag in _BOT_TAGS
+            if proto in switched_off:
+                judged.add(key)                # switched off: nothing to say,
+                quiet[key] = ''                # and nothing recovered either
+                continue
             if empty and not bot_tag:
                 continue
             if not all(reported(tag, i) for i in range(INBOUND_DROP_BLOCKS)):
@@ -2155,7 +2258,19 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
                     break
                 blocks.append((series.get(i, 0), usual))
             if len(blocks) < INBOUND_DROP_BLOCKS:
-                continue
+                if (key in open_since
+                        and now_ts - open_since[key] >= INBOUND_DROP_AGED_DAYS * 86400):
+                    # Its own days took the history: judged, and closed with
+                    # a note, never «Восстановилось» (INBOUND_DROP_AGED_DAYS).
+                    age = _humanize_minutes((now_ts - open_since[key]) / 60)
+                    judged.add(key)
+                    quiet[key] = (
+                        f"Инцидент идёт {age}, и {INBOUND_DROP_BASELINE_MAX_DAYS}-дневная "
+                        f"история почти вся занята им самим: сравнивать не с чем. Обычное "
+                        f"дальше считается заново, по дням после снятия; новое падение "
+                        f"заметим, когда таких дней наберётся {INBOUND_DROP_BASELINE_MIN_DAYS}."
+                    )
+                continue                       # otherwise no verdict: the key keeps its state
             judged.add(key)
             if not all(usual >= INBOUND_DROP_MIN_MEDIAN and got < INBOUND_DROP_RATIO * usual
                        for got, usual in blocks):
@@ -2222,7 +2337,7 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
                     "на exit и /protocols."
                 ),
             ))
-        result = ("inbound_drop:", alerts, frozenset(judged))
+        result = ("inbound_drop:", alerts, frozenset(judged), quiet)
         _drop_cache['at'] = now_ts
         _drop_cache['result'] = result
         return result
@@ -2243,7 +2358,9 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
         key = str((f or {}).get('key') or '')
         if key == 'panel_audit':
             return 'a'
-        if key.startswith(('entry_dnat:', 'entry_relay:', 'entry_tunnel:')) or key == 'unit:shadow-tls':
+        # Every entry_* key is entry's own look (entry_dnat, entry_relay,
+        # entry_tunnel; entry_tls and entry_fresh since §78).
+        if key.startswith('entry_') or key == 'unit:shadow-tls':
             return 'b'
         return 'c'
 

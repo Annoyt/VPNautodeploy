@@ -1,5 +1,6 @@
 """Forum handler for topic messages"""
 
+import html
 import logging
 import re
 from typing import Optional
@@ -77,11 +78,17 @@ class ForumHandler(BaseHandler):
         if not topic_id:
             return
             
-        # 1. Handle /close command
+        # 1. Handle /close command: forum admins only, the same check as a
+        # reply to the user (the owner, 2026-12-01; §76). Before, any
+        # member of the group could close a ticket.
         if text.strip():
             parts = text.strip().split()
             if parts and parts[0].lower() == '/close':
-                self.handle_close_ticket(update, topic_id)
+                if self._is_forum_admin(message):
+                    self.handle_close_ticket(update, topic_id)
+                else:
+                    self._notify_topic(
+                        topic_id, "❌ Закрыть тикет могут только админы чата.")
                 return
 
         # 2. Log message to ticket history
@@ -282,7 +289,7 @@ class ForumHandler(BaseHandler):
             for msg in history:
                 time_str = (msg.get('timestamp') or '')[11:16]
                 sender = "👨‍💻 Admin" if msg.get('sender_type') == 'admin' else "👤 User"
-                body = msg.get('message_text') or ''
+                body = html.escape(msg.get('message_text') or '')
                 line = f"[{time_str}] {sender}: {body}"
                 if msg.get('has_media'):
                     line += " 📎"
@@ -324,8 +331,8 @@ class ForumHandler(BaseHandler):
 
             # Notify the user (default to RU if lang is None).
             texts = {
-                'ru': "✅ Ваш тикет закрыт. Если появятся новые вопросы — создайте новый тикет.",
-                'en': "✅ Your ticket is closed. Open a new one if you have further questions.",
+                'ru': "✅ Вопрос закрыт. Если появится новый — просто напиши сюда.",
+                'en': "✅ Your question is closed. Have a new one? Just write here.",
             }
             lang = (user.lang or 'ru')
             self.bot.send_message(
@@ -335,6 +342,8 @@ class ForumHandler(BaseHandler):
 
             if user.status == Status.SUPPORT_TOPIC.value:
                 StateMachine(self.db).return_from_support(user.chat_id)
+                # The save below must not write the old status back.
+                user = self.db.get_user(user.chat_id) or user
 
             # Rename topic to "✅ ..." so the closed ones are visually
             # distinct in the topic list (cheap UX win — closed forum

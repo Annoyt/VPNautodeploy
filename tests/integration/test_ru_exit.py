@@ -539,9 +539,8 @@ class TestButtonPlacement:
         _, kb = build_key_delivery_message(_seed(db), _config(), db=db)
         rows = _rows(kb)
         assert _has_ru(kb)
-        # above the failure-report row, which stays last
-        assert rows.index(RU_ROW) == len(rows) - 2
-        assert rows[-1][0]['callback_data'] == 'report_failure'
+        # last: the card has no failure-report row since 2026-12-01
+        assert rows[-1] == RU_ROW
 
     def test_key_card_without_db_or_for_others(self, db):
         db.set_setting(SETTING_KEY, json.dumps(RU_EXIT))
@@ -574,7 +573,7 @@ class TestButtonPlacement:
     def test_main_menu(self, db):
         db.set_setting(SETTING_KEY, json.dumps(RU_EXIT))
         kb = self._menu_keyboard(db, _seed(db))
-        assert _rows(kb)[1] == RU_ROW         # right under Stats / My key
+        assert _rows(kb)[-1] == RU_ROW        # the last row of the menu (§72)
         assert not _has_ru(self._menu_keyboard(db, _seed(db, **DEMO)))
 
 

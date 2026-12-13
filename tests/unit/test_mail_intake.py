@@ -39,7 +39,8 @@ class _FakeDB:
         conn = sqlite3.connect(self.path)
         conn.execute(
             "CREATE TABLE users (chat_id TEXT, contact_email TEXT, "
-            "status TEXT)")
+            "status TEXT, uuid TEXT, subscription_expiry TEXT, "
+            "previous_state TEXT)")
         conn.execute(
             "CREATE TABLE settings_kv (key TEXT PRIMARY KEY, value TEXT)")
         conn.commit()
@@ -150,7 +151,8 @@ class TestMailIntake:
     def test_known_user_flagged_on_card(self, tmp_path):
         db = _FakeDB(tmp_path)
         with db._connect() as c:
-            c.execute("INSERT INTO users VALUES ('ext_1', 'ivan@mail.ru', 'paid')")
+            c.execute("INSERT INTO users (chat_id, contact_email, status) "
+                      "VALUES ('ext_1', 'ivan@mail.ru', 'paid')")
             c.commit()
         svc = MailIntakeService(Mock(), db, _config())
         svc._connect = Mock(return_value=_imap(messages={800: _raw('ivan@mail.ru')}))

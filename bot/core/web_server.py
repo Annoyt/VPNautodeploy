@@ -1552,7 +1552,10 @@ class WebAppServer:
             logger.warning(f"sub_fetches insert failed: {e}")
 
     def _schedule_fallback_provisioning(self, user) -> None:
-        """Provision a paid user on the DE reserve without making /sub wait.
+        """Provision a payer on the DE reserve without making /sub wait, or
+        take the client of a user it is closed to off it: a lapsed payer, a
+        demo user's ticket (``FallbackNodeService.sync_client``:
+        ``reserve_allowed`` decides).
 
         A panel request may take its full 15-s timeout, and a failed call is
         not cached. Awaited inline, a blackholed panel held every paid fetch
@@ -1576,7 +1579,7 @@ class WebAppServer:
             try:
                 await asyncio.get_running_loop().run_in_executor(
                     self._fallback_pool,
-                    FallbackNodeService(self.config).ensure_client, user,
+                    FallbackNodeService(self.config).sync_client, user,
                 )
             except Exception as e:
                 logger.warning(f'sub: fallback provisioning failed for {user.chat_id}: {e}')
@@ -1813,11 +1816,14 @@ class WebAppServer:
                 headers={'cache-control': 'no-store'},
             )
 
-        # Paid-tier users get the reserve fallback node appended by the
-        # builder below, whatever the panel says. Provision them there
-        # lazily (idempotent, cached) so the outbound actually
-        # authenticates when they switch to it — in the background: this
-        # response never waits for the reserve panel.
+        # Payers get the reserve fallback node appended by the builder
+        # below (fallback_node.reserve_allowed), whatever the panel says.
+        # Provision them there lazily (idempotent, cached) so the outbound
+        # actually authenticates when they switch to it — in the
+        # background: this response never waits for the reserve panel. A
+        # lapsed payer (status paid, the date passed) and a demo user's
+        # ticket get no reserve in the profile, and the same call takes
+        # their client off its panel.
         if user.status in FALLBACK_ALLOWED_STATUSES:
             self._schedule_fallback_provisioning(user)
 
@@ -2119,9 +2125,9 @@ class WebAppServer:
 
     async def handle_app(self, request: web.Request) -> web.Response:
         """``GET /app`` and ``GET /app/<token>`` — the app chooser
-        (bot/services/neko_client.py): Android (NekoVPN, Hiddify, FlClash),
-        iPhone (Clash Mi, §69) and computer (FlClash, Hiddify), the visitor's own
-        platform opened. With the /sub token every app also gets «Добавить
+        (bot/services/neko_client.py): Android (NekoVPN, FlClash), iPhone
+        (Clash Mi, §69) and computer (FlClash), the visitor's own platform
+        opened; Clash apps only (§72). With the /sub token every app also gets «Добавить
         подписку» in the form it reads (its 404 and 410 are /sub's).
         Never cached, no referrer, not indexed, no script."""
         from bot.services import neko_client
@@ -2152,8 +2158,6 @@ class WebAppServer:
             release=release,
             apk_url=f'{base}/apk',
             demo_gb=demo_gb,
-            plain_url=(self.subscription.build_subscription_url(user)
-                       if user else None),
             profile_url=neko_client.profile_url(self.config, user) if user else None,
             self_url=neko_client.download_page_url(self.config, user) if user else None,
         )
@@ -4857,9 +4861,9 @@ class WebAppServer:
             # Stars payment: validity-checked transition, subscriptions
             # audit row, then the shared grant (status/quota floor/
             # subscription_expiry + panel expiry/enable/quota sync).
-            from datetime import datetime, timedelta
-
-            from bot.services.billing import grant_paid_access
+            # 30 days from the paid-until date while it is still ahead,
+            # in UTC (billing.extended_paid_until, as the other two count).
+            from bot.services.billing import extended_paid_until, grant_paid_access
             success = await asyncio.to_thread(
                 self.state_machine.transition, target_chat_id, UserState.PAID
             )
@@ -4867,14 +4871,7 @@ class WebAppServer:
                 return web.json_response({
                     'error': f'Invalid transition: {user.status} → paid'
                 }, status=400)
-            try:
-                cur = (
-                    datetime.fromisoformat(user.subscription_expiry)
-                    if user.subscription_expiry else datetime.now()
-                )
-            except ValueError:
-                cur = datetime.now()
-            paid_until = max(cur, datetime.now()) + timedelta(days=30)
+            paid_until = extended_paid_until(user, 30)
             await asyncio.to_thread(
                 self.db.create_subscription, target_chat_id,
                 plan_type='monthly', end_date=paid_until.isoformat(),
@@ -4883,6 +4880,7 @@ class WebAppServer:
             grant = await asyncio.to_thread(
                 grant_paid_access,
                 self.db, self.config, xui, target_chat_id, paid_until,
+                plan_type='monthly',
             )
             if grant.get('panel_ok') is False:
                 logger.warning(
@@ -5064,10 +5062,21 @@ class WebAppServer:
                 user = fresh
 
             if action == 'approve':
-                await asyncio.to_thread(
-                    self.notification_service.notify_approved,
-                    chat_id, user.lang
-                )
+                # The key right away when the device came with the request,
+                # otherwise the device row (AGENTS.md §72), as the admin's
+                # button and /approve do. Without the bot (a bare test
+                # server) only the device row.
+                if self.bot is not None:
+                    from bot.handlers.callbacks.user import proceed_after_approval
+                    await asyncio.to_thread(
+                        proceed_after_approval, self.bot, self.db, self.config,
+                        chat_id, user.lang
+                    )
+                else:
+                    await asyncio.to_thread(
+                        self.notification_service.notify_approved,
+                        chat_id, user.lang
+                    )
             elif action == 'reject':
                 # Increment reject counter
                 user.reject_count = (user.reject_count or 0) + 1
@@ -5082,13 +5091,12 @@ class WebAppServer:
                     self.db,
                 )
 
-                reason = (
-                    "Отсутствует username" if not user.username
-                    else "Заявка отклонена"
-                )
+                # The same reason as the «❌ Reject» button and /reject,
+                # in the user's language.
+                from bot.services.admin_notifications import reject_reason
                 await asyncio.to_thread(
                     self.notification_service.notify_rejected,
-                    chat_id, reason, user.lang
+                    chat_id, reject_reason(user), user.lang
                 )
             elif action == 'ban':
                 # Same as /ban command — kill the x-ui client so the ban
@@ -5147,18 +5155,19 @@ class WebAppServer:
                 # ext_* (email-only) users get it by mail instead of a
                 # send_message that throws on a non-Telegram chat_id.
                 if user.lang == 'ru':
+                    # No Turbo here: it has been off since 2026-09-21 (§76).
                     msg = (
                         "⭐ Вам выдан полный доступ!\n\n"
-                        "Теперь доступны все протоколы (включая Hysteria2 "
-                        "Turbo) и резервный сервер в Германии. Обновите "
-                        "подписку в приложении, чтобы изменения подтянулись."
+                        "Теперь доступны все протоколы и резервный сервер "
+                        "в Германии. Обновите подписку в приложении, чтобы "
+                        "изменения подтянулись."
                     )
                 else:
                     msg = (
                         "⭐ You've been upgraded to full access!\n\n"
-                        "All protocols (including Hysteria2 Turbo) and the "
-                        "DE backup server are now available. Refresh your "
-                        "subscription in the app to pick up the changes."
+                        "All protocols and the DE backup server are now "
+                        "available. Refresh your subscription in the app to "
+                        "pick up the changes."
                     )
                 await asyncio.to_thread(
                     self.notification_service._deliver_user_notice,

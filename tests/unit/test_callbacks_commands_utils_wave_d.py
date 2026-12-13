@@ -247,8 +247,12 @@ class TestUserCallbackHandlersEdgeCases:
         db.get_user.return_value = user
         
         handler.handle({}, '123', '123')
-        text = bot.send_message.call_args[1]['text']
-        assert 'already have' in text.lower() or 'pending' in text.lower()
+        # a key holder pressing an old demo button gets the menu (AGENTS.md §72)
+        sent = bot.send_message.call_args[1]
+        assert 'NekoVPN' in sent['text']
+        callbacks = [b['callback_data'] for row in sent['reply_markup']['inline_keyboard']
+                     for b in row if 'callback_data' in b]
+        assert 'my_key' in callbacks and 'buy_menu' in callbacks
     
     def test_platform_select_handler_invalid_data(self):
         """Test PlatformSelectHandler returns early on invalid data."""

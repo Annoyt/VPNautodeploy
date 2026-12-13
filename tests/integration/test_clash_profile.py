@@ -197,13 +197,11 @@ class TestConverter:
         assert (p['up'], p['down']) == ('20 Mbps', '60 Mbps')
 
 
-# ---------- Bot: the two-client choice (Hiddify | FlClash) ----------
+# ---------- Bot: one app per device, all on the Clash profile (§72) ----------
 
 from unittest.mock import Mock                                      # noqa: E402
 
-from bot.config.constants import (                                  # noqa: E402
-    FLCLASH_DOWNLOAD_URL, HIDDIFY_DOWNLOAD_URL,
-)
+from bot.config.constants import FLCLASH_DOWNLOAD_URL               # noqa: E402
 from bot.core.database import Database                              # noqa: E402
 from bot.handlers.callbacks.user import build_key_delivery_message  # noqa: E402
 from bot.handlers.commands import CommandHandler                    # noqa: E402
@@ -212,9 +210,6 @@ from bot.models.user import User                                    # noqa: E402
 pytestmark = pytest.mark.filterwarnings(
     "ignore:Database\\..*is deprecated:DeprecationWarning"
 )
-
-DOWNLOAD_ROW = [{'text': '⬇️ Hiddify', 'url': HIDDIFY_DOWNLOAD_URL},
-                {'text': '⬇️ FlClash', 'url': FLCLASH_DOWNLOAD_URL}]
 
 
 def _card_user(platform='android', lang='ru'):
@@ -226,18 +221,39 @@ def _sub_url():
     return SubscriptionService(_config()).build_subscription_url(_card_user())
 
 
+def _callbacks(kb):
+    return [b.get('callback_data') for row in kb['inline_keyboard'] for b in row]
+
+
+def _urls(kb):
+    return [b.get('url') for row in kb['inline_keyboard'] for b in row if b.get('url')]
+
+
 class TestClientChoice:
 
     @pytest.mark.parametrize('lang', ['ru', 'en'])
-    def test_key_card_offers_both(self, lang):
+    def test_android_card_is_nekovpn(self, lang):
         text, kb = build_key_delivery_message(_card_user(lang=lang), _config())
         url = _sub_url()
-        assert f'<code>{url}</code>' in text                     # Hiddify
-        assert f'<code>{url}?format=clash</code>' in text        # FlClash
-        assert text.index('Hiddify') < text.index('FlClash')     # Hiddify first
-        assert 'Google Play' in text
-        assert kb['inline_keyboard'][0] == DOWNLOAD_ROW
-        assert kb['inline_keyboard'][-1][0]['callback_data'] == 'report_failure'
+        assert f'<code>{url}?format=clash</code>' in text
+        assert f'<code>{url}</code>' not in text                 # no sing-box link
+        assert 'NekoVPN' in text
+        for gone in ('Hiddify', '/raw', 'legacy'):
+            assert gone not in text
+        first = kb['inline_keyboard'][0][0]
+        assert '/open/' in first['url']
+        assert first['text'] == ('📲 Подключить' if lang == 'ru' else '📲 Connect')
+        assert _callbacks(kb)[-2:] == ['email_key', 'setplat']
+        assert 'report_failure' not in _callbacks(kb)  # no «🆘 Не работает» in Telegram since 2026-12-01
+
+    @pytest.mark.parametrize('platform', ['windows', 'macos', 'linux', 'other', None])
+    def test_computer_card_is_flclash(self, platform):
+        text, kb = build_key_delivery_message(_card_user(platform=platform), _config())
+        assert 'FlClash' in text and FLCLASH_DOWNLOAD_URL in text
+        assert f'<code>{_sub_url()}?format=clash</code>' in text
+        assert 'Hiddify' not in text
+        first = kb['inline_keyboard'][0][0]
+        assert first['text'] == '📲 Подключить' and '/app/' in first['url']
 
     def test_iphone_card_is_clash_mi_only(self):
         # §69: iPhone is Clash Mi with the Clash profile, nothing else.
@@ -246,28 +262,23 @@ class TestClientChoice:
         for other in ('Karing', 'Hiddify', 'FlClash', '/raw'):
             assert other not in text
         assert f'<code>{_sub_url()}</code>' not in text
-        assert DOWNLOAD_ROW not in kb['inline_keyboard']
+        assert not any('hiddify' in u for u in _urls(kb))
 
     def _sub(self, tmp_path, platform):
         db = Database(str(tmp_path / 'bot.db'))
-        db._users.save(User(chat_id='1', username='u1', status='demo', uuid=UUID,
-                            email='u1@x', lang='ru', platform=platform))
+        user = User(chat_id='1', username='u1', status='demo', uuid=UUID,
+                    email='u1@x', lang='ru', platform=platform)
+        db._users.save(user)
         bot = Mock()
         CommandHandler(bot, db, _config()).handle_sub({}, '1')
-        return bot.send_message.call_args.kwargs
+        return db, bot.send_message.call_args.kwargs
 
-    def test_sub_command_offers_both(self, tmp_path):
-        kw = self._sub(tmp_path, 'windows')
-        url = _sub_url()
-        assert f'<code>{url}</code>' in kw['text']
-        assert f'<code>{url}?format=clash</code>' in kw['text']
-        assert kw['reply_markup']['inline_keyboard'][0] == DOWNLOAD_ROW
-
-    def test_sub_command_iphone_gets_clash_mi(self, tmp_path):
-        kw = self._sub(tmp_path, 'ios')
-        assert 'Clash Mi' in kw['text'] and 'Karing' not in kw['text']
-        assert f'<code>{_sub_url()}?format=clash</code>' in kw['text']
-        assert DOWNLOAD_ROW not in kw['reply_markup']['inline_keyboard']
+    @pytest.mark.parametrize('platform', ['android', 'windows', 'ios'])
+    def test_sub_command_sends_the_key_card(self, tmp_path, platform):
+        # /sub and /mykey send «🔑 Мой ключ»'s card, not a text of their own.
+        db, kw = self._sub(tmp_path, platform)
+        text, kb = build_key_delivery_message(db.get_user('1'), _config(), db=db)
+        assert kw['text'] == text and kw['reply_markup'] == kb
 
     def test_no_play_link_for_flclash(self):
         assert 'play.google.com' not in FLCLASH_DOWNLOAD_URL

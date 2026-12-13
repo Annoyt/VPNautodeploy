@@ -10,6 +10,7 @@ from bot.config import UserState
 from bot.config.constants import BYTES_PER_GB
 from bot.models import User
 from bot.core.state_machine import StateMachine
+from bot.services.admin_notifications import reject_reason
 from bot.services.notifications import NotificationService
 from bot.services.user_lifecycle import revoke_user_key
 from bot.services.vpn import VPNService
@@ -17,6 +18,22 @@ from bot.utils.user_label import user_label
 from .base import AdminHandlerBase
 
 logger = logging.getLogger(__name__)
+
+# Approved already: /approve has nothing to move, /reject nothing to reject.
+_ACTIVE_STATUSES = (UserState.DEMO.value, UserState.PAID.value,
+                    UserState.SUPPORT_TOPIC.value)
+
+
+def _not_approved_text(target, moved) -> str:
+    """What the admin reads when /approve moved nobody: ``moved`` is None
+    when there was no request to approve, False when the move failed."""
+    who = user_label(target, html=False)
+    if moved is not None:
+        return f"❌ {who} не одобрен: статус не сменился ({target.status})."
+    if target.status in _ACTIVE_STATUSES:
+        return f"ℹ️ {who} уже одобрен (статус {target.status})."
+    return (f"❌ {who} не одобрен: статус {target.status}, "
+            f"заявки на рассмотрении нет.")
 
 
 class AdminUsersMixin(AdminHandlerBase):
@@ -42,7 +59,15 @@ class AdminUsersMixin(AdminHandlerBase):
         self._send(chat_id=chat_id, text=text, parse_mode='HTML')
 
     def approve_user(self, chat_id: str, args: list) -> None:
-        """Approve a user."""
+        """Approve a demo request: pending_demo → platform_select, and the
+        user is asked for the device, as with the «✅ Approve» button. A
+        user still in platform_select goes on to demo.
+
+        Any other status moves nowhere: the admin reads the status and the
+        user reads nothing (§76). Before, both were told «одобрен» while
+        the state machine refused the move (new, rejected, banned, paid),
+        and a payer in support_topic was moved down to demo.
+        """
         if not args:
             self._send(chat_id=chat_id, text="❌ Укажите пользователя: /approve @username")
             return
@@ -56,20 +81,37 @@ class AdminUsersMixin(AdminHandlerBase):
         
         # Handle different initial states
         if target.status == UserState.PENDING_DEMO.value:
-            sm.transition(target.chat_id, UserState.PLATFORM_SELECT)
+            moved = sm.transition(target.chat_id, UserState.PLATFORM_SELECT)
+        elif target.status == UserState.PLATFORM_SELECT.value:
+            moved = sm.transition(target.chat_id, UserState.DEMO)
         else:
-            sm.transition(target.chat_id, UserState.DEMO)
+            moved = None    # no request to approve
+        if not moved:
+            self._send(chat_id=chat_id, text=_not_approved_text(target, moved))
+            return
         
-        notifier = NotificationService(self.bot, self.db, self.config)
-        lang = target.lang or 'ru'
-        notifier.notify_approved(target.chat_id, lang)
-        
+        # The key right away when the device came with the request,
+        # otherwise the device row (AGENTS.md §72).
+        from bot.handlers.callbacks.user import proceed_after_approval
+        proceed_after_approval(self.bot, self.db, self.config, target.chat_id,
+                               target.lang or 'ru')
+
         username = user_label(target, html=False)
         self._send(chat_id=chat_id, text=f"✅ {username} одобрен и активирован.")
         logger.info(f"Admin {chat_id} approved user {target.chat_id}")
 
     def reject_user(self, chat_id: str, args: list) -> None:
-        """Reject a user and revoke any active key."""
+        """Reject a demo request, as the «❌ Reject» button does: the key is
+        revoked, the status becomes rejected, one more rejection counts
+        towards MAX_REJECT_RETRIES, and the user reads the reason in their
+        language.
+
+        Only a pending request (pending_demo) is rejected; for any other
+        status nothing changes and the admin reads the status (§76). Before,
+        /reject revoked the key of whoever it was given, a payer's too,
+        left the status as it was and sent «Причина: ru»: the language code
+        went where the reason goes, and the text was always Russian.
+        """
         if not args:
             self._send(chat_id=chat_id, text="❌ Укажите пользователя: /reject @username")
             return
@@ -79,17 +121,35 @@ class AdminUsersMixin(AdminHandlerBase):
             self._send(chat_id=chat_id, text="❌ Пользователь не найден.")
             return
 
-        # Revoke active VPN key + clear uuid/email so a rejected user can't
-        # /mykey their old key back. See bot/services/user_lifecycle.py.
-        revoke_user_key(target, self.bot.services.get('xui'), self.db)
+        username = user_label(target, html=False)
+        if target.status != UserState.PENDING_DEMO.value:
+            hint = (" Закрыть доступ — /ban."
+                    if target.status in _ACTIVE_STATUSES
+                    or target.status == UserState.PLATFORM_SELECT.value else "")
+            self._send(chat_id=chat_id,
+                       text=f"❌ {username} не отклонён: статус {target.status}, "
+                            f"заявки на рассмотрении нет.{hint}")
+            return
 
         sm = StateMachine(self.db)
-        sm.transition(target.chat_id, UserState.REJECTED)
+        if not sm.transition(target.chat_id, UserState.REJECTED):
+            self._send(chat_id=chat_id,
+                       text=f"❌ {username} не отклонён: статус не сменился.")
+            return
+        # transition() wrote the status: from here on, the row as it is
+        # now. Saving `target`, read before the move, would put
+        # pending_demo back.
+        fresh = self.db.get_user(target.chat_id) or target
+        # Revoke active VPN key + clear uuid/email so a rejected user can't
+        # /mykey their old key back. See bot/services/user_lifecycle.py.
+        revoke_user_key(fresh, self.bot.services.get('xui'), self.db)
+        fresh.reject_count = (fresh.reject_count or 0) + 1
+        self.db.save_user(fresh)
 
         notifier = NotificationService(self.bot, self.db, self.config)
-        notifier.notify_rejected(target.chat_id, target.lang)
+        notifier.notify_rejected(target.chat_id, reject_reason(target),
+                                 target.lang or 'ru')
 
-        username = user_label(target, html=False)
         self._send(chat_id=chat_id, text=f"❌ {username} отклонён.")
         logger.info(f"Admin {chat_id} rejected user {target.chat_id}")
 
@@ -322,10 +382,12 @@ class AdminUsersMixin(AdminHandlerBase):
         
         # Create the subscription row, then run the shared paid-tier
         # grant: status flip, quota floor, subscription_expiry, panel
-        # expiry/enable/quota — same semantics as a Stars payment.
-        from datetime import datetime, timedelta
-        from bot.services.billing import grant_paid_access
-        end_dt = datetime.now() + timedelta(days=30)
+        # expiry/enable/quota — same semantics as a Stars payment. 30 days
+        # from the paid-until date while it is still ahead (UTC), as a
+        # Stars payment counts: from now by the server's clock, a payer
+        # who renewed early lost the days they had.
+        from bot.services.billing import extended_paid_until, grant_paid_access
+        end_dt = extended_paid_until(target, 30)
         end_date = end_dt.isoformat()
         self.db.create_subscription(
             target.chat_id,
@@ -336,6 +398,7 @@ class AdminUsersMixin(AdminHandlerBase):
         xui = self.bot.services.get('xui') if hasattr(self.bot, 'services') else None
         grant = grant_paid_access(
             self.db, self.config, xui, target.chat_id, end_dt,
+            plan_type='monthly',
         )
         if grant.get('panel_ok') is False:
             self.bot.send_message(

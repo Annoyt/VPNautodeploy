@@ -1157,18 +1157,31 @@ class Database:
             return False
     
     def get_expiring_subscriptions(self, hours: int = 24) -> List[dict]:
-        """Get subscriptions expiring within specified hours (legacy)."""
+        """Subscriptions ending within ``hours`` (the expiry reminder): the
+        active subscriptions rows, and the payers without one by the
+        paid-until date in users. A Stars payment created no row until
+        2026-12-01 (billing.grant_paid_access), so a payer who paid only
+        with Stars before that has none and was never reminded."""
         try:
             with self._connect() as conn:
                 c = conn.cursor()
                 c.execute('''
-                    SELECT s.*, u.username, u.email 
+                    SELECT s.chat_id, s.plan_type, s.expires_at, u.username, u.email
                     FROM subscriptions s
                     JOIN users u ON s.chat_id = u.chat_id
                     WHERE s.is_active = 1
                     AND datetime(s.expires_at) <= datetime('now', '+' || ? || ' hours')
                     AND datetime(s.expires_at) > datetime('now')
-                ''', (hours,))
+                    UNION ALL
+                    SELECT u.chat_id, NULL, u.subscription_expiry, u.username, u.email
+                    FROM users u
+                    WHERE u.status IN ('paid', 'support_topic')
+                    AND datetime(u.subscription_expiry) <= datetime('now', '+' || ? || ' hours')
+                    AND datetime(u.subscription_expiry) > datetime('now')
+                    AND NOT EXISTS (
+                        SELECT 1 FROM subscriptions s
+                        WHERE s.chat_id = u.chat_id AND s.is_active = 1)
+                ''', (hours, hours))
                 return [dict(row) for row in c.fetchall()]
         except sqlite3.Error as e:
             logger.error(f"Failed to get expiring subscriptions: {e}")

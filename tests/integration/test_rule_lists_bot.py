@@ -260,10 +260,11 @@ class TestSiteReport:
         h = MyKeyAnswerHandler(bot, db, config)
         h._show_category_picker('111', 'ru')
         rows = bot.send_message.call_args.kwargs['reply_markup']['inline_keyboard']
-        assert rows[-1] == [{'text': '📝 Другой сайт', 'callback_data': 'report_site'}]
+        # «🆘 Не работает» (§72): the site report is the second way out
+        assert rows[1] == [{'text': '🌐 Не открывается сайт', 'callback_data': 'report_site'}]
         h._show_category_picker('111', 'en')
         rows = bot.send_message.call_args.kwargs['reply_markup']['inline_keyboard']
-        assert rows[-1][0]['text'] == '📝 Another website'
+        assert rows[1][0]['text'] == '🌐 A website does not open'
 
     def test_tap_arms_the_prompt(self, bot, db, config):
         seed_user(db)
@@ -320,11 +321,15 @@ class TestSiteReport:
         assert [it['domain'] for it in queue(db)['items']] == ['rutracker.org']
 
     def test_expired_prompt_passes_through(self, bot, db, config):
+        # past the prompt it is a message to support (no «💬 Поддержка»
+        # button since 2026-12-01: any message opens a ticket)
         seed_user(db)
+        bot.create_forum_topic.return_value = 501
         PENDING_SITE['111'] = time.time() - PENDING_SITE_TTL - 5
         say(bot, db, config, 'rutracker.org')
         assert queue(db)['items'] == [] and PENDING_SITE == {}
-        assert 'не понимаю' in bot.send_message.call_args.kwargs['text']
+        assert bot.create_forum_topic.called
+        assert 'Передали в поддержку' in bot.send_message.call_args.kwargs['text']
 
     def test_duplicate_is_acknowledged_once(self, bot, db, config):
         seed_user(db)

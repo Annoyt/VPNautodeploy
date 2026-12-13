@@ -7,5 +7,12 @@ The app posts what it measured. The bot reports it like `/sos` (§33): a `user_f
   - `emergency` is the FlClash emergency profile URL.
   - One report per user per 10 min (`sos_app` row = limiter); a repeat still gets `lines` and `emergency`.
 - **Gates:** the /sub token (404 / 410), a body of at most 16 KB checked before parsing (413 by Content-Length or by the read itself), JSON (400). Only known report fields are read, each cut short and HTML-escaped, because the body comes from the user's device.
+- **Where the app sends it** (20 s per address):
+  - **Up to 0.9.2-neko.6.** The app sends a report only for a profile on one of the signed settings' endpoints (§40), and posts to those endpoints in order.
+    - Until settings v3 they named only exit's two addresses. Subscriptions issued on entry since 2026-11-18 (§60) got «no subscription», and no report arrived.
+    - Settings v3 (2026-12-01) add entry's address, so these apps accept such profiles again. The first try still goes to exit's domain, which has been closed from Russia since 2026-11-18 (§59).
+  - **From client PR #32 on.** A profile also counts on its own address once the bot named its plan (`nekovpn-plan`, §46), the rule network diagnostics use.
+    - The report goes to the profile's own address first, then the mirrors its last answer named (`nekovpn-mirrors`, §39), then the settings endpoints, each origin once.
+    - A profile from entry tries `radar:8443` first, which needs neither exit nor the tunnel, then the CF mirror.
 - **`t.me/<bot>?start=sos`** (`/start sos`) runs `/sos`. The app offers this link when it reached no origin.
 - **Tests:** `tests/integration/test_neko_app_sos.py` (real sqlite); 16 mutants killed with a positional restore.

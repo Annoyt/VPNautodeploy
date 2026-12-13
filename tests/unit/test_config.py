@@ -9,7 +9,6 @@ from bot.config import (
     Platform,
     STATE_TRANSITIONS,
     MESSAGES,
-    PLATFORM_INSTRUCTIONS,
 )
 
 
@@ -130,43 +129,20 @@ class TestMessages:
     
     def test_russian_messages_exist(self):
         """Test Russian messages are defined"""
-        required_keys = [
-            'welcome', 'request_sent', 'approved', 'rejected',
-            'platform_selected', 'key_generated', 'support_prompt',
-            'support_ticket_created', 'error_generic',
-            'btn_request_demo', 'btn_my_key', 'btn_statistics',
-            'btn_support', 'btn_full_version'
-        ]
+        # Only the welcome is a template; the other screens build their
+        # texts where they are sent (AGENTS.md §72).
+        required_keys = ['welcome']
         
         for key in required_keys:
             assert key in MESSAGES['ru'], f"Missing Russian message: {key}"
     
     def test_english_messages_exist(self):
         """Test English messages are defined"""
-        required_keys = [
-            'welcome', 'request_sent', 'approved', 'rejected',
-            'platform_selected', 'key_generated', 'support_prompt',
-            'support_ticket_created', 'error_generic',
-            'btn_request_demo', 'btn_my_key', 'btn_statistics',
-            'btn_support', 'btn_full_version'
-        ]
+        # Only the welcome is a template; the other screens build their
+        # texts where they are sent (AGENTS.md §72).
+        required_keys = ['welcome']
         
         for key in required_keys:
             assert key in MESSAGES['en'], f"Missing English message: {key}"
 
 
-class TestPlatformInstructions:
-    """Tests for platform instructions"""
-    
-    def test_all_platforms_have_instructions(self):
-        """Test all platforms have instructions in both languages"""
-        for platform in Platform:
-            assert platform in PLATFORM_INSTRUCTIONS['ru'], f"Missing Russian instructions for {platform}"
-            assert platform in PLATFORM_INSTRUCTIONS['en'], f"Missing English instructions for {platform}"
-    
-    def test_instructions_are_non_empty(self):
-        """Test instructions contain actual content"""
-        for lang in ['ru', 'en']:
-            for platform in Platform:
-                instructions = PLATFORM_INSTRUCTIONS[lang][platform]
-                assert len(instructions) > 10, f"Instructions too short for {lang}/{platform}"

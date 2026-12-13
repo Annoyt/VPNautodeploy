@@ -173,7 +173,7 @@ class TestPages:
         return await server.handle_app(req)
 
     @pytest.mark.asyncio
-    async def test_android_opens_its_section_with_three_apps(self, server):
+    async def test_android_opens_its_section_with_its_apps(self, server):
         resp = await self._get(server)
         body = resp.text
         assert resp.status == 200 and resp.content_type == 'text/html'
@@ -182,7 +182,9 @@ class TestPages:
         assert f'href="{BASE}/apk"' in body and 'Скачать NekoVPN' in body
         assert 'Версия 0.9.2-neko.3 · 57 МБ' in body
         assert f'href="{BASE}/apk?abi=armeabi-v7a"' in body
-        assert nc.HIDDIFY_URL in body and nc.FLCLASH_URL in body and nc.CLASH_MI_URL in body
+        # Clash apps only (§72): NekoVPN, FlClash, Clash Mi
+        assert nc.FLCLASH_URL in body and nc.CLASH_MI_URL in body
+        assert 'hiddify' not in body.lower()
         assert 'karing' not in body.lower()
         for scheme in ('intent://', 'hiddify://', 'clash://', 'clashmi://'):
             assert scheme not in body      # no token: nothing to add
@@ -199,15 +201,15 @@ class TestPages:
         plain = f'{BASE}/sub/{_token()}'
         clash = f'{plain}?format=clash'
         assert nc.intent_link(clash, f'{BASE}/app/{_token()}') in body
-        # Hiddify and FlClash sit under Android and under the computer.
-        assert body.count(f'hiddify://import/{plain}#NekoVPN') == 2
+        # FlClash sits under Android and under the computer; no Hiddify (§72).
+        assert 'hiddify' not in body.lower()
         assert body.count(nc.flclash_link(clash)) == 2
-        assert f'hiddify://import/{clash}' not in body
         assert f'href="{nc.flclash_link(plain)}"' not in body
         # iPhone: Clash Mi with the Clash profile, the app's patch off (§69).
         assert nc.clash_mi_link(clash) in body
         assert 'karing' not in body.lower()
-        assert f'value="{plain}"' in body and f'value="{clash}"' in body
+        # by hand: the Clash profile only, every app we name reads it
+        assert f'value="{plain}"' not in body and f'value="{clash}"' in body
         assert '@neko_vpnbot: /sub' not in body
 
     @pytest.mark.asyncio
@@ -251,7 +253,6 @@ class TestPages:
 
     def test_import_links(self):
         url = 'https://x/sub/t'
-        assert nc.hiddify_link(url) == 'hiddify://import/https://x/sub/t#NekoVPN'
         assert nc.flclash_link(url + '?format=clash') == (
             'clash://install-config?url=https%3A%2F%2Fx%2Fsub%2Ft%3Fformat%3Dclash')
         assert nc.clash_mi_link(url + '?format=clash') == (

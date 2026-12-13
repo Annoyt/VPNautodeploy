@@ -140,22 +140,24 @@ def app_hint(config, lang: str) -> str:
     return f"С приложением NekoVPN (Android) — {app_gb} ГБ в месяц: {_download_url(config)}"
 
 
-def demo_terms(config, lang: str, ios: bool = False) -> str:
-    """Both allowances and the counting rule, for the key card and /sub.
-    The quota belongs to the key, so an iPhone user with an Android phone
-    gets the bigger one too."""
+def demo_terms(config, lang: str, ios: bool = False, android: bool = False) -> str:
+    """Both allowances and the counting rule, for the key card. On Android
+    the card is NekoVPN's (AGENTS.md §72), so the app's allowance leads;
+    elsewhere the other one, with where the bigger one is. The quota belongs
+    to the key, so an iPhone user with an Android phone gets the bigger one
+    too."""
     app_gb = demo_traffic_gb(config, in_app=True)
     other_gb = demo_traffic_gb(config, in_app=False)
     if lang == 'en':
-        head = (f"🎁 <b>Demo: {other_gb} GB a month, {app_gb} GB with the NekoVPN "
-                f"app.</b> NekoVPN is Android-only for now: {_download_url(config)}")
-        if not ios:   # a FlClash fork: it reads the FlClash link
-            head += " — it takes the same link as FlClash."
+        head = (f"🎁 <b>Demo: {app_gb} GB a month in NekoVPN</b>, {other_gb} GB in "
+                "other apps." if android else
+                f"🎁 <b>Demo: {other_gb} GB a month.</b> With the NekoVPN app on "
+                f"Android: {app_gb} GB: {_download_url(config)}")
     else:
-        head = (f"🎁 <b>Демо: {other_gb} ГБ в месяц, с приложением NekoVPN — "
-                f"{app_gb} ГБ.</b> NekoVPN пока только для Android: {_download_url(config)}")
-        if not ios:
-            head += " — подписка в нём та же, что для FlClash."
+        head = (f"🎁 <b>Демо: {app_gb} ГБ в месяц в NekoVPN</b>, в других "
+                f"приложениях — {other_gb} ГБ." if android else
+                f"🎁 <b>Демо: {other_gb} ГБ в месяц.</b> С приложением NekoVPN на "
+                f"Android — {app_gb} ГБ: {_download_url(config)}")
     return f"{head}\n{vpn_only_note(lang, ios=ios)}"
 
 

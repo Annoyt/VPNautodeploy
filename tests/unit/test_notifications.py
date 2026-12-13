@@ -94,31 +94,10 @@ class TestNotificationService:
         bot.send_message.assert_called_once()
         call_args = bot.send_message.call_args
         assert '✅ Ваша заявка одобрена!' in call_args[1]['text']
-        assert 'reply_markup' in call_args[1]
-    
-    def test_notify_platform_selected(self, notifier, bot):
-        """Test platform selection notification"""
-        from bot.config import Platform
-        
-        result = notifier.notify_platform_selected('123456', Platform.ANDROID)
-        
-        assert result is True
-        bot.send_message.assert_called_once()
-        call_args = bot.send_message.call_args
-        assert 'ANDROID' in call_args[1]['text']
-        assert 'reply_markup' in call_args[1]
-    
-    def test_notify_key_generated(self, notifier, bot):
-        """Test key generation notification"""
-        key = 'vless://test-uuid@example.com:443?security=reality'
-        
-        result = notifier.notify_key_generated('123456', key)
-        
-        assert result is True
-        bot.send_message.assert_called_once()
-        call_args = bot.send_message.call_args
-        assert key in call_args[1]['text']
-        assert call_args[1]['parse_mode'] == 'HTML'
+        # the device row: the key follows the tap (AGENTS.md §72)
+        rows = call_args[1]['reply_markup']['inline_keyboard']
+        assert [b['callback_data'] for b in rows[0]] == [
+            'platform:android', 'platform:ios', 'platform:windows']
     
     def test_notify_rejected(self, notifier, bot):
         """Test rejection notification"""

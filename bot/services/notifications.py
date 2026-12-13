@@ -1,7 +1,9 @@
 """Notification Service - User and admin notifications"""
 
+import html
 import asyncio
 import logging
+import threading
 from datetime import datetime
 from typing import Optional, Dict, Any
 
@@ -17,7 +19,7 @@ try:
 except ImportError:
     SCHEDULER_AVAILABLE = False
 
-from bot.config import Platform, MESSAGES
+from bot.config import MESSAGES
 from bot.utils.user_label import user_label
 
 logger = logging.getLogger(__name__)
@@ -80,35 +82,29 @@ class NotificationService:
         # Lives on bot.services['alert_manager'] for the callback
         # handler that processes the "✅ ACK" buttons.
         self._alert_manager = None
+        # One monthly renewal at a time: the cron run of the 1st and the
+        # catch-up at start (_monthly_renewal_job_sync,
+        # _catch_up_monthly_renewal_sync) both write every client.
+        self._renewal_lock = threading.Lock()
     
     # ========== User Notifications ==========
     
     def notify_welcome(self, chat_id: str, lang: str = 'ru') -> bool:
-        """Send welcome message to new user."""
-        text = MESSAGES[lang]['welcome']
-        btn_support = '💬 Поддержка' if lang == 'ru' else '💬 Support'
-        keyboard = {
-            'inline_keyboard': [
-                [{
-                    'text': '🎁 Запросить демо' if lang == 'ru' else '🎁 Request Demo',
-                    'callback_data': 'request_demo',
-                }],
-                [{'text': btn_support, 'callback_data': 'support'}],
-            ]
-        }
-        
+        """/start for a new user: the device row is the demo request
+        (``request_demo:<platform>``), then the mail login and support."""
+        from bot.utils.keyboards import welcome_keyboard
         try:
             self.bot.send_message(
                 chat_id=chat_id,
-                text=text,
-                reply_markup=keyboard,
+                text=MESSAGES.get(lang, MESSAGES['ru'])['welcome'],
+                reply_markup=welcome_keyboard(lang),
                 parse_mode='HTML'
             )
             return True
         except Exception as e:
             logger.error(f"Failed to send welcome: {e}")
             return False
-    
+
     def notify_pending(self, chat_id: str, lang: str = 'ru') -> bool:
         """Notify user their request is pending."""
         texts = {
@@ -125,42 +121,50 @@ class NotificationService:
             return False
     
     def notify_main_menu(self, chat_id: str, lang: str = 'ru', user=None) -> bool:
-        """Show main menu to active users. With ``user`` a paid user also
-        gets the "🇷🇺 RU-zone" button (bot/services/ru_exit.py)."""
-        texts = {
-            'ru': '👋 Главное меню NekoVPN\n\nВыберите действие:',
-            'en': '👋 NekoVPN Main Menu\n\nChoose an action:'
-        }
-        text = texts.get(lang, texts['ru'])
-        btn_stats = {'ru': '📊 Статистика', 'en': '📊 Statistics'}
-        btn_my_key = {'ru': '🔑 Мой ключ', 'en': '🔑 My Key'}
-        btn_support = {'ru': '💬 Поддержка', 'en': '💬 Support'}
-        btn_buy = {'ru': '💳 Купить подписку', 'en': '💳 Buy subscription'}
+        """The key holder's menu (AGENTS.md §72): the plan, its date and the
+        traffic in the text (bot/services/user_status.py), then «🔑 Мой
+        ключ · 💳 Купить» («Продлить» for a payer) and, for a payer, «🇷🇺
+        RU-зона». No «🆘 Не работает» and no «💬 Поддержка» (the owner,
+        2026-12-01): the failure report is the NekoVPN app's SOS button
+        (§41) and /sos; any message to the bot reaches support, and the
+        menu's last line says so."""
+        from bot.services import user_status
+        if user is None:
+            user = self.db.get_user(chat_id)
+        en = lang == 'en'
+        lines = ['👋 <b>NekoVPN</b>']
+        if user is not None:
+            traffic = user_status.read_traffic(
+                user_status.bot_xui(self.bot), getattr(user, 'email', None))
+            lines += user_status.menu_status_lines(user, traffic, lang)
+        lines += ['', "💬 A question? Just write here." if en else
+                  "💬 Вопрос — просто напиши сюда."]
+        payer = user is not None and user_status.is_payer(user)
+        buy = (('💳 Renew' if en else '💳 Продлить') if payer
+               else ('💳 Buy' if en else '💳 Купить'))
         keyboard = {
             'inline_keyboard': [
-                [{'text': btn_stats.get(lang, btn_stats['ru']), 'callback_data': 'stats'},
-                 {'text': btn_my_key.get(lang, btn_my_key['ru']), 'callback_data': 'my_key'}],
-                [{'text': btn_buy.get(lang, btn_buy['ru']), 'callback_data': 'buy_menu'}],
-                [{'text': btn_support.get(lang, btn_support['ru']), 'callback_data': 'support'}]
+                [{'text': '🔑 My key' if en else '🔑 Мой ключ', 'callback_data': 'my_key'},
+                 {'text': buy, 'callback_data': 'buy_menu'}],
             ]
         }
         if user is not None:
             from bot.services.ru_exit import ru_zone_button_row
             ru_row = ru_zone_button_row(self.db, user)
             if ru_row:
-                keyboard['inline_keyboard'].insert(1, ru_row)
-        
+                keyboard['inline_keyboard'].append(ru_row)
         try:
             self.bot.send_message(
                 chat_id=chat_id,
-                text=text,
-                reply_markup=keyboard
+                text='\n'.join(lines),
+                reply_markup=keyboard,
+                parse_mode='HTML',
             )
             return True
         except Exception as e:
             logger.error(f"Failed to send main menu: {e}")
             return False
-    
+
     def notify_approved_admin_migration(self, user, admin_id: str) -> bool:
         """Notify USERS topic about approved user (admin migration notification)."""
         if not self.config.FORUM_ENABLED:
@@ -187,60 +191,25 @@ class NotificationService:
             return False
     
     def notify_approved(self, chat_id: str, lang: str = 'ru') -> bool:
-        """Notify user their request was approved."""
+        """An approved user who has not named a device yet: the key comes
+        right after the tap (``platform:<p>``, PlatformSelectHandler)."""
+        from bot.utils.keyboards import platform_keyboard
         texts = {
-            'ru': '✅ Ваша заявка одобрена!\n\nВыберите платформу.\nЕсли что-то непонятно — напишите в поддержку.',
-            'en': '✅ Your request has been approved!\n\nSelect your platform.\nIf anything is unclear — message support.'
+            'ru': '✅ Ваша заявка одобрена!\n\nНа чём будешь пользоваться VPN? Ключ придёт сразу.',
+            'en': '✅ Your request has been approved!\n\nWhich device will you use the VPN on? '
+                  'The key comes right away.'
         }
-        text = texts.get(lang, texts['ru'])
-        btn_support = '💬 Поддержка' if lang == 'ru' else '💬 Support'
-        keyboard = {
-            'inline_keyboard': [
-                [{'text': '📱 Android', 'callback_data': 'platform:android'},
-                 {'text': '🍎 iOS', 'callback_data': 'platform:ios'}],
-                [{'text': '💻 Windows', 'callback_data': 'platform:windows'},
-                 {'text': '🐧 Linux', 'callback_data': 'platform:linux'}],
-                [{'text': btn_support, 'callback_data': 'support'}]
-            ]
-        }
-        
         try:
             self.bot.send_message(
                 chat_id=chat_id,
-                text=text,
-                reply_markup=keyboard
+                text=texts.get(lang, texts['ru']),
+                reply_markup=platform_keyboard(lang)
             )
             return True
         except Exception as e:
             logger.error(f"Failed to send approved: {e}")
             return False
-    
-    def notify_platform_selected(self, chat_id: str, platform: Platform, lang: str = 'ru') -> bool:
-        """Notify user about platform selection."""
-        platform_name = platform.name if hasattr(platform, 'name') else str(platform)
-        texts = {
-            'ru': f"📱 Платформа: {platform_name}\n\nНажмите кнопку ниже для получения ключа:",
-            'en': f"📱 Platform: {platform_name}\n\nTap the button below to get your key:"
-        }
-        text = texts.get(lang, texts['ru'])
-        keyboard = {
-            'inline_keyboard': [[{
-                'text': '🔑 Получить ключ',
-                'callback_data': 'generate_key'
-            }]]
-        }
-        
-        try:
-            self.bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                reply_markup=keyboard
-            )
-            return True
-        except Exception as e:
-            logger.error(f"Failed to send platform selected: {e}")
-            return False
-    
+
     # Labels are keyed by the short protocol name (stls/ws/hy2/reality),
     # not by cascade index, because the index meaning changes whenever
     # the operator reorders the cascade in the dashboard. The position
@@ -282,146 +251,6 @@ class NotificationService:
     # be retired in a later UI cleanup pass).
     TEXT_OVERRIDES_KEY = 'key_message_texts'
 
-    def notify_key_generated(
-        self, chat_id: str, key: str, lang: str = 'ru',
-        hy2_link: Optional[str] = None,
-        ws_link: Optional[str] = None,
-        stls_link: Optional[str] = None,
-    ) -> bool:
-        """Send primary VLESS+Reality link with a cascading-fallback button.
-
-        Only the primary link goes out here. ``hy2_link`` and ``ws_link``
-        are kept as parameters so the caller's API stays the same, but
-        they're used only to decide which alt-protocol button to attach.
-        TryAltProtocolHandler regenerates the next protocol on demand
-        when the user taps the button. Order: Reality → Hy2 → WS → support.
-        """
-        if lang == 'en':
-            text = (
-                f"🔑 <b>Your VPN key:</b>\n\n<code>{key}</code>\n\n"
-                f"Import into <a href=\"https://hiddify.com/\">Hiddify</a> "
-                f"and connect.\n\n"
-                f"If it doesn't connect — tap the button below to try a "
-                f"different protocol."
-            )
-            btn_hy2 = "❌ Doesn't connect? Try UDP backup →"
-            btn_ws = "❌ Doesn't connect? Try CDN backup →"
-            btn_stls = "❌ Doesn't connect? Try ShadowTLS →"
-        else:
-            text = (
-                f"🔑 <b>Ваш VPN ключ:</b>\n\n<code>{key}</code>\n\n"
-                f"Импортируйте в <a href=\"https://hiddify.com/\">Hiddify</a> "
-                f"и подключитесь.\n\n"
-                f"Если не подключается — нажмите кнопку ниже, "
-                f"попробуем другой способ обхода."
-            )
-            btn_hy2 = "❌ Не подключается? Резервный (UDP) →"
-            btn_ws = "❌ Не подключается? Резервный (CDN) →"
-            btn_stls = "❌ Не подключается? ShadowTLS →"
-
-        keyboard = None
-        if hy2_link:
-            keyboard = {'inline_keyboard': [[
-                {'text': btn_hy2, 'callback_data': 'try_alt:hy2'}
-            ]]}
-        elif ws_link:
-            keyboard = {'inline_keyboard': [[
-                {'text': btn_ws, 'callback_data': 'try_alt:ws'}
-            ]]}
-        elif stls_link:
-            keyboard = {'inline_keyboard': [[
-                {'text': btn_stls, 'callback_data': 'try_alt:stls'}
-            ]]}
-        try:
-            self.bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                parse_mode='HTML',
-                reply_markup=keyboard,
-            )
-            return True
-        except Exception as e:
-            logger.error(f"Failed to send key: {e}")
-            return False
-
-    def notify_alt_protocol(
-        self, chat_id: str, link: str, protocol: str,
-        next_protocol: Optional[str] = None, lang: str = 'ru',
-    ) -> bool:
-        """Send an alternative-protocol link with next-step button.
-
-        ``protocol`` is the label of the link being sent ('hy2' or 'ws');
-        ``next_protocol``, when set, attaches a "try the next one" button.
-        When None, the message ends with a hint to contact support.
-        """
-        if protocol == 'hy2':
-            head_ru = ("🛟 <b>Резервный способ #1 — Hysteria2 (UDP):</b>\n\n"
-                       "Этот вариант идёт через UDP — обычно проходит там, "
-                       "где TCP-VPN режут.")
-            head_en = ("🛟 <b>Backup #1 — Hysteria2 (UDP):</b>\n\n"
-                       "This one runs over UDP — usually slips through "
-                       "where TCP VPNs get throttled.")
-        elif protocol == 'ws':
-            head_ru = ("🌐 <b>Резервный способ #2 — через CDN (Cloudflare):</b>\n\n"
-                       "Трафик идёт через сервера Cloudflare. Самый медленный, "
-                       "но переживает почти любой DPI.")
-            head_en = ("🌐 <b>Backup #2 — via CDN (Cloudflare):</b>\n\n"
-                       "Traffic routes through Cloudflare. Slowest of the "
-                       "three but survives almost any DPI.")
-        else:  # 'stls'
-            head_ru = ("🛡 <b>Резервный способ #3 — ShadowTLS:</b>\n\n"
-                       "Трафик неотличим от обычного HTTPS к microsoft.com. "
-                       "Это последний рубеж — если этот не работает, "
-                       "блокировка идёт самим Microsoft (вряд ли).")
-            head_en = ("🛡 <b>Backup #3 — ShadowTLS:</b>\n\n"
-                       "Traffic is indistinguishable from regular HTTPS to "
-                       "microsoft.com. Last line of defense — if this fails, "
-                       "they'd have to block Microsoft itself.")
-
-        next_button_labels = {
-            'ws': ("❌ Still doesn't work? Try CDN →", "❌ Тоже не работает? CDN →"),
-            'stls': ("❌ Still doesn't work? Try ShadowTLS →", "❌ Тоже не работает? ShadowTLS →"),
-        }
-
-        if lang == 'en':
-            text = f"{head_en}\n\n<code>{link}</code>\n\n"
-            if next_protocol:
-                text += "Import into Hiddify, replace the previous key, and reconnect."
-                btn_text = next_button_labels.get(next_protocol, ("❌ Still doesn't work? Next →",))[0]
-            else:
-                text += (
-                    "Import into Hiddify, replace the previous key, and reconnect.\n\n"
-                    "If even this one fails — tap below to reach support."
-                )
-                btn_text = "💬 Contact support"
-        else:
-            text = f"{head_ru}\n\n<code>{link}</code>\n\n"
-            if next_protocol:
-                text += "Импортируйте в Hiddify вместо предыдущего и подключитесь."
-                btn_text = next_button_labels.get(next_protocol, ("", "❌ Тоже не работает? Следующий →"))[1]
-            else:
-                text += (
-                    "Импортируйте в Hiddify вместо предыдущего и подключитесь.\n\n"
-                    "Если и этот не работает — нажмите кнопку, чтобы написать в поддержку."
-                )
-                btn_text = "💬 Написать в поддержку"
-
-        cb = f"try_alt:{next_protocol}" if next_protocol else 'support'
-        keyboard = {'inline_keyboard': [[
-            {'text': btn_text, 'callback_data': cb}
-        ]]}
-        try:
-            self.bot.send_message(
-                chat_id=chat_id,
-                text=text,
-                parse_mode='HTML',
-                reply_markup=keyboard,
-            )
-            return True
-        except Exception as e:
-            logger.error(f"Failed to send alt-protocol link: {e}")
-            return False
-    
     def notify_rejected(self, chat_id: str, reason: str = None, lang: str = 'ru') -> bool:
         """Notify user their request was rejected."""
         reason_text = reason if reason else 'Not specified'
@@ -517,6 +346,36 @@ class NotificationService:
             logger.error(f"Failed to notify admin: {e}")
             return None
     
+    def notify_email_link(self, user, email: str, result) -> Optional[int]:
+        """Tell the admin that a confirmed address merged a mail account
+        into Telegram, or needs a hand (bot/services/email_link.py)."""
+        who = f"{user_label(user)}\nID: <code>{user.chat_id}</code>"
+        source = f"<code>{html.escape(str(result.source or ''))}</code>"
+        if result.outcome == 'merged':
+            day = str(result.paid_until or '')
+            until = f"\nОплачено до: {day[8:10]}.{day[5:7]}.{day[0:4]}" if len(day) >= 10 else ''
+            text = (f"🔗 <b>Почта и Telegram объединены</b>\n\n{who}\n"
+                    f"Почта: {html.escape(email)}\nБыло: {source}{until}")
+        else:
+            text = (f"⚠️ <b>Свяжите вручную</b>\n\n{who}\nподтвердил почту "
+                    f"{html.escape(email)}, на которой уже есть подписка: {source}. "
+                    "Сам бот не объединяет, когда ключи есть у обоих.")
+        try:
+            if self.config.FORUM_ENABLED:
+                result_msg = self.bot.send_message_to_topic(
+                    chat_id=self.config.FORUM_GROUP_ID,
+                    text=text,
+                    message_thread_id=self.config.TOPIC_REQUESTS,
+                    parse_mode='HTML',
+                )
+            else:
+                result_msg = self.bot.send_message(
+                    chat_id=self.config.SUPER_ADMIN_ID, text=text, parse_mode='HTML')
+            return result_msg.get('message_id') if result_msg else None
+        except Exception as e:
+            logger.error(f"notify_email_link failed: {e}")
+            return None
+
     def notify_auto_approved(self, user) -> Optional[int]:
         """Lightweight admin notification for an auto-approved user.
 
@@ -613,7 +472,7 @@ class NotificationService:
                 }
                 self.bot.send_message_to_topic(
                     chat_id=self.config.FORUM_GROUP_ID,
-                    text=f"🆘 <b>Support Request</b>\nUser: {username}\nID: <code>{user.chat_id}</code>\n\n{issue_text}",
+                    text=f"🆘 <b>Support Request</b>\nUser: {username}\nID: <code>{user.chat_id}</code>\n\n{html.escape(issue_text or '')}",
                     message_thread_id=topic_id,
                     parse_mode='HTML',
                     reply_markup=ticket_kb,
@@ -622,7 +481,7 @@ class NotificationService:
             else:
                 result = self.bot.send_message(
                     chat_id=self.config.SUPER_ADMIN_ID,
-                    text=f"🆘 <b>Support Request</b>\nUser: {username}\nID: <code>{user.chat_id}</code>\n\n{issue_text}",
+                    text=f"🆘 <b>Support Request</b>\nUser: {username}\nID: <code>{user.chat_id}</code>\n\n{html.escape(issue_text or '')}",
                     parse_mode='HTML'
                 )
                 return result['message_id']
@@ -834,15 +693,214 @@ class NotificationService:
         except Exception as e:
             logger.exception(f"support-state repair failed: {e}")
 
-    def _reset_demo_quota_sync(self):
+    # The monthly renewal, 00:00 UTC on the 1st (_reset_demo_quota_sync).
+    # A demo client's new expiry is monthly_renewal.demo_key_expiry: the
+    # 8th of the next month (30 days ran out on the 31st of a long month,
+    # a day before the next renewal).
+    # The cron run still starts this late (a busy scheduler, a slow
+    # start). APScheduler's default grace, 1 s, drops the month's run.
+    RENEWAL_MISFIRE_GRACE_S = 3600
+    # A renewal missed while the bot was down runs this long after the
+    # start (_plan_monthly_catch_up), once the start is over.
+    CATCH_UP_DELAY_S = 120
+    # Seconds from a pass's last write to its re-read: the panel turns
+    # clients off from its traffic job, every ~10 s.
+    RENEW_SETTLE_S = 20
+    RENEW_RECHECKS = 2
+    # app_settings: the month whose renewal went through. Quota alerts
+    # wait for it in the first hours of a month (_quota_counters_current).
+    QUOTA_RESET_KEY = 'quota_reset_month'
+    QUOTA_ALERT_HOLD_H = 6
+
+    def _recheck_renewed_sync(self, xui, expected: dict, redo) -> dict:
+        """Re-read the clients a monthly pass renewed; renew again the
+        ones the panel does not show renewed. Returns {email: reason}
+        for those still wrong after the last re-read.
+
+        ``expected``: {email: what the renewal wrote}, as
+        ``XUIService.renewal_problems_sync`` takes it; ``redo(email)``
+        renews one client again. A panel that cannot be read holds
+        nobody back (as before this check) on the first read, and keeps
+        the last answer after it.
+        """
+        import time as _time
+        from bot.utils.log_redaction import redact_email
+
+        if not expected or not getattr(xui, 'api', None):
+            return {}
+        wrong = {}
+        for attempt in range(self.RENEW_RECHECKS + 1):
+            _time.sleep(self.RENEW_SETTLE_S)
+            ask = expected if attempt == 0 else {e: expected[e] for e in wrong}
+            problems = xui.renewal_problems_sync(ask)
+            if problems is None:
+                logger.warning("monthly renew: panel unreadable, renewed "
+                               "clients not re-checked")
+                break
+            wrong = problems
+            if not wrong or attempt == self.RENEW_RECHECKS:
+                break
+            for email, why in wrong.items():
+                logger.warning(f"monthly renew: {redact_email(email)}: "
+                               f"{why}; renewing again")
+                try:
+                    redo(email)
+                except Exception as e:
+                    logger.warning(f"monthly renew: redo of "
+                                   f"{redact_email(email)} failed: {e}")
+        if wrong:
+            logger.error(f"monthly renew: {len(wrong)} clients still wrong "
+                         f"after {self.RENEW_RECHECKS} renewals again")
+        return wrong
+
+    def _report_renewal_problems(self, kind: str, problems: dict,
+                                 chat_ids: dict) -> None:
+        """One message to the admins about the clients a monthly pass
+        left unrenewed: {email: reason}, chat_ids {email: chat_id}."""
+        if not problems:
+            return
+        lines = [f"• <code>{chat_ids.get(email, '?')}</code>: {why}"
+                 for email, why in sorted(problems.items())]
+        self._tell_admins(
+            f"⚠️ <b>Месячное продление ({kind})</b>: панель не показывает "
+            f"продлёнными {len(problems)} польз. Уведомление «трафик "
+            f"обновлён» им не ушло, доступ мог не вернуться.\n"
+            + "\n".join(lines))
+
+    def _tell_admins(self, text: str) -> None:
+        """Post to TOPIC_AI in the forum; the super-admin's PM only when
+        the forum is not configured or the post failed."""
+        topic = getattr(self.config, 'TOPIC_AI', 0) or 0
+        group = getattr(self.config, 'FORUM_GROUP_ID', None)
+        if topic and group:
+            try:
+                if self.bot.send_message(chat_id=group, text=text,
+                                         parse_mode='HTML',
+                                         message_thread_id=topic) is not None:
+                    return
+            except Exception as e:
+                logger.warning(f"admin notice to the forum failed: {e}")
+        admin = getattr(self.config, 'SUPER_ADMIN_ID', None)
+        if admin:
+            try:
+                self.bot.send_message(chat_id=admin, text=text,
+                                      parse_mode='HTML')
+            except Exception as e:
+                logger.warning(f"admin notice by PM failed: {e}")
+
+    def _record_quota_reset(self, month: str) -> None:
+        try:
+            self.db.set_setting(self.QUOTA_RESET_KEY, month)
+        except Exception as e:
+            logger.warning(f"quota reset: month not recorded: {e}")
+
+    def _quota_counters_current(self, now) -> bool:
+        """Are the panel's counters this month's? Past the first
+        QUOTA_ALERT_HOLD_H hours of a month they are taken to be, as
+        before; inside them, only once this month's renewal went through.
+        On 2026-12-01 at 00:02 the alerts read November's counters while
+        the renewal ran and told three users their December traffic was
+        spent."""
+        if now.day > 1 or now.hour >= self.QUOTA_ALERT_HOLD_H:
+            return True
+        try:
+            done = self.db.get_setting(self.QUOTA_RESET_KEY)
+        except Exception:
+            done = None
+        return done == now.strftime('%Y-%m')
+
+    def _monthly_renewal_job_sync(self):
+        """The cron job of the 1st (``demo_quota_reset``): the renewal,
+        never at the same time as a catch-up run."""
+        with self._renewal_lock:
+            self._reset_demo_quota_sync()
+
+    def _plan_monthly_catch_up(self, now=None) -> bool:
+        """At start: when this month's renewal did not go through and no
+        catch-up was tried this month, run it once, CATCH_UP_DELAY_S from
+        now. The scheduler keeps its jobs in memory: a bot that was down
+        at 00:00 UTC on the 1st skipped the month, and its demo keys ran
+        out on the 8th (§74). True when a run was scheduled."""
+        from datetime import timedelta
+        from bot.services import monthly_renewal as mr
+
+        now = mr.as_utc(now or mr.utc_now())
+        month = mr.month_key(now)
+        try:
+            done = self.db.get_setting(self.QUOTA_RESET_KEY)
+            tried = self.db.get_setting(mr.CATCH_UP_KEY)
+            if done is None and tried is None:
+                # The record starts here, after this month's renewal.
+                self.db.set_setting(mr.CATCH_UP_KEY, month)
+                return False
+            if not mr.catch_up_due(now, done, tried):
+                return False
+            self.scheduler.add_job(
+                self._catch_up_monthly_renewal_sync,
+                'date',
+                run_date=now + timedelta(seconds=self.CATCH_UP_DELAY_S),
+                id='demo_quota_reset_catch_up',
+                replace_existing=True,
+                misfire_grace_time=self.RENEWAL_MISFIRE_GRACE_S,
+            )
+        except Exception as e:
+            logger.warning(f"monthly renewal: catch-up not planned: {e}")
+            return False
+        logger.warning(
+            f"monthly renewal: {month} did not go through (last: "
+            f"{done or 'none'}); running it in {self.CATCH_UP_DELAY_S} s")
+        return True
+
+    def _catch_up_monthly_renewal_sync(self, now=None) -> bool:
+        """The run ``_plan_monthly_catch_up`` scheduled. It waits for a
+        renewal under way and asks again: the cron run of the 1st may
+        just have gone through. True when this month's renewal went
+        through."""
+        from bot.services import monthly_renewal as mr
+
+        with self._renewal_lock:
+            now = mr.as_utc(now or mr.utc_now())
+            month = mr.month_key(now)
+            done = self.db.get_setting(self.QUOTA_RESET_KEY)
+            if not mr.catch_up_due(now, done,
+                                   self.db.get_setting(mr.CATCH_UP_KEY)):
+                return False
+            # Recorded before the run: one a month, whatever happens in it.
+            if not self.db.set_setting(mr.CATCH_UP_KEY, month):
+                logger.error("monthly renewal: catch-up not recorded; "
+                             "not run")
+                return False
+            self._tell_admins(
+                f"⏰ <b>Месячное продление за {month}</b> не прошло "
+                f"1-го в 00:00 UTC (последнее прошедшее: "
+                f"{done or 'нет записи'}): бот не работал или панель "
+                f"никого не продлила. Запускаю его один раз сейчас.")
+            try:
+                self._reset_demo_quota_sync(now)
+            except Exception as e:
+                logger.exception(f"monthly renewal: catch-up failed: {e}")
+            went = self.db.get_setting(self.QUOTA_RESET_KEY) == month
+            if went:
+                self._tell_admins(
+                    f"✅ <b>Пропущенное продление за {month}</b> прошло.")
+            else:
+                self._tell_admins(
+                    f"⚠️ <b>Пропущенное продление за {month}</b> не прошло "
+                    f"(журнал бота: «demo quota reset»). Само оно в этом "
+                    f"месяце больше не запустится; как повторить — §74.")
+            return went
+
+    def _reset_demo_quota_sync(self, now=None):
         """Monthly: reset traffic counters for demo AND paid users.
 
         Freemium model: demo users get a monthly allowance forever —
         DEMO_TRAFFIC_GB if the NekoVPN app fetched their profile within
         the last week, DEMO_OTHER_TRAFFIC_GB otherwise (demo_tiers). Per
-        user the panel client gets that quota, is re-enabled, its expiry
-        is pushed 30 days forward (so 3x-ui does not purge it as
-        "expired") and its traffic is zeroed; users.quota_gb follows.
+        user the panel client gets its traffic zeroed, then that quota,
+        re-enabled, its expiry set past the next renewal (so 3x-ui does
+        not turn it off or purge it as "expired"): 00:00 UTC on the 8th
+        of next month, ``monthly_renewal.demo_key_expiry``. users.quota_gb
+        follows.
 
         Paid users get their counters zeroed too (quota is "N GB per
         month") — but their quota amount and paid-until date stay
@@ -851,11 +909,16 @@ class NotificationService:
         Primary path is the panel HTTP API (on entry the bot has no
         writable x-ui.db); the old direct-DB writes are kept as a
         fallback for deployments with a local panel database. Users are
-        notified only after their refresh actually succeeded.
+        notified only after their refresh actually succeeded, and in API
+        mode once a re-read of the panel shows it (``_recheck_renewed_sync``).
+
+        ``now``: the run's time (UTC), the real clock by default. The
+        cron job and the catch-up call this under ``_renewal_lock``.
         """
         import sqlite3
         import time as _time
-        from datetime import datetime, timedelta
+        from datetime import datetime
+        from bot.services import monthly_renewal
         from bot.services.xui_service import XUIService
 
         bot_db_path = getattr(self.config, 'DB_PATH', None)
@@ -864,6 +927,8 @@ class NotificationService:
             return
 
         xui = XUIService(self.config)
+        now = monthly_renewal.as_utc(now or monthly_renewal.utc_now())
+        month = monthly_renewal.month_key(now)
 
         # Paid pass first — it must run even when there are no demo
         # users (the demo pass below early-returns in that case).
@@ -876,7 +941,7 @@ class NotificationService:
         from bot.services import demo_tiers
         from bot.services.billing import demo_limit_ip
 
-        new_expiry_ms = int((datetime.utcnow() + timedelta(days=30)).timestamp() * 1000)
+        new_expiry_ms = monthly_renewal.demo_key_expiry_ms(now)
 
         try:
             conn = sqlite3.connect(bot_db_path)
@@ -892,6 +957,7 @@ class NotificationService:
 
         if not demo_users:
             logger.info("demo quota reset: no demo users found")
+            self._record_quota_reset(month)
             return
 
         # Keys the NekoVPN app fetched lately get the app allowance. If
@@ -911,6 +977,7 @@ class NotificationService:
             return demo_tiers.demo_traffic_gb(self.config, str(chat_id) in in_app)
 
         renewed = []   # [(chat_id, email, gb)] that actually got refreshed
+        failed = {}    # {email: reason} the panel did not take
         if xui.api:
             for u in demo_users:
                 gb = allowance_gb(u['chat_id'])
@@ -953,10 +1020,22 @@ class NotificationService:
                         f"demo quota reset: renew AND re-provision failed "
                         f"for {u['email']}"
                     )
+                    failed[u['email']] = 'renewal refused'
             logger.info(
                 f"demo quota reset: renewed {len(renewed)}/{len(demo_users)} "
                 f"demo clients via panel API"
             )
+            wrote = {email: {'total': gb * 1024 ** 3, 'expiry': new_expiry_ms}
+                     for _, email, gb in renewed}
+            still_wrong = self._recheck_renewed_sync(
+                xui, wrote,
+                lambda email: xui.renew_client_sync(
+                    email, new_expiry_ms, total_bytes=wrote[email]['total']),
+            )
+            renewed = [r for r in renewed if r[1] not in still_wrong]
+            self._report_renewal_problems(
+                'демо', {**failed, **still_wrong},
+                {u['email']: u['chat_id'] for u in demo_users})
         else:
             emails = [u['email'] for u in demo_users]
             if not self._reset_demo_quota_db_fallback(emails, new_expiry_ms):
@@ -1014,6 +1093,7 @@ class NotificationService:
             except Exception as e:
                 logger.warning(f"demo quota reset: notify {email} failed: {e}")
             _time.sleep(0.1)   # stay clear of Telegram's send rate limit
+        self._record_quota_reset(month)
 
     def _reset_paid_quota_sync(self, xui, bot_db_path: str) -> None:
         """Monthly counter reset for paid users.
@@ -1044,8 +1124,15 @@ class NotificationService:
         if not paid_users:
             return
 
+        def renew(email) -> bool:
+            # Counters first, the write last: the order of
+            # XUIService._renew_client_async, for the same reason.
+            return bool(xui.reset_client_traffic_sync(email)
+                        and xui.sync_client_settings_sync(email, {'enable': True}))
+
         now = datetime.utcnow()
         renewed = []
+        failed = {}
         for u in paid_users:
             expiry = u['subscription_expiry']
             if expiry:
@@ -1055,10 +1142,7 @@ class NotificationService:
                 except ValueError:
                     pass
             try:
-                ok = (
-                    xui.sync_client_settings_sync(u['email'], {'enable': True})
-                    and xui.reset_client_traffic_sync(u['email'])
-                )
+                ok = renew(u['email'])
             except Exception as e:
                 logger.warning(f"paid quota reset: {u['email']}: {e}")
                 ok = False
@@ -1066,10 +1150,17 @@ class NotificationService:
                 renewed.append((u['chat_id'], u['email']))
             else:
                 logger.warning(f"paid quota reset: renew failed for {u['email']}")
+                failed[u['email']] = 'renewal refused'
 
         logger.info(
             f"paid quota reset: {len(renewed)}/{len(paid_users)} paid clients reset"
         )
+        still_wrong = self._recheck_renewed_sync(
+            xui, {email: {} for _, email in renewed}, renew)
+        renewed = [r for r in renewed if r[1] not in still_wrong]
+        self._report_renewal_problems(
+            'платные', {**failed, **still_wrong},
+            {u['email']: u['chat_id'] for u in paid_users})
         if not renewed:
             return
 
@@ -1340,13 +1431,18 @@ class NotificationService:
         self._send_quota_threshold_alerts(traffic, users_by_email)
 
     def _send_quota_threshold_alerts(self, traffic: dict,
-                                     users_by_email: dict) -> None:
+                                     users_by_email: dict, now=None) -> None:
         """Warn each active user once per month at 80% and at 100%."""
         from datetime import datetime
         from bot.services import demo_tiers
 
+        now = now or datetime.utcnow()
+        if not self._quota_counters_current(now):
+            logger.info("quota alerts wait: this month's renewal has not "
+                        "gone through, the counters may be last month's")
+            return
         gb = 1024 ** 3
-        month = datetime.utcnow().strftime('%Y-%m')
+        month = now.strftime('%Y-%m')
         for email, t in traffic.items():
             entry = users_by_email.get(email)
             if not entry:
@@ -1479,23 +1575,23 @@ class NotificationService:
         # Texts
         'reminder_text_new_ru': (
             "👋 Привет! Кажется, ты не завершил оформление демо-доступа.\n\n"
-            "Нажми «🚀 Запросить демо» ниже, чтобы продолжить.\n"
-            "Если что-то непонятно — напиши в поддержку, поможем."
+            "Выбери ниже, на чём будешь пользоваться VPN, — это и есть заявка.\n"
+            "Если что-то непонятно — просто напиши сюда, поможем."
         ),
         'reminder_text_new_en': (
             "👋 Hi! Looks like you didn't finish requesting your demo.\n\n"
-            "Tap «🚀 Request demo» below to continue.\n"
-            "If anything is unclear — message support, we'll help."
+            "Pick your device below: that is the request.\n"
+            "If anything is unclear — just write here, we'll help."
         ),
         'reminder_text_platform_ru': (
             "👋 Привет! Ты ещё не выбрал платформу для своего VPN ключа.\n\n"
             "Выбери ниже — ключ создаётся автоматически.\n"
-            "Если что-то непонятно — напиши в поддержку."
+            "Если что-то непонятно — просто напиши сюда."
         ),
         'reminder_text_platform_en': (
             "👋 Hi! You haven't picked a platform for your VPN key yet.\n\n"
             "Choose below — the key is generated automatically.\n"
-            "If anything is unclear — message support."
+            "If anything is unclear — just write here."
         ),
     }
 
@@ -1628,32 +1724,24 @@ class NotificationService:
         return self.get_reminder_setting(f"{key_prefix}_{lang}")
 
     def _send_reminder_new(self, chat_id: str, lang: str) -> bool:
+        """The welcome's own keyboard: the device row is the demo request."""
+        from bot.utils.keyboards import welcome_keyboard
         text = self._reminder_text('reminder_text_new', lang)
-        btn_demo = {'ru': '🚀 Запросить демо', 'en': '🚀 Request demo'}
-        btn_support = {'ru': '💬 Поддержка', 'en': '💬 Support'}
-        kb = {'inline_keyboard': [
-            [{'text': btn_demo.get(lang, btn_demo['ru']), 'callback_data': 'request_demo'}],
-            [{'text': btn_support.get(lang, btn_support['ru']), 'callback_data': 'support'}],
-        ]}
         try:
-            self.bot.send_message(chat_id=chat_id, text=text, reply_markup=kb)
+            self.bot.send_message(chat_id=chat_id, text=text,
+                                  reply_markup=welcome_keyboard(lang))
             return True
         except Exception as e:
             logger.warning(f"reminder_new send failed for {chat_id}: {e}")
             return False
 
     def _send_reminder_platform(self, chat_id: str, lang: str) -> bool:
+        """The approval's device row: the key comes right after the tap."""
+        from bot.utils.keyboards import platform_keyboard
         text = self._reminder_text('reminder_text_platform', lang)
-        btn_support = {'ru': '💬 Поддержка', 'en': '💬 Support'}
-        kb = {'inline_keyboard': [
-            [{'text': '📱 Android', 'callback_data': 'platform:android'},
-             {'text': '🍎 iOS',     'callback_data': 'platform:ios'}],
-            [{'text': '💻 Windows', 'callback_data': 'platform:windows'},
-             {'text': '🐧 Linux',   'callback_data': 'platform:linux'}],
-            [{'text': btn_support.get(lang, btn_support['ru']), 'callback_data': 'support'}],
-        ]}
         try:
-            self.bot.send_message(chat_id=chat_id, text=text, reply_markup=kb)
+            self.bot.send_message(chat_id=chat_id, text=text,
+                                  reply_markup=platform_keyboard(lang))
             return True
         except Exception as e:
             logger.warning(f"reminder_platform send failed for {chat_id}: {e}")
@@ -1820,11 +1908,14 @@ class NotificationService:
         )
         # Monthly on the 1st at 00:00 UTC: reset demo traffic counters
         # and extend expiry so demo users keep their monthly allowance.
+        # UTC by name, not by the container's clock: the renewal's month
+        # and the demo expiry are UTC (monthly_renewal).
         self.scheduler.add_job(
-            self._reset_demo_quota_sync,
-            CronTrigger(day=1, hour=0, minute=0),
+            self._monthly_renewal_job_sync,
+            CronTrigger(day=1, hour=0, minute=0, timezone='UTC'),
             id='demo_quota_reset',
             replace_existing=True,
+            misfire_grace_time=self.RENEWAL_MISFIRE_GRACE_S,
         )
         # Hourly: re-surface stuck pending_demo requests in the
         # requests topic. The per-request notify is one-shot — when it
@@ -2018,7 +2109,38 @@ class NotificationService:
             id='health_check',
             replace_existing=True,
         )
+        # Hourly: the DE reserve's panel keeps only the clients of the users
+        # it is for (FallbackNodeService.sweep): a lapsed payer or a demo
+        # user whose app stopped fetching the profile, and a demo user whose
+        # ticket closed, are never seen by /sub's own drop.
+        self.scheduler.add_job(
+            self._sweep_fallback_node_sync,
+            IntervalTrigger(hours=1),
+            id='fallback_sweep',
+            replace_existing=True,
+        )
         self.scheduler.start()
+        # The month's renewal, if the bot was down at 00:00 UTC on the 1st.
+        self._plan_monthly_catch_up()
+
+    def _sweep_fallback_node_sync(self):
+        """Hourly: clients of the users the DE reserve is no longer for come
+        off its panel (``FallbackNodeService.sweep``; AGENTS.md §75). Each
+        one taken off gets an audit row (auto / de_sweep, with the reason).
+        The sweep itself logs how every run ended. Never raises."""
+        try:
+            from bot.services.fallback_node import FallbackNodeService
+            report = FallbackNodeService(self.config).sweep(self.db)
+        except Exception as e:
+            logger.exception(f"fallback sweep failed: {e}")
+            return
+        if not report:
+            return
+        for chat_id, reason in report['removed']:
+            try:
+                self.db.log_admin_action('auto', 'de_sweep', str(chat_id), reason)
+            except Exception:
+                pass
 
     def _snapshot_traffic_sync(self):
         """Snapshot current x-ui traffic counters into traffic_history.

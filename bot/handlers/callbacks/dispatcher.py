@@ -17,12 +17,12 @@ from bot.handlers.callbacks.user import (
     RuZoneHandler,
     GetKeyHandler,
     MyKeyAnswerHandler,
-    TryAltProtocolHandler,
     SupportRequestHandler,
     EmailPromptHandler,
     EmailKeyHandler,
+    EmailLoginHandler,
+    EmailCodeFlowHandler,
     StatsRequestHandler,
-    FullVersionHandler,
     LanguageSetHandler,
 )
 from bot.handlers.callbacks.admin import (
@@ -76,26 +76,25 @@ class CallbackDispatcher:
         self.handlers.append(DemoRequestHandler(self.bot, self.db, self.config))
         self.handlers.append(GetKeyHandler(self.bot, self.db, self.config))
         self.handlers.append(PlatformSelectHandler(self.bot, self.db, self.config))
-        # Platform re-selection from the key card (device switch) — must
-        # precede SupportRequestHandler so 'setplat:' isn't swallowed.
+        # «📱 Другое устройство» on the key card (device switch) — must
+        # precede SupportRequestHandler so 'setplat' isn't swallowed.
         self.handlers.append(SetPlatformHandler(self.bot, self.db, self.config))
         # "🇷🇺 RU-зона" (paid users, bot/services/ru_exit.py).
         self.handlers.append(RuZoneHandler(self.bot, self.db, self.config))
-        # /mykey Y/N answer (current UX).  The old cascading-fallback
-        # button (TryAltProtocolHandler) stays registered for backward
-        # compatibility with key messages already sitting in users'
-        # chat history — old buttons keep working until those messages
-        # roll off-screen.  Both must precede SupportRequestHandler so
-        # their prefixes aren't swallowed by the support pattern.
+        # «🆘 Не работает» and its picker; must precede SupportRequestHandler
+        # so its prefixes aren't swallowed by the support pattern. Buttons of
+        # retired screens (try_alt:*, «💎 Полная версия») have no handler any
+        # more: CallbackHandler answers them with the menu (AGENTS.md §72).
         self.handlers.append(MyKeyAnswerHandler(self.bot, self.db, self.config))
-        # «📝 Другой сайт» from the 🆘 picker (IMPROVEMENT_PLAN E2).
+        # «🌐 Не открывается сайт» from the 🆘 picker (IMPROVEMENT_PLAN E2).
         self.handlers.append(ReportSiteHandler(self.bot, self.db, self.config))
-        self.handlers.append(TryAltProtocolHandler(self.bot, self.db, self.config))
         self.handlers.append(SupportRequestHandler(self.bot, self.db, self.config))
         self.handlers.append(EmailPromptHandler(self.bot, self.db, self.config))
         self.handlers.append(EmailKeyHandler(self.bot, self.db, self.config))
+        # A code mailed to the address links mail and Telegram (email_link).
+        self.handlers.append(EmailLoginHandler(self.bot, self.db, self.config))
+        self.handlers.append(EmailCodeFlowHandler(self.bot, self.db, self.config))
         self.handlers.append(StatsRequestHandler(self.bot, self.db, self.config))
-        self.handlers.append(FullVersionHandler(self.bot, self.db, self.config))
         self.handlers.append(LanguageSetHandler(self.bot, self.db, self.config))
         # Buttons under the /sos answer (offline kit, share-VPN text).
         self.handlers.append(SosCallbackHandler(self.bot, self.db, self.config))

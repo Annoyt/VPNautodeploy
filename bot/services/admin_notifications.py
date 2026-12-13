@@ -52,6 +52,16 @@ def build_rejected_user_keyboard(user: User) -> dict:
     }
 
 
+def reject_reason(user: User) -> str:
+    """What a rejected user reads after «Причина:» («Reason:» in English),
+    in the user's language: no @username is the usual ground for turning a
+    request down by hand. The «❌ Reject» button, /reject and the
+    dashboard's reject all send it."""
+    if (getattr(user, 'lang', None) or 'ru') == 'en':
+        return "No Telegram username" if not user.username else "Request declined"
+    return "Отсутствует username в Telegram" if not user.username else "Заявка отклонена"
+
+
 def format_new_request_text(user: User) -> str:
     """Format new request notification text."""
     username_display = user_label(user, fallback="No username")

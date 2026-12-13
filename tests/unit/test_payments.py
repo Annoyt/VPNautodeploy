@@ -217,6 +217,20 @@ def payment_handler(mock_bot, mock_db, mock_config):
     return PaymentHandler(mock_bot, mock_db, mock_config)
 
 
+@pytest.fixture(autouse=True)
+def every_charge_is_new(monkeypatch):
+    """The charge ledger needs a real database; here every charge is seen
+    for the first time. Its own tests run on real sqlite
+    (tests/integration/test_stars_charge_once.py)."""
+    from bot.services import stars_payments
+
+    def begin(db, charge_id, chat_id, months, stars, paid_until):
+        return stars_payments.Charge(stars_payments.NEW, paid_until)
+
+    monkeypatch.setattr(stars_payments, 'begin', begin)
+    monkeypatch.setattr(stars_payments, 'finish', lambda db, charge_id: True)
+
+
 @pytest.fixture
 def sample_user():
     """Create sample user for testing."""
@@ -753,11 +767,8 @@ class TestOnSuccessfulPayment:
         sample_user.subscription_expiry = None
         payment_handler.db.get_user.return_value = sample_user
 
-        now = datetime.utcnow()
-        with patch("bot.handlers.payments.datetime") as mock_dt:
-            mock_dt.utcnow.return_value = now
-            mock_dt.fromisoformat.side_effect = lambda x: datetime.fromisoformat(x)
-
+        now = datetime(2026, 12, 1, 12, 0, 0)
+        with patch("bot.services.billing._utcnow", return_value=now):
             msg = {
                 "chat": {"id": "987654321"},
                 "successful_payment": {
@@ -772,10 +783,9 @@ class TestOnSuccessfulPayment:
         # Check user was updated
         saved_user = payment_handler.db.save_user.call_args[0][0]
         assert saved_user.subscription_expiry is not None
-        # Should be ~90 days from now
+        # 90 days from now, by the shared rule's clock (naive UTC)
         new_expiry = datetime.fromisoformat(saved_user.subscription_expiry)
-        expected = now + timedelta(days=90)
-        assert abs((new_expiry - expected).days) <= 1
+        assert new_expiry == now + timedelta(days=90)
 
     def test_stacks_from_current_expiry(self, payment_handler, sample_user):
         """Test extension stacks from current expiry, not now."""

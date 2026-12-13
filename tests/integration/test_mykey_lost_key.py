@@ -24,6 +24,7 @@ from bot.core.database import Database
 from bot.handlers.callbacks.user import GetKeyHandler
 from bot.models.user import User
 from bot.services.billing import grant_paid_access
+from bot.services.monthly_renewal import demo_grant_expiry_ms
 
 from .relational_panel import Panel, now_ms
 
@@ -236,12 +237,15 @@ class TestDemo:
         panel = Panel()
         panel.has('user_31@x', used=4 * GB, expiry=now_ms() - 40 * DAY_MS,
                   enable=False, attached=False)
-        before = now_ms()
+        before = datetime.now(timezone.utc)
         _, card = press(db, panel, '31')
+        after = datetime.now(timezone.utc)
         row = panel.rows['user_31@x']
         assert card and panel.works('user_31@x')
         assert row['total'] == 10 * GB and row['limit'] == 2   # DEMO_LIMIT_IP
-        assert before + 30 * DAY_MS <= row['expiry'] <= now_ms() + 30 * DAY_MS
+        # What a new key gets: DEMO_DAYS, and past the next renewal (§74).
+        assert (demo_grant_expiry_ms(30, before) <= row['expiry']
+                <= demo_grant_expiry_ms(30, after))
         assert row['used'] == 4 * GB             # the month's use still counts
 
     def test_a_key_on_the_other_allowance_keeps_it(self, db):

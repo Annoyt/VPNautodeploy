@@ -73,14 +73,15 @@ class TestKeyHolder:
         ]]}
 
     def test_the_url_is_the_key_cards(self, tmp_path):
-        # the same link the key card's and /sub's button opens
+        # the link the key card's «📲 Подключить» opens on Android (§72)
         db = Database(str(tmp_path / 'bot.db'))
         seed(db)
         user = db._users.get_by_id(CID)
         [sent] = start(db, make_config(), '/start app')
         [button] = sent['reply_markup']['inline_keyboard'][0]
-        assert button == neko_client.open_button_row(db, make_config(), user)[0]
         assert button['url'] == neko_client.open_page_url(make_config(), user)
+        if (user.platform or '') == 'android':
+            assert button['url'] == neko_client.connect_button_row(make_config(), user)[0]['url']
 
     def test_in_english(self, tmp_path):
         db = Database(str(tmp_path / 'bot.db'))
@@ -122,10 +123,10 @@ class TestEveryoneElse:
 
     def test_a_new_user_gets_the_welcome(self, tmp_path):
         got = _same_as_plain_start(tmp_path, '/start app')
-        # the welcome with «Запросить демо»: the path of a new user
+        # the welcome: its device row is the demo request (§72)
         buttons = [b['callback_data'] for row in got[0]['reply_markup']['inline_keyboard']
                    for b in row]
-        assert 'request_demo' in buttons
+        assert 'request_demo:android' in buttons and 'request_demo:ios' in buttons
 
     @pytest.mark.parametrize('status,uuid', [
         ('new', None), ('pending_demo', None), ('rejected', None),

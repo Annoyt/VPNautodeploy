@@ -19,7 +19,9 @@ Flow
    ``ok=True`` (no inventory / fraud checks for now).
 5. Telegram pushes ``successful_payment`` (as a regular message
    field). We extract the payload, look up the user, bump their
-   subscription_expiry by ``months × 30 days``, log the payment.
+   subscription_expiry by ``months × 30 days``, log the payment —
+   once per charge id: a payment delivered again is not granted again
+   (bot/services/stars_payments.py).
 
 Config
 ------
@@ -36,7 +38,6 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import datetime, timedelta
 
 from bot.config.constants import BYTES_PER_GB
 from bot.handlers.base import BaseHandler
@@ -288,27 +289,37 @@ class PaymentHandler(BaseHandler):
             logger.warning(f"successful_payment: user {chat_id} not found")
             return
 
-        # Extend subscription_expiry by months * 30 days, starting
-        # from MAX(now, current expiry) so a stacked purchase doesn't
-        # collapse to N months from today.
-        try:
-            cur_dt = (
-                datetime.fromisoformat(user.subscription_expiry)
-                if user.subscription_expiry else datetime.utcnow()
-            )
-        except ValueError:
-            cur_dt = datetime.utcnow()
-        base = max(cur_dt, datetime.utcnow())
-        new_dt = base + timedelta(days=30 * months)
+        from bot.services import stars_payments
+        from bot.services.billing import extended_paid_until, grant_paid_access
+
+        # One grant per charge: Telegram delivers a payment again when the
+        # bot stopped before it asked for the next batch of updates, and
+        # every delivery used to add the months again. The date: months *
+        # 30 days from the paid-until date while it is still ahead, so a
+        # stacked purchase doesn't collapse to N months from today.
+        charge = stars_payments.begin(
+            self.db, tx_id, chat_id, months, total_stars,
+            extended_paid_until(user, 30 * months))
+        if charge.state == stars_payments.DUPLICATE:
+            logger.info(
+                f"successful_payment: a charge of {chat_id} delivered again, "
+                f"granted already — ignored")
+            return
+        new_dt = charge.paid_until
+        if charge.state == stars_payments.RESUMED:
+            # The first delivery stopped before its grant was done: the
+            # same date again, never one earlier than the user's own.
+            new_dt = max(new_dt, extended_paid_until(user, 0))
 
         # Everything the paid tier means — status flip (the hy2 auth
         # gate and the protocol cascade key off it!), quota floor,
         # subscriptions row, panel expiry/enable/quota — in one shared
         # call. This path used to only bump the expiry date: the payer
         # stayed status='demo' with a 5 GB quota.
-        from bot.services.billing import grant_paid_access
         xui = self.bot.services.get('xui') if hasattr(self.bot, 'services') else None
-        grant = grant_paid_access(self.db, self.config, xui, chat_id, new_dt)
+        grant = grant_paid_access(self.db, self.config, xui, chat_id, new_dt,
+                                  plan_type='stars')
+        stars_payments.finish(self.db, tx_id)
         if grant.get('panel_ok') is False:
             logger.warning(
                 f"successful_payment: panel sync failed for {chat_id} — "

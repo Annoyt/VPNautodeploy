@@ -277,7 +277,7 @@ class TestMykeyCommandValidation:
 
         command_handler.bot.send_message.assert_called_once()
         text = command_handler.bot.send_message.call_args.kwargs.get('text', '')
-        assert 'Subscription URL' in text or 'недоступен' in text
+        assert 'недоступна' in text
 
     def test_mykey_sends_subscription_url(self, command_handler):
         user = Mock(uuid='aa11bb22-cc33-dd44-ee55-ff66aa77bb88', email='x@y.z', lang='ru', status='demo')

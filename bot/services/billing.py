@@ -9,10 +9,14 @@ gated on the dead local-DB mode. Route every grant through
 ``grant_paid_access`` so the tier is one coherent thing:
 
   bot.db:   status='paid', subscription_expiry, quota_gb floor,
-            limit_ip floor, subscriptions.expires_at
+            limit_ip floor, subscriptions.expires_at (a row is created
+            for a payer who has none: the expiry reminder reads it)
   panel:    expiryTime, enable=1, totalGB, limitIp — via the in-place
             update, with a full re-provision fallback for clients the
             panel has already purged.
+
+The new date comes from ``extended_paid_until`` on all three surfaces: a
+payer who renews early keeps the days they had.
 
 «🔑 Мой ключ» (GetKeyHandler) puts a key the panel lost back with its
 tier's panel values (``tier_client_values``; a payer's are the ones a
@@ -106,6 +110,36 @@ def _paid_client_values(user, config, expiry_ms: int) -> dict:
     }
 
 
+def _utcnow() -> datetime:
+    """Naive UTC, the way subscription_expiry is written."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def extended_paid_until(user, days: int,
+                        now: Optional[datetime] = None) -> datetime:
+    """The paid-until date a payment of ``days`` days gives this user:
+    counted from their paid-until date while it is still ahead, from now
+    once it has passed, and from now for no date or one that does not
+    parse. Naive UTC, like ``subscription_expiry``.
+
+    A Stars payment (30 days a month), /approve_payment and the dashboard's
+    grant (30 days each) all count this way, so a payer who renews early
+    keeps the days they had. /approve_payment used to count from now by the
+    server's clock and dropped them."""
+    now = now or _utcnow()
+    current = None
+    raw = getattr(user, 'subscription_expiry', None)
+    if raw:
+        try:
+            current = datetime.fromisoformat(str(raw).strip())
+        except (TypeError, ValueError):
+            current = None
+        if current is not None and current.tzinfo is not None:
+            current = current.astimezone(timezone.utc).replace(tzinfo=None)
+    base = current if current is not None and current > now else now
+    return base + timedelta(days=days)
+
+
 def paid_until_ms(expiry) -> int:
     """``subscription_expiry`` in ms the way ``grant_paid_access`` sends
     it (``paid_until.timestamp()``), so the panel gets the date the
@@ -139,12 +173,14 @@ def tier_client_values(user, config,
       (``users.quota_gb``, which the monthly reset, the NekoVPN app's
       raise and an admin's gift write; never below the other-clients
       allowance, see ``demo_tiers``, and an admin's 0, unlimited, stays
-      0), DEMO_DAYS from now like a new key,
-      ``demo_limit_ip``. The monthly demo job renews it on the 1st.
+      0), the expiry of a new key (``monthly_renewal.demo_grant_expiry_ms``:
+      DEMO_DAYS, and past the next renewal), ``demo_limit_ip``. The
+      monthly demo job renews it on the 1st.
     """
+    from bot.services import monthly_renewal
     from bot.services.demo_tiers import demo_traffic_gb
     from bot.services.ru_exit import is_eligible
-    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    now = now or monthly_renewal.utc_now().replace(tzinfo=None)
     expiry = getattr(user, 'subscription_expiry', None)
     if is_eligible(user, now):
         return _paid_client_values(user, config, paid_until_ms(expiry))
@@ -155,15 +191,9 @@ def tier_client_values(user, config,
     demo_gb = _stored_quota_gb(user)
     if demo_gb != 0:
         demo_gb = max(demo_gb or 0.0, float(demo_traffic_gb(config, in_app=False)))
-    try:
-        days = int(getattr(config, 'DEMO_DAYS', 30))
-    except (TypeError, ValueError):
-        days = 30
     limit_ip = demo_limit_ip(user, config)
-    expiry_ms = 0
-    if days > 0:
-        until = now.replace(tzinfo=timezone.utc) + timedelta(days=days)
-        expiry_ms = int(until.timestamp() * 1000)
+    expiry_ms = monthly_renewal.demo_grant_expiry_ms(
+        monthly_renewal.demo_days(config), now)
     return {
         'expiryTime': expiry_ms,
         'enable': True,
@@ -202,11 +232,16 @@ def readd_client(xui, config, user, values: dict) -> bool:
 
 
 def grant_paid_access(db, config, xui, chat_id: str,
-                      paid_until: datetime) -> dict:
+                      paid_until: datetime, plan_type: str = 'paid') -> dict:
     """Make the user paid until ``paid_until`` in every store at once.
 
     Idempotent: safe to call again with a later date (extension) and it
-    never lowers a quota an admin raised by hand.
+    never lowers a quota an admin raised by hand. Called again with the
+    same date it writes the same values, which is how a Stars payment
+    whose grant was cut short is finished (``bot/services/stars_payments``).
+
+    ``plan_type`` names the subscriptions row created for a payer who has
+    no active one (a Stars payer: 'stars'); an existing row keeps its own.
 
     Returns ``{'user', 'status_ok', 'panel_ok'}`` — ``panel_ok`` is
     ``None`` when there was nothing to sync (no key issued yet).
@@ -236,14 +271,26 @@ def grant_paid_access(db, config, xui, chat_id: str,
                 f"{chat_id} (status={user.status})"
             )
 
-    # Keep the dashboard's subscription bucket consistent.
+    # The subscriptions row: the dashboard's subscription bucket and the
+    # expiry reminder (Database.get_expiring_subscriptions) read it. Active
+    # rows get the new date, and a payer without one gets one: a Stars
+    # payment used to update a row that nothing on its path created, so a
+    # Stars payer was never reminded.
     try:
         with db._connect() as conn:
-            conn.execute(
+            updated = conn.execute(
                 "UPDATE subscriptions SET expires_at = ?, is_active = 1 "
                 "WHERE chat_id = ? AND is_active = 1",
                 (user.subscription_expiry, str(chat_id)),
-            )
+            ).rowcount
+            if updated == 0:
+                conn.execute(
+                    "INSERT INTO subscriptions "
+                    "(chat_id, plan_type, started_at, expires_at, is_active) "
+                    "VALUES (?, ?, ?, ?, 1)",
+                    (str(chat_id), plan_type, _utcnow().isoformat(),
+                     user.subscription_expiry),
+                )
     except Exception as e:
         logger.warning(f"grant_paid_access: subscriptions update failed: {e}")
 

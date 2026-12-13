@@ -6,10 +6,14 @@ on its own (status not flipped, quota left at the demo default, panel
 never synced / synced via the traffic-wiping add path).
 """
 
-from datetime import datetime
+import sqlite3
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
-from bot.services.billing import grant_paid_access, paid_quota_gb
+import pytest
+
+from bot.services.billing import extended_paid_until, grant_paid_access, paid_quota_gb
 from bot.config.constants import BYTES_PER_GB
 
 PAID_UNTIL = datetime(2026, 12, 31, 23, 59)
@@ -174,6 +178,87 @@ class TestGrantPaidAccess:
 
         assert result['status_ok'] is False
         assert result['user'] is None
+
+
+class TestExtendedPaidUntil:
+    """The one rule of the three grant surfaces: from the paid-until date
+    while it is ahead, from now otherwise; naive UTC."""
+
+    NOW = datetime(2026, 12, 1, 12, 0, 0)
+
+    @pytest.mark.parametrize('expiry, expected', [
+        (None, NOW + timedelta(days=30)),
+        ('', NOW + timedelta(days=30)),
+        ('2026-12-11T12:00:00', NOW + timedelta(days=40)),          # 10 days left
+        ('2026-12-11T12:00:00.250000', NOW + timedelta(days=40, microseconds=250000)),
+        ('2026-11-26T12:00:00', NOW + timedelta(days=30)),          # lapsed 5 days ago
+        ('2026-12-01T12:00:00', NOW + timedelta(days=30)),          # ends right now
+        ('2026-12-11T15:00:00+03:00', NOW + timedelta(days=40)),    # zoned, to UTC
+        ('not a date', NOW + timedelta(days=30)),
+    ])
+    def test_the_rule(self, expiry, expected):
+        user = SimpleNamespace(subscription_expiry=expiry)
+        got = extended_paid_until(user, 30, now=self.NOW)
+        assert got == expected and got.tzinfo is None
+
+    def test_months_of_thirty_days(self):
+        user = SimpleNamespace(subscription_expiry='2026-12-11T12:00:00')
+        assert extended_paid_until(user, 90, now=self.NOW) == self.NOW + timedelta(days=100)
+
+    def test_the_clock_is_utc(self):
+        with patch('bot.services.billing._utcnow', return_value=self.NOW):
+            assert extended_paid_until(SimpleNamespace(subscription_expiry=None), 30) \
+                == self.NOW + timedelta(days=30)
+
+
+class TestSubscriptionsRow:
+    """grant_paid_access keeps one active subscriptions row with the date:
+    the expiry reminder and the dashboard's bucket read it."""
+
+    def _db(self, tmp_path, user):
+        path = tmp_path / 'bot.db'
+        conn = sqlite3.connect(path)
+        # Prod's columns (database.py init_db has the same five).
+        conn.execute('CREATE TABLE subscriptions (id INTEGER PRIMARY KEY AUTOINCREMENT,'
+                     ' chat_id TEXT, plan_type TEXT, started_at TEXT, expires_at TEXT,'
+                     ' is_active INTEGER DEFAULT 1)')
+        conn.commit()
+        conn.close()
+        db = MagicMock()
+        db.get_user.return_value = user
+        db._connect = lambda: sqlite3.connect(path)
+        return db, path
+
+    def _rows(self, path):
+        conn = sqlite3.connect(path)
+        try:
+            return conn.execute('SELECT chat_id, plan_type, expires_at, is_active'
+                                ' FROM subscriptions ORDER BY id').fetchall()
+        finally:
+            conn.close()
+
+    def test_a_payer_without_a_row_gets_one(self, tmp_path):
+        db, path = self._db(tmp_path, _user(status='paid'))
+        grant_paid_access(db, _config(), None, '42', PAID_UNTIL, plan_type='stars')
+        assert self._rows(path) == [('42', 'stars', PAID_UNTIL.isoformat(), 1)]
+
+    def test_an_active_row_is_moved_not_doubled(self, tmp_path):
+        db, path = self._db(tmp_path, _user(status='paid'))
+        grant_paid_access(db, _config(), None, '42', PAID_UNTIL, plan_type='stars')
+        later = PAID_UNTIL + timedelta(days=30)
+        grant_paid_access(db, _config(), None, '42', later, plan_type='monthly')
+        assert self._rows(path) == [('42', 'stars', later.isoformat(), 1)]
+
+    def test_another_users_row_is_not_touched(self, tmp_path):
+        db, path = self._db(tmp_path, _user(status='paid'))
+        conn = sqlite3.connect(path)
+        conn.execute("INSERT INTO subscriptions (chat_id, plan_type, expires_at, is_active)"
+                     " VALUES ('7', 'monthly', '2027-01-01T00:00:00', 1)")
+        conn.commit()
+        conn.close()
+        grant_paid_access(db, _config(), None, '42', PAID_UNTIL)
+        assert self._rows(path) == [('7', 'monthly', '2027-01-01T00:00:00', 1),
+                                    ('42', 'paid', PAID_UNTIL.isoformat(), 1)]
 
 
 class TestPaidQuotaGb:

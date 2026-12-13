@@ -23,6 +23,14 @@ def _fresh_lockdown_front_cache():
 
 
 @pytest.fixture(autouse=True)
+def _no_renew_settle(monkeypatch):
+    """The monthly renewal waits RENEW_SETTLE_S for the panel's traffic
+    job before it re-reads the clients; no test waits for a real panel."""
+    from bot.services.notifications import NotificationService
+    monkeypatch.setattr(NotificationService, 'RENEW_SETTLE_S', 0)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_hy2_auth_memory():
     """hy2 auth's remembered rows are process-wide
     (bot/services/hy2_auth_rows.py): a key one test let in must not be let
@@ -73,10 +81,24 @@ def _fresh_fallback_membership_cache():
     from bot.services.fallback_node import FallbackNodeService
 
     FallbackNodeService._ensure_cache.clear()
+    FallbackNodeService._drop_cache.clear()
     FallbackNodeService._panel_skip_until = 0.0
     yield
     FallbackNodeService._ensure_cache.clear()
+    FallbackNodeService._drop_cache.clear()
     FallbackNodeService._panel_skip_until = 0.0
+
+
+@pytest.fixture(autouse=True)
+def _fresh_user_status_skip_window():
+    """bot/services/user_status.py skips the panel for a minute after a
+    timeout, once per process, as in prod. A panel found slow by one test
+    must not hide the traffic from the next."""
+    from bot.services import user_status
+
+    user_status._skip_until = 0.0
+    yield
+    user_status._skip_until = 0.0
 
 
 @pytest.fixture

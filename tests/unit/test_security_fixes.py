@@ -80,7 +80,8 @@ class TestDemoRateLimiting:
         # Should get rate limit message
         calls = bot.send_message.call_args_list
         assert len(calls) > 0
-        assert 'wait' in calls[0][1].get('text', '').lower()
+        text = calls[0][1].get('text', '')
+        assert text.startswith('⏳') and 'Повторить можно через' in text
     
     def test_demo_request_after_timeout(self):
         """Test that demo request works after rate limit timeout."""

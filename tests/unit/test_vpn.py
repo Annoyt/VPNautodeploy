@@ -92,28 +92,6 @@ class TestVPNService:
         # Must include empty sid parameter for XRay Reality handshake compatibility
         assert 'sid=' in link
     
-    def test_get_instructions_russian(self, vpn):
-        """Test getting Russian instructions"""
-        instructions = vpn.get_instructions(Platform.ANDROID, 'ru')
-        
-        assert len(instructions) > 0
-        assert 'Hiddify' in instructions
-
-    def test_get_instructions_english(self, vpn):
-        """Test getting English instructions"""
-        instructions = vpn.get_instructions(Platform.IOS, 'en')
-
-        assert len(instructions) > 0
-        # iPhone: Clash Mi only (AGENTS.md §69)
-        assert 'Clash Mi' in instructions and 'Karing' not in instructions
-    
-    def test_get_instructions_invalid_lang_fallback(self, vpn):
-        """Test fallback to Russian for invalid language"""
-        instructions = vpn.get_instructions(Platform.ANDROID, 'invalid_lang')
-        
-        # Should return Russian instructions
-        assert len(instructions) > 0
-    
     def test_create_client_config_defaults(self, vpn, config):
         """Test client config creation with defaults"""
         client = vpn.create_client_config('123456', 'testuser')

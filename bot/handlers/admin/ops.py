@@ -2309,13 +2309,20 @@ class AdminOpsMixin(AdminHandlerBase):
             pass
 
     def _provision_email_user(self, email: str, gb: int, days: int,
-                              status: str = 'paid') -> Optional[str]:
+                              status: str = 'paid',
+                              chat_id: Optional[str] = None) -> Optional[str]:
         """Create-or-update the email-only user + X-UI key. Returns the
         subscription URL. Raises on X-UI failure so the caller reports it.
 
         ``status``: 'paid' for the manual /addmail grant (default),
         'demo' for self-serve mail-intake approvals — freemium tier,
         renewed monthly by the quota job like every other demo user.
+
+        ``chat_id``: the user to provision when the caller knows whose the
+        address is («✅ Выдать» asks ``mail_intake.address_owner``, which
+        reads ``contact_email`` with case and spaces aside, and its card
+        names that user). Otherwise the exact ``contact_email`` match, or
+        a new ``ext_`` user.
         """
         import asyncio
         import binascii
@@ -2329,14 +2336,15 @@ class AdminOpsMixin(AdminHandlerBase):
 
         # Stable synthetic id from the address: idempotent + can't collide
         # with a real Telegram chat id.
-        existing = None
-        with self.db._connect() as c:
-            row = c.execute(
-                "SELECT chat_id FROM users WHERE contact_email = ? LIMIT 1",
-                (email,),
-            ).fetchone()
-            if row:
-                existing = row[0]
+        existing = chat_id
+        if existing is None:
+            with self.db._connect() as c:
+                row = c.execute(
+                    "SELECT chat_id FROM users WHERE contact_email = ? LIMIT 1",
+                    (email,),
+                ).fetchone()
+                if row:
+                    existing = row[0]
         crc = binascii.crc32(email.encode()) & 0xFFFFFFFF
         target_chat = existing or f"ext_{crc:08x}"
 
@@ -2347,7 +2355,13 @@ class AdminOpsMixin(AdminHandlerBase):
         limit_ip = user.limit_ip = tier_limit(user, self.config)
 
         vpn = VPNService(self.config)
-        expiry_ms = int((datetime.now() + timedelta(days=days)).timestamp() * 1000)
+        if status == 'demo':
+            # Past the next monthly renewal too: the days alone ran out on
+            # the 31st for a key granted on the 1st of a 31-day month.
+            from bot.services.monthly_renewal import demo_grant_expiry_ms
+            expiry_ms = demo_grant_expiry_ms(days)
+        else:
+            expiry_ms = int((datetime.now() + timedelta(days=days)).timestamp() * 1000)
         if not user.uuid:
             client = vpn.create_client_config(
                 chat_id=target_chat, username=None,
@@ -2355,6 +2369,7 @@ class AdminOpsMixin(AdminHandlerBase):
                 comment=email,
             )
             client['limitIp'] = limit_ip
+            client['expiryTime'] = expiry_ms
             user.uuid = client['id']
             user.email = client['email']
         else:

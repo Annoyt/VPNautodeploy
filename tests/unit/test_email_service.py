@@ -81,8 +81,10 @@ class TestEmailServiceSend:
         for lang in ("ru", "en"):
             subject, body = _key_email("https://sub.url/abc", lang)
             assert subject
-            assert "https://sub.url/abc" in body
-            assert "hiddify" in body.lower()
+            # one key for every app we name: the Clash profile (AGENTS.md §72)
+            assert "https://sub.url/abc?format=clash\n" in body
+            assert "NekoVPN" in body and "FlClash" in body and "Clash Mi" in body
+            assert "hiddify" not in body.lower()
 
 
 class TestEmailKeyCallback:
@@ -103,12 +105,19 @@ class TestEmailKeyCallback:
         assert "/start" in text
 
     def test_prompts_for_email_when_missing(self):
+        """No address: the button asks for it and arms the prompt; the
+        letter follows the code (AGENTS.md §72)."""
+        from bot.handlers.messages import EMAIL_PURPOSE, PENDING_EMAIL
         h = self._handler()
         user = Mock(uuid="u-1", lang="ru", contact_email=None)
         h.db.get_user.return_value = user
         h.handle(self._update(), "1", "1", data="email_key")
-        text = h.bot.send_message.call_args.kwargs["text"]
-        assert "/setemail" in text
+        sent = h.bot.send_message.call_args.kwargs
+        assert "На какую почту прислать ключ" in sent["text"]
+        assert sent["reply_markup"]["inline_keyboard"][0][0]["callback_data"] == "email_cancel"
+        assert "1" in PENDING_EMAIL and EMAIL_PURPOSE.get("1") == "key"
+        PENDING_EMAIL.pop("1", None)
+        EMAIL_PURPOSE.pop("1", None)
 
     def test_graceful_when_smtp_off(self):
         class NoHost(_Cfg):

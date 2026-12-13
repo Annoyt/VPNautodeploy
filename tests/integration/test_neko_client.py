@@ -126,54 +126,44 @@ class TestLinks:
 
 
 class TestButton:
+    """The key card's «📲 Подключить» (AGENTS.md §72): NekoVPN's
+    /open/<token> on Android, the app page /app/<token> on every other
+    device; the testers' list no longer matters."""
 
-    def test_tester_with_a_key_on_android(self, db):
-        _testers(db, '111')
-        row = nc.open_button_row(db, _config(), _seed(db))
-        assert row == [{'text': '📲 Открыть в NekoVPN',
+    def test_android_opens_nekovpn(self, db):
+        row = nc.connect_button_row(_config(), _seed(db))
+        assert row == [{'text': '📲 Подключить',
                         'url': f'https://dash.example.com/open/{_token()}'}]
 
     def test_english_label(self, db):
-        _testers(db, '111')
-        row = nc.open_button_row(db, _config(), _seed(db, lang='en'))
-        assert row[0]['text'] == '📲 Open in NekoVPN'
+        row = nc.connect_button_row(_config(), _seed(db, lang='en'))
+        assert row[0]['text'] == '📲 Connect'
 
     @pytest.mark.parametrize('seed', [
-        {'platform': 'ios'},            # no NekoVPN for iOS
         {'uuid': None},
         {'status': 'banned'},
         {'status': 'new'},
     ])
-    def test_not_for(self, db, seed):
-        _testers(db, '111')
-        assert nc.open_button_row(db, _config(), _seed(db, **seed)) is None
+    def test_not_without_a_key(self, db, seed):
+        assert nc.connect_button_row(_config(), _seed(db, **seed)) is None
 
-    def test_everyone_on_android(self, db):
+    @pytest.mark.parametrize('platform', ['windows', 'linux', 'macos', 'ios', None])
+    def test_elsewhere_the_app_page(self, db, platform):
         _testers(db, '999')
-        row = nc.open_button_row(db, _config(), _seed(db, status='demo'))
-        assert row[0]['url'] == f'https://dash.example.com/open/{_token()}'
-
-    @pytest.mark.parametrize('platform', ['windows', 'linux', 'macos', None])
-    def test_elsewhere_testers_only(self, db, platform):
-        _testers(db, '999')
-        assert nc.open_button_row(db, _config(), _seed(db, platform=platform)) is None
-        _testers(db, '111')
-        assert nc.open_button_row(db, _config(), _seed(db, platform=platform))
+        row = nc.connect_button_row(_config(), _seed(db, platform=platform))
+        assert row[0]['url'] == f'https://dash.example.com/app/{_token()}'
 
     def test_no_public_address_no_button(self, db):
-        _testers(db, '111')
-        assert nc.open_button_row(db, _config(WEBAPP_URL=''), _seed(db)) is None
+        assert nc.connect_button_row(_config(WEBAPP_URL=''), _seed(db)) is None
 
     def test_never_raises(self):
-        broken = Mock()
-        broken.get_setting.side_effect = RuntimeError('boom')
-        user = SimpleNamespace(chat_id='1', uuid=UUID, status='paid',
-                               platform='windows', lang='ru')
-        # The tester list is unreadable: no button off Android...
-        assert nc.open_button_row(broken, _config(), user) is None
-        # ...and on Android the list is not needed.
-        user.platform = 'android'
-        assert nc.open_button_row(broken, _config(), user)
+        class Broken:
+            uuid, status, lang = UUID, 'paid', 'ru'
+
+            @property
+            def platform(self):
+                raise RuntimeError('boom')
+        assert nc.connect_button_row(_config(), Broken()) is None
 
 
 class TestOpenPage:
@@ -242,20 +232,20 @@ def _rows(kb):
 
 
 class TestPlacement:
+    """«📲 Подключить» is the key card's first row on every device; /sub
+    sends the same card (§72)."""
 
     def test_key_card_first_row_on_android(self, db):
         _, kb = build_key_delivery_message(_seed(db), _config(), db=db)
-        assert _rows(kb)[0][0]['text'] == '📲 Открыть в NekoVPN'
+        assert _rows(kb)[0] == [{'text': '📲 Подключить',
+                                 'url': f'https://dash.example.com/open/{_token()}'}]
 
-    def test_key_card_first_row_for_pc_testers_only(self, db):
-        user = _seed(db, platform='windows')
-        _, before = build_key_delivery_message(user, _config(), db=db)
-        assert all('open/' not in json.dumps(r) for r in _rows(before))
-        _testers(db, '111')
-        _, after = build_key_delivery_message(user, _config(), db=db)
-        assert _rows(after)[0][0]['text'] == '📲 Открыть в NekoVPN'
-        # Everything else stays as it was.
-        assert _rows(after)[1:] == _rows(before)
+    @pytest.mark.parametrize('platform', ['windows', 'ios'])
+    def test_key_card_first_row_elsewhere(self, db, platform):
+        _testers(db, '111')        # a tester no longer changes the card
+        _, kb = build_key_delivery_message(_seed(db, platform=platform), _config(), db=db)
+        assert _rows(kb)[0][0]['url'] == f'https://dash.example.com/app/{_token()}'
+        assert all('open/' not in json.dumps(r) for r in _rows(kb))
 
     def _sub_keyboard(self, db, chat_id='111'):
         bot = Mock()
@@ -266,15 +256,7 @@ class TestPlacement:
         _seed(db)
         assert _rows(self._sub_keyboard(db))[0][0]['url'].endswith(f'/open/{_token()}')
 
-    def test_sub_command_first_row_for_pc_testers_only(self, db):
-        _seed(db, platform='windows')
-        before = self._sub_keyboard(db)
-        _testers(db, '111')
-        after = self._sub_keyboard(db)
-        assert _rows(after)[0][0]['url'].endswith(f'/open/{_token()}')
-        assert _rows(after)[1:] == _rows(before)
-
-    def test_ios_tester_gets_no_button(self, db):
-        _seed(db, platform='ios')
-        _testers(db, '111')
-        assert all('open/' not in json.dumps(r) for r in _rows(self._sub_keyboard(db)))
+    def test_sub_command_is_the_key_card(self, db):
+        user = _seed(db, platform='windows')
+        _, card = build_key_delivery_message(user, _config(), db=db)
+        assert self._sub_keyboard(db) == card

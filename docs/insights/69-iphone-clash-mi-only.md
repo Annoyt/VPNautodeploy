@@ -19,7 +19,7 @@
     - Steps: install from the App Store, «📲 Добавить в Clash Mi», turn the VPN on.
     - By hand: the `?format=clash` link → Профили → + → Импорт из буфера обмена → Сохранить.
     - No raw keys, no other app. The platform button reads «🍎 iPhone».
-  - **The button** (`neko_client.clash_mi_button_row`, iPhone key holders only) opens `/app/<token>`.
+  - **The button** (`neko_client.clash_mi_button_row`, iPhone key holders only) opens `/app/<token>`. Since §72 it is the key card's «📲 Подключить» (`connect_button_row`), the same page.
     - Telegram buttons take only http(s).
     - The page's iPhone section has one app, Clash Mi. Its «Добавить подписку» is `clashmi://install-config?url=<the Clash profile>&name=NekoVPN&overwrite=false` (`neko_client.clash_mi_link`).
   - **SOS:** the emergency profile's Clash link and «Профили» → «Обновить».
