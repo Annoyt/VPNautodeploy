@@ -65,16 +65,20 @@ class XUIService:
     
     def _run_sync(self, coro):
         """Run async coroutine from sync context safely.
-        
+
         If called from async context, runs in a separate thread to avoid
-        'This event loop is already running' error.
-        
+        'This event loop is already running' error. Either way the call
+        runs in an event loop of its own, which ends with the call; the
+        panel session the call opens is closed before that
+        (``_closing_session``).
+
         Args:
             coro: Async coroutine to run
-            
+
         Returns:
             Coroutine result
         """
+        coro = self._closing_session(coro)
         try:
             loop = asyncio.get_running_loop()
             # Async context: must run in a separate thread
@@ -82,7 +86,33 @@ class XUIService:
         except RuntimeError:
             # Sync context: safe to use asyncio.run directly
             return asyncio.run(coro)
-    
+
+    async def _closing_session(self, coro):
+        """Await ``coro``, then close the panel session it opened in this
+        loop.
+
+        That session can serve no later call: the next one runs in a loop
+        of its own, opens its own session and logs in again, as it always
+        has. Left open, it was reported by aiohttp once the service was
+        freed: «Unclosed client session» and «Unclosed connector», ERROR
+        on the asyncio logger. On entry the traffic mirror printed that
+        pair on every run, every 10 minutes, until this close was added
+        (2026-12-03).
+
+        A session of another loop is left alone: a service shared with
+        the web server may be using it there. A failed close does not
+        change the call's result.
+        """
+        try:
+            return await coro
+        finally:
+            session = getattr(self.api, 'session', None)
+            if getattr(session, '_loop', None) is asyncio.get_running_loop():
+                try:
+                    await session.close()
+                except Exception as e:
+                    logger.warning(f"X-UI API session close failed: {e}")
+
     def _init_from_settings(self, config: Settings):
         """Initialize from Settings object (new style)."""
         # HTTP API client (primary)
