@@ -122,7 +122,7 @@ class TestTelemetryProviders:
             assert not [u for u in group.get('use', ()) if u.startswith('p-')], group['name']
             assert not [p for p in group['proxies'] if p.startswith('[P]')], group['name']
         g = {x['name']: x for x in cfg['proxy-groups']}
-        # VPN takes no provider at all since §78: a channel copy picked by
+        # VPN takes no provider at all since §79: a channel copy picked by
         # hand would be a bare server with nothing behind it
         assert 'use' not in g['VPN']
         assert g['Cascade']['use'] == ['emergency', 'mirror-1']

@@ -85,7 +85,7 @@ def _groups(cfg):
 
 
 def _picks(*names):
-    """VPN's manual picks of these servers (§78): «<server> → Cascade»."""
+    """VPN's manual picks of these servers (§79): «<server> → Cascade»."""
     return [n.removeprefix('u1-') + ' → Cascade' for n in names]
 
 
@@ -317,7 +317,7 @@ class TestProviders:
         for name in ('Cascade', 'Auto', 'Calls'):
             assert g[name]['use'] == ['emergency', 'mirror-1'], name
         # no channel copies among the manual picks: a pick of one would be
-        # a bare server again, with nothing behind it (§78)
+        # a bare server again, with nothing behind it (§79)
         assert 'use' not in g['VPN']
         # Calls takes only the channels' copies of its own servers
         assert g['Calls']['filter'] == r'(?:u1\-hy2|u1\-reality)$'

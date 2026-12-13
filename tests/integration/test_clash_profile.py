@@ -115,7 +115,7 @@ class TestGroups:
         g = self._groups()
         names = [p['name'] for p in _build()[0]['proxies']]
         # Cascade (fallback, the cascade order) is the default since E3;
-        # each server is picked by hand as «<server> → Cascade» (§78).
+        # each server is picked by hand as «<server> → Cascade» (§79).
         assert g['VPN']['type'] == 'select'
         assert g['VPN']['proxies'] == ['Cascade', 'Auto'] + [
             n.removeprefix('u1-') + ' → Cascade' for n in names]

@@ -1394,7 +1394,7 @@ class SubscriptionService:
           * ``VPN`` (select): Cascade, Auto, then one ``<server> → Cascade``
             fallback group per server (``_clash_manual_picks``): a server
             picked by hand serves while it answers, then Cascade does. Never
-            a bare server: a select group does not fall over (§78).
+            a bare server: a select group does not fall over (§79).
           * ``Calls`` (fallback, since 2026-11) — the servers that carry
             UDP, hy2 first, then Reality and the DE reserve (xudp inside
             TCP), Turbo last; the channels' copies after them.
@@ -1450,7 +1450,7 @@ class SubscriptionService:
         base_url = public_base_url(self.config)
         test_url = (f'{base_url}/probe-big' if big_check and base_url
                     else self._CLASH_TEST_URL)
-        # The manual pick (2026-12-04, AGENTS.md §78): «<server> → Cascade»
+        # The manual pick (2026-12-04, AGENTS.md §79): «<server> → Cascade»
         # for each server, never the bare server. A select group never falls
         # over, and the app keeps a pick across restarts and profile
         # updates: a user who once tapped hy2 stayed on a dead hy2 for three

@@ -78,7 +78,7 @@ def _by_name(clash):
 
 
 def _pick_of(clash, name):
-    """VPN's manual pick of a server: the «<server> → Cascade» group (§78)."""
+    """VPN's manual pick of a server: the «<server> → Cascade» group (§79)."""
     return next(g['name'] for g in clash['proxy-groups']
                 if g['type'] == 'fallback' and g['proxies'] == [name, 'Cascade'])
 

@@ -461,7 +461,7 @@ class TestSshIsTheLastResort:
         ssh = next(p['name'] for p in clash['proxies'] if p['type'] == 'ssh')
         assert ssh not in groups['Auto']['proxies']
         assert groups['Cascade']['proxies'][-1] == ssh
-        # picked by hand it has Cascade behind it, like every server (§78)
+        # picked by hand it has Cascade behind it, like every server (§79)
         pick = ssh.removeprefix('u1-') + ' → Cascade'
         assert pick in groups['VPN']['proxies']
         assert groups[pick]['proxies'] == [ssh, 'Cascade']

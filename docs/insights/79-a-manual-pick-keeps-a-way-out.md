@@ -1,4 +1,4 @@
-# §78. A manual pick keeps a way out: each server in VPN is «server → Cascade» (2026-12-04)
+# §79. A manual pick keeps a way out: each server in VPN is «server → Cascade» (2026-12-04)
 
 **Why.** On 2026-12-04 hy2 refused every new handshake from 10:47 to 14:01 UTC: acme.sh wrote an old certificate over radar's. nia's NekoVPN stayed on hy2 the whole time, though her Cascade had stls first and stls was up. Exit's logs show why (read-only, 2026-12-04):
 - **No traffic on stls.** Her stls connections that day were checks only (our /probe, gstatic), 0 real ones, before the outage and during it. Her traffic had gone through hy2.

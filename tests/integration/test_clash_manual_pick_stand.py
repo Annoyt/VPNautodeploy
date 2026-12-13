@@ -1,4 +1,4 @@
-"""VPN's manual picks on a real mihomo core (AGENTS.md §78).
+"""VPN's manual picks on a real mihomo core (AGENTS.md §79).
 
 The groups come from ``build_clash_config`` as they are; only the servers
 are stand-ins: the server that is down is an HTTP proxy on a port nobody
