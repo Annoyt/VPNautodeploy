@@ -13,13 +13,19 @@ Every step on prod needs the owner's «да» first.
   ```
 - **On exit the reporter's settings exist:** `/etc/exit-dpi.env` with `BOT_URL`, `BOT_CA_FILE`, `DPI_REPORT_TOKEN` (§53, §66).
 
-## Install (exit, root, from the rsynced copy)
+## Install (exit, root, from a fresh copy)
+
+`/opt/vpn-bot` on exit is a stale copy from August, owned by uid 1000: never install from it. The files go from the dev machine's checkout of `main` into a temporary directory, as for the hy2 relay:
 
 ```bash
-bash /opt/vpn-bot/scripts/install_unit_agent.sh
+D=$(ssh vpn-exit mktemp -d)
+ssh vpn-exit "mkdir $D/scripts $D/systemd"
+scp scripts/unit_agent.py scripts/install_unit_agent.sh "vpn-exit:$D/scripts/"
+scp systemd/nekovpn-unit-agent.service systemd/nekovpn-unit-agent.timer "vpn-exit:$D/systemd/"
+ssh vpn-exit "bash $D/scripts/install_unit_agent.sh"
 ```
 
-This installs `/usr/local/lib/nekovpn-units/unit_agent.py`, `/usr/local/sbin/nekovpn-unit-agent`, the service and the timer. The timer does not start yet.
+Keep `$D` until the timer is started (below). This installs `/usr/local/lib/nekovpn-units/unit_agent.py`, `/usr/local/sbin/nekovpn-unit-agent`, the service and the timer. The timer does not start yet.
 
 ## The first unit
 
@@ -37,7 +43,7 @@ nekovpn-unit-agent status
 ## Start
 
 ```bash
-bash /opt/vpn-bot/scripts/install_unit_agent.sh --enable
+ssh vpn-exit "bash $D/scripts/install_unit_agent.sh --enable && rm -rf $D"
 systemctl start nekovpn-unit-agent.service; journalctl -u nekovpn-unit-agent -n 20 --no-pager
 docker ps --filter label=nekovpn.unit --format '{{.Names}} {{.Status}} {{.Ports}}'
 ```
@@ -64,9 +70,9 @@ docker exec unit-rt1 xray api inboundusercount -s 127.0.0.1:10085 -tag=unit-in
 ## Roll back
 
 ```bash
-bash /opt/vpn-bot/scripts/install_unit_agent.sh --disable
+systemctl disable --now nekovpn-unit-agent.timer
 nekovpn-unit-agent remove-unit --name rt1
 ```
 
-- `--disable` stops the timer; the containers run on as they are.
+- Stopping the timer leaves the containers running as they are (`install_unit_agent.sh --disable` does the same from a copy).
 - `remove-unit` reads the unit's counters, removes its container, configs and spec, and reports it removed.
