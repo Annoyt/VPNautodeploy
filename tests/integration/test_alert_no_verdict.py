@@ -176,6 +176,8 @@ class TestProbesWithoutAVerdict:
              for n in ('stls', 'ws', 'hy2', 'reality', 'hy2t')]))
         ticks(m)
         assert not m._state['protocol_down:reality'].open
+        # nothing recovered: the operator switched it off (§78)
+        assert recovered(m) == []
 
 
 # ------------------------------------------------------- inbound drop -------
@@ -200,13 +202,13 @@ def seed_series(db, value_at, *, days, tag='cf-ws', beats=True, beat_rows=2):
         conn.commit()
 
 
-def incident(db, key, *, opened_h_ago, closed_h_ago=None):
+def incident(db, key, *, opened_h_ago, closed_h_ago=None, notify=1):
     now = time.time()
     with db._connect() as conn:
         conn.execute(
             "INSERT INTO alert_state (key, last_fired_ts, open, notify, title, opened_ts, "
-            "closed_ts) VALUES (?, ?, ?, 1, 't', ?, ?)",
-            (key, now - opened_h_ago * 3600, 0 if closed_h_ago is not None else 1,
+            "closed_ts) VALUES (?, ?, ?, ?, 't', ?, ?)",
+            (key, now - opened_h_ago * 3600, 0 if closed_h_ago is not None else 1, notify,
              now - opened_h_ago * 3600,
              0 if closed_h_ago is None else now - closed_h_ago * 3600))
         conn.commit()
@@ -251,6 +253,92 @@ class TestInboundDropBaseline:
             conn.execute("DELETE FROM exit_reports WHERE ts BETWEEN ? AND ?", (lo, hi))
             conn.commit()
         assert 'inbound_drop:ws' in drop_alerts(config)[0]
+
+
+class TestInboundDropLongIncident:
+    """An incident open longer than its history (2026-12-06). The baseline
+    skips the key's own incident and looks 21 days back; after ~17 days
+    open fewer than 4 days are left, and until now the key got no verdict
+    ever again: open for good, no recovery, and blind to the next drop.
+    Now an open incident whose own days took 18 of the 21 closes with a
+    note instead of «Восстановилось», and the baseline starts over."""
+
+    def run(self, db, config, ticks_n=am.RECOVERY_TICKS + 1):
+        check = named_check(config, 'check_inbound_drop')
+        m = mgr(db, config, check)
+        for _ in range(ticks_n):
+            check.cache['at'] = 0.0
+            m.run_once()
+        return m
+
+    def test_a_drop_older_than_its_history_closes_with_a_note(self, db, config):
+        seed_series(db, lambda h: 0 if h < 19 * 24 else 10, days=25)
+        incident(db, 'inbound_drop:ws', opened_h_ago=19 * 24 - 8)
+        alerts, judged = drop_alerts(config)
+        assert 'inbound_drop:ws' not in alerts and 'inbound_drop:ws' in judged
+        m = self.run(db, config)
+        assert not m._state['inbound_drop:ws'].open
+        [closed] = texts(m)
+        assert closed.startswith('⏹') and 'сравнивать не с чем' in closed
+        assert '18 д' in closed and 'inbound_drop:ws' in closed
+        assert recovered(m) == []
+
+    def test_traffic_back_long_after_still_frees_the_key(self, db, config):
+        # dead for three weeks, back five days ago: the key cannot see it
+        # recovered (no baseline left) and must not stay open for ever
+        seed_series(db, lambda h: 0 if 5 * 24 <= h < 25 * 24 else 10, days=28)
+        incident(db, 'inbound_drop:ws', opened_h_ago=25 * 24 - 8)
+        m = self.run(db, config)
+        assert not m._state['inbound_drop:ws'].open
+
+    def test_after_it_the_next_drop_pages_once_four_new_days_are_in(self, db, config):
+        # aged out five days ago, users back since; then 8.5 quiet hours
+        seed_series(db, lambda h: 0 if (h < 8.5 or 5 * 24 <= h < 25 * 24) else 10, days=28)
+        incident(db, 'inbound_drop:ws', opened_h_ago=25 * 24 - 8, closed_h_ago=5 * 24)
+        alerts, _judged = drop_alerts(config)
+        assert '0 из ~240' in alerts['inbound_drop:ws'].detail
+
+    def test_a_reporting_gap_inside_it_does_not_hold_it(self, db, config):
+        # five of its days the exit did not report: its age is its own
+        seed_series(db, lambda h: 0 if h < 19 * 24 else 10, days=25)
+        with db._connect() as conn:
+            lo = (datetime.utcnow() - timedelta(days=12)).isoformat()
+            hi = (datetime.utcnow() - timedelta(days=7)).isoformat()
+            conn.execute("DELETE FROM dpi_metrics WHERE snapshot_at BETWEEN ? AND ?", (lo, hi))
+            conn.execute("DELETE FROM exit_reports WHERE ts BETWEEN ? AND ?", (lo, hi))
+            conn.commit()
+        incident(db, 'inbound_drop:ws', opened_h_ago=19 * 24 - 8)
+        assert not self.run(db, config)._state['inbound_drop:ws'].open
+
+    def test_nobody_was_told_nobody_is_told(self, db, config):
+        # an incident whose page never reached the chat closes without a word
+        seed_series(db, lambda h: 0 if h < 19 * 24 else 10, days=25)
+        incident(db, 'inbound_drop:ws', opened_h_ago=19 * 24 - 8, notify=0)
+        m = self.run(db, config)
+        assert not m._state['inbound_drop:ws'].open and texts(m) == []
+
+    def test_a_young_incident_with_a_reporting_gap_waits(self, db, config):
+        # two days open, the exit silent for the fortnight before: the
+        # history is thin because of the gap, not because of the incident
+        seed_series(db, lambda h: 0 if h < 2 * 24 else 10, days=21)
+        with db._connect() as conn:
+            lo = (datetime.utcnow() - timedelta(days=18)).isoformat()
+            hi = (datetime.utcnow() - timedelta(days=3)).isoformat()
+            conn.execute("DELETE FROM dpi_metrics WHERE snapshot_at BETWEEN ? AND ?", (lo, hi))
+            conn.execute("DELETE FROM exit_reports WHERE ts BETWEEN ? AND ?", (lo, hi))
+            conn.commit()
+        incident(db, 'inbound_drop:ws', opened_h_ago=2 * 24 - 8)
+        alerts, judged = drop_alerts(config)
+        assert 'inbound_drop:ws' not in alerts and 'inbound_drop:ws' not in judged
+
+    def test_a_closed_incident_is_not_closed_again(self, db, config):
+        # the incident closed an hour ago and its days still fill the window:
+        # no verdict, no second note
+        seed_series(db, lambda h: 0 if h < 19 * 24 else 10, days=25)
+        incident(db, 'inbound_drop:ws', opened_h_ago=19 * 24 - 8, closed_h_ago=1)
+        result = named_check(config, 'check_inbound_drop')()
+        assert 'inbound_drop:ws' not in result[2]
+        assert 'inbound_drop:ws' not in (result[3] if len(result) > 3 else {})
 
 
 class TestInboundDropAcrossARestart:
@@ -437,7 +525,186 @@ class TestInboundDropWhileDemoted:
         demote_by_hand(db, 'hy2t')
         demote_by_monitor(db, 'de')
         assert 'inbound_drop:ws' in drop_alerts(config)[0]
-        assert journal(db) is None
+        # xhr is off until the operator switches it on (opt-in): its span is
+        # the switched-off one (TestInboundDropSwitchedOff, §78)
+        assert set(journal(db)) == {'xhr'}
+
+
+def switch_off(db, proto, *, saved_h_ago=None):
+    """The cascade editor's order with ``proto`` off (the rest of prod's
+    order on), saved ``saved_h_ago`` hours ago."""
+    db.set_setting('cascade_protocol_order', json.dumps(
+        [{'name': n, 'enabled': n != proto} for n in ('stls', 'ws', 'hy2', 'reality', 'hy2t')]))
+    if saved_h_ago is not None:
+        with db._connect() as conn:
+            conn.execute("UPDATE app_settings SET updated_at = ? WHERE key = 'cascade_protocol_order'",
+                         (hours_ago(saved_h_ago).strftime('%Y-%m-%d %H:%M:%S'),))
+            conn.commit()
+
+
+def reality_off_since(days):
+    """reality's exit inbound: 240 a block, nothing for the last ``days``."""
+    return lambda h: 0 if h < days * 24 else 10
+
+
+class TestInboundDropSwitchedOff:
+    """2026-11-20…12-04: reality, switched off in the cascade, paged
+    «Подключения reality на exit упали: 0 за 8 ч при обычных ~2478» critical
+    every two hours. Its own incident's blocks are left out of the baseline,
+    so "usual" stayed the days before it was switched off (§78)."""
+
+    def test_the_prod_shape_closes_without_a_message(self, db, config):
+        seed_series(db, reality_off_since(14), days=21, tag='reality')
+        incident(db, 'inbound_drop:reality', opened_h_ago=13.5 * 24)
+        alerts, _ = drop_alerts(config)
+        assert 'inbound_drop:reality' in alerts                    # the noise, as on prod
+        assert '0 за 8 ч' in alerts['inbound_drop:reality'].title
+        switch_off(db, 'reality', saved_h_ago=14 * 24)
+        check = named_check(config, 'check_inbound_drop')
+        m = mgr(db, config, check)
+        for _ in range(am.RECOVERY_TICKS + 1):
+            check.cache['at'] = 0.0
+            m.run_once()
+        assert not m._state['inbound_drop:reality'].open
+        assert texts(m) == []                                       # no page, no «Восстановилось»
+
+    def test_it_is_judged_and_never_pages(self, db, config):
+        seed_series(db, reality_off_since(2), days=10, tag='reality')
+        assert 'inbound_drop:reality' in drop_alerts(config)[0]
+        switch_off(db, 'reality', saved_h_ago=48)
+        result = named_check(config, 'check_inbound_drop')()
+        assert 'inbound_drop:reality' not in {a.key for a in result[1]}
+        assert 'inbound_drop:reality' in result[2] and 'inbound_drop:reality' in result[3]
+
+    def test_its_hours_join_the_journal(self, db, config):
+        seed_series(db, reality_off_since(2), days=10, tag='reality')
+        switch_off(db, 'reality', saved_h_ago=48)
+        drop_alerts(config)
+        [[start, end]] = journal(db)['reality']
+        assert end is None
+        assert abs(datetime.fromisoformat(start) - hours_ago(48)) < timedelta(minutes=1)
+
+    def test_switched_back_on_the_tail_has_no_verdict(self, db, config):
+        # off for two days, on again two hours ago: users come back at their
+        # next profile fetch
+        seed_series(db, reality_off_since(2), days=10, tag='reality')
+        set_journal(db, reality=[(50, 2)])
+        alerts, judged = drop_alerts(config)
+        assert 'inbound_drop:reality' not in alerts and 'inbound_drop:reality' not in judged
+
+    def test_the_off_days_stay_out_of_the_baseline(self, db, config):
+        # off for five days a week ago: those zeros are not "usual"
+        seed_series(db, lambda h: 0 if (h < 8.5 or 6 * 24 <= h < 11 * 24) else 10,
+                    days=21, tag='reality')
+        set_journal(db, reality=[(11 * 24, 6 * 24)])
+        alerts, _ = drop_alerts(config)
+        assert '0 из ~240' in alerts['inbound_drop:reality'].detail
+
+
+def pager_alerts(config):
+    result = named_check(config, 'check_protocol_probe_down')()
+    return {a.key: a for a in result[1]}
+
+
+def seed_all_but(db, dark, *, alive_fail=False):
+    for tag in ('reality', 'hy2', 'ws', 'stls'):
+        seed_window(db, tag, 0 if tag == dark else 8, alive_fail=alive_fail)
+
+
+def expire_cooldown(m, key):
+    m._state[key].last_fired_ts -= am.REPEAT_COOLDOWN_S + 1
+
+
+class TestProtocolDownRepeats:
+    """2026-11-19…12-04: ws, dead and demoted for everyone by DPIMonitor's
+    probe_bulk since 11-13, paged critical 177 times; the direct SSH path
+    (warn, dashboard only) left 177 rows. Only a critical alert of a
+    protocol users are still handed first repeats every two hours (§78)."""
+
+    def test_a_protocol_demoted_for_everyone_is_said_once(self, db, config):
+        seed_all_but(db, 'ws')
+        demote_by_monitor(db, 'ws', since_h=21 * 24)
+        alert = pager_alerts(config)['protocol_down:ws']
+        assert alert.severity == 'critical' and alert.repeat is False
+        assert 'Понижен для всех' in alert.detail
+        m = mgr(db, config, named_check(config, 'check_protocol_probe_down'))
+        m.run_once()
+        m.run_once()                                      # min_cycles = 2
+        assert len(texts(m)) == 1
+        expire_cooldown(m, 'protocol_down:ws')
+        m.run_once()
+        assert len(texts(m)) == 1                         # no second page two hours on
+        seed_all_but(db, None)                            # ws answers again
+        ticks(m)
+        closed = [t for t in texts(m) if t.startswith('✅')]
+        assert len(closed) == 1 and 'protocol_down:ws' in closed[0]
+
+    def test_a_hand_demotion_too(self, db, config):
+        seed_all_but(db, 'ws')
+        demote_by_hand(db, 'ws')
+        assert pager_alerts(config)['protocol_down:ws'].repeat is False
+
+    def test_a_protocol_users_get_first_still_repeats(self, db, config):
+        seed_all_but(db, 'ws')
+        alert = pager_alerts(config)['protocol_down:ws']
+        assert alert.repeat is True and 'Понижен' not in alert.detail
+        m = mgr(db, config, named_check(config, 'check_protocol_probe_down'))
+        m.run_once()
+        m.run_once()
+        expire_cooldown(m, 'protocol_down:ws')
+        m.run_once()
+        assert len(texts(m)) == 2
+
+    def test_a_demotion_on_one_network_is_not_for_everyone(self, db, config):
+        seed_all_but(db, 'ws')
+        demote_by_hand(db, 'ws', asn='AS12389')
+        assert pager_alerts(config)['protocol_down:ws'].repeat is True
+
+    def test_the_ssh_path_is_said_once(self, db, config):
+        seed_all_but(db, None)
+        seed_window(db, 'ssh', 0, alive_fail=False)
+        alert = pager_alerts(config)['protocol_down:ssh']
+        assert alert.severity == 'warn' and alert.repeat is False
+
+    def test_a_degraded_protocol_is_said_once(self, db, config):
+        seed_all_but(db, None)
+        seed_window(db, 'stls', 1)                        # alive, 3/30 ok
+        alert = pager_alerts(config)['protocol_down:stls:degraded']
+        assert alert.severity == 'warn' and alert.repeat is False
+
+    def test_demotions_that_cannot_be_read_never_silence_the_pager(self, db, config):
+        seed_all_but(db, 'ws')
+        db.set_setting('cascade_auto', '{not json')
+        assert pager_alerts(config)['protocol_down:ws'].repeat is True
+        with patch('bot.services.demotion_spans.global_demotions', side_effect=RuntimeError('boom')):
+            assert pager_alerts(config)['protocol_down:ws'].repeat is True
+
+
+class TestQuietClose:
+    """A key in a check's quiet set closes without «Восстановилось» (§78)."""
+
+    def _manager(self, db, config):
+        check = Script(multi='protocol_down:')
+        check.out = [Alert(key='protocol_down:reality', severity='critical', min_cycles=1, title='t')]
+        m = mgr(db, config, check)
+        m.run_once()
+        assert m._state['protocol_down:reality'].open and len(texts(m)) == 1
+        return m, check
+
+    def test_quiet(self, db, config):
+        m, _check = self._manager(db, config)
+        m._checks[0] = lambda: ('protocol_down:', [], frozenset({'protocol_down:reality'}),
+                                frozenset({'protocol_down:reality'}))
+        ticks(m)
+        assert not m._state['protocol_down:reality'].open
+        assert recovered(m) == []
+        assert m._state['protocol_down:reality'].last_fired_ts == 0.0   # a new incident pages at once
+
+    def test_announced_otherwise(self, db, config):
+        m, _check = self._manager(db, config)
+        m._checks[0] = lambda: ('protocol_down:', [], frozenset({'protocol_down:reality'}), frozenset())
+        ticks(m)
+        assert len(recovered(m)) == 1
 
 
 class TestReporterKeys:
