@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§78: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§79: index at the end of this file, text in `docs/insights/`.
 
 ---
 
