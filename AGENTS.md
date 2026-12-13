@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§78: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§79: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -199,6 +199,7 @@ Files with this mark: `test_database.py`, `test_security.py`, `test_state_machin
 | `skills/` (a new Hermes skill) | `HERMES_SKILLS` in `scripts/service_backup.py` (a test keeps them equal) |
 | `scripts/server_first_front.py`, `systemd/server-first-front.service`, `scripts/install_server_first_front.sh` | `tests/unit/test_server_first_front.py`, `tests/unit/test_install_server_first_front_sh.py`; re-run the installer on entry after the script changes |
 | VPN's manual picks in the Clash profile (`SubscriptionService._clash_manual_picks`, the groups of `build_clash_config`) | `tests/integration/test_clash_channels.py`, `tests/integration/test_clash_profile.py`, `tests/integration/test_server_first_profile.py`, `tests/integration/test_clash_manual_pick_stand.py` (`requires_docker`, a real mihomo); `docs/flows/06-subscription-serving.md` (C14); the client's `nekoSelectionOf` (lib/neko/zones.dart) reads VPN's members (§79) |
+| `bot/services/client_mode.py` (the NekoVPN app's `neko_mode`, kept per user), `WebAppServer._schedule_neko_app`, the «Выбор сервера» row of the dashboard's user card | `tests/integration/test_client_mode.py`; the client's `nekoModeOf` (lib/neko/zones.dart) sends the same values; `docs/flows/06-subscription-serving.md` (C6); §79 |
 | `SubscriptionService.SERVER_FIRST_MARKER` / the `-sf` twins | the client repo's `nekoServerFirstMarker` (core/neko_server_first.go, the same string), `tests/integration/test_server_first_profile.py` |
 | `bot/services/email_link.py` (codes, the link rules), the email prompts in `bot/handlers/messages.py`, `EmailLoginHandler` / `EmailCodeFlowHandler` / `arm_email_prompt` | `tests/integration/test_email_link.py`, `tests/unit/test_pending_email.py`; its table stays in `BOT_DB_LEFT_OUT` in `scripts/service_backup.py` (a test keeps them equal); §68 |
 | A route with a token in its path or a credential in its query | `_TOKEN_AFTER` / `SECRET_PARAMS` in `bot/utils/access_log.py` (the access log redacts them, §65), `tests/unit/test_access_log.py`, `tests/integration/test_access_log_redaction.py` |
