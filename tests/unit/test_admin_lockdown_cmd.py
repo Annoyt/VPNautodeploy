@@ -48,6 +48,29 @@ DEFAULT_STATE = {'mode': 'auto', 'active': False, 'since': None, 'by': 'system',
 SIGNATURE = ('прямые протоколы (reality, hy2, hy2t, stls) не отвечают 20+ мин, '
              'CF-фронт (ws) жив')
 
+# The moment every card in this file is rendered at, unless a test moves
+# it. The card prints ``HH:MM UTC`` for today and ``DD.MM HH:MM UTC`` for
+# any other day. Read from the real clock, "30 minutes ago" was yesterday
+# for the first 30 minutes of every UTC day, and the tests failed then.
+NOON = datetime(2026, 9, 6, 12, 0, 0)
+
+
+class OpsClock(datetime):
+    """``datetime`` as bot/handlers/admin/ops.py sees it in this file:
+    the real class, except that ``utcnow()`` answers ``moment``."""
+    moment = NOON
+
+    @classmethod
+    def utcnow(cls):
+        return cls.moment
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    """Every test reads NOON; ``clock(datetime(...))`` moves it for one test."""
+    monkeypatch.setattr('bot.handlers.admin.ops.datetime', OpsClock)
+    return lambda moment: monkeypatch.setattr(OpsClock, 'moment', moment)
+
 
 @pytest.fixture
 def db(tmp_path):
@@ -85,7 +108,7 @@ def no_module():
 
 
 def iso_ago(**kw) -> str:
-    return (datetime.utcnow() - timedelta(**kw)).replace(microsecond=0).isoformat()
+    return (OpsClock.utcnow() - timedelta(**kw)).replace(microsecond=0).isoformat()
 
 
 def seed(db, **fields) -> dict:
@@ -201,6 +224,24 @@ class TestOverview:
         since = iso_ago(days=2)
         seed(db, active=True, since=since, by='auto:probe_signature')
         assert f'АКТИВЕН с {since[8:10]}.{since[5:7]} {since[11:16]} UTC' in text_of(handler)
+
+    def test_since_before_midnight_is_dated_right_after_it(self, handler, db, clock):
+        """Read at 00:04, a lockdown raised at 23:34 is yesterday's: it
+        carries its date, though it is 30 minutes old."""
+        clock(datetime(2026, 9, 7, 0, 4))
+        since = iso_ago(minutes=30)
+        seed(db, active=True, since=since, by='auto:probe_signature', last_change=since)
+        text = text_of(handler)
+        assert 'статус: 🔴 АКТИВЕН с 06.09 23:34 UTC (auto:probe_signature)' in text
+        assert 'последнее изменение: 06.09 23:34 UTC' in text
+
+    def test_since_after_midnight_is_today(self, handler, db, clock):
+        clock(datetime(2026, 9, 7, 0, 50))
+        since = iso_ago(minutes=30)
+        seed(db, active=True, since=since, by='auto:probe_signature', last_change=since)
+        text = text_of(handler)
+        assert 'статус: 🔴 АКТИВЕН с 00:20 UTC (auto:probe_signature)' in text
+        assert 'последнее изменение: 00:20 UTC' in text
 
     def test_mode_off_reads_as_pinned(self, handler, db):
         seed(db, mode='off', by='admin:7', reason='снято оператором (/lockdown off)')

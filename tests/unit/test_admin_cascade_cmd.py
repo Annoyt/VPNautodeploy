@@ -40,6 +40,29 @@ DEFAULT = list(MK.DEFAULT_CASCADE_ORDER)          # hy2t stls ws hy2 reality
 DARK = 'пробы 0/30 за 45 мин (DARK)'
 HSFAIL = 'reality hsfail 879 / conn 0 за 2 ч'
 
+# The moment every card in this file is rendered at, unless a test moves
+# it. The card prints ``HH:MM UTC`` for today and ``DD.MM HH:MM UTC`` for
+# any other day. Read from the real clock, "40 minutes ago" was yesterday
+# for the first 40 minutes of every UTC day, and the tests failed then.
+NOON = datetime(2026, 9, 6, 12, 0, 0)
+
+
+class OpsClock(datetime):
+    """``datetime`` as bot/handlers/admin/ops.py sees it in this file:
+    the real class, except that ``utcnow()`` answers ``moment``."""
+    moment = NOON
+
+    @classmethod
+    def utcnow(cls):
+        return cls.moment
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    """Every test reads NOON; ``clock(datetime(...))`` moves it for one test."""
+    monkeypatch.setattr('bot.handlers.admin.ops.datetime', OpsClock)
+    return lambda moment: monkeypatch.setattr(OpsClock, 'moment', moment)
+
 
 @pytest.fixture
 def db(tmp_path):
@@ -64,7 +87,7 @@ def handler(db):
 
 
 def iso_ago(**kw) -> str:
-    return (datetime.utcnow() - timedelta(**kw)).replace(microsecond=0).isoformat()
+    return (OpsClock.utcnow() - timedelta(**kw)).replace(microsecond=0).isoformat()
 
 
 def meta(reason=DARK, since=None) -> dict:
@@ -236,6 +259,20 @@ class TestOverview:
         since = iso_ago(days=3)
         seed_auto(db, global_={'ws': meta(since=since)})
         assert f"с {since[8:10]}.{since[5:7]} {since[11:16]} UTC" in text_of(handler)
+
+    def test_since_before_midnight_is_dated_right_after_it(self, handler, db, clock):
+        """Read at 00:04, a demotion of 23:24 is yesterday's: it carries
+        its date, though it is 40 minutes old."""
+        clock(datetime(2026, 9, 7, 0, 4))
+        seed_auto(db, global_={'ws': meta(since=iso_ago(minutes=40))})
+        assert line_for(text_of(handler), 'ws').endswith(
+            f"⬇︎ авто: {DARK}, с 06.09 23:24 UTC")
+
+    def test_since_after_midnight_is_today(self, handler, db, clock):
+        clock(datetime(2026, 9, 7, 0, 50))
+        seed_auto(db, global_={'ws': meta(since=iso_ago(minutes=40))})
+        assert line_for(text_of(handler), 'ws').endswith(
+            f"⬇︎ авто: {DARK}, с 00:10 UTC")
 
     def test_bad_json_is_treated_as_empty_not_an_error(self, handler, db):
         db.set_setting(CASCADE_AUTO_KEY, '{oops')
