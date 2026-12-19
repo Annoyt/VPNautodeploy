@@ -90,7 +90,8 @@ The profiles name entry by `radar` (`ENTRY_PUBLIC_HOST`, §63), so nobody needed
 - **Off by default:** it runs only with `RU_REACH_TARGETS` in the bot's `.env`, comma-separated `host:port[/path]`, at most three. Every run sends those names to Globalping, a third party.
 - **The finding:** `entry_ru:<host>:<port>`, critical, when two thirds or more of 4+ finished probes (6 asked) timed out before TLS finished.
 - **What counts as an answer:** any HTTP status. A TLS alert, a refused connection or a slow first byte count as neither an answer nor a block.
-- **Not looked:** Globalping refusing, a measurement unfinished after 45 s, or fewer than 4 probes.
+- **Not looked:** Globalping never taking the measurement, a measurement unfinished after 60 s, or fewer than 4 probes.
+- **Retries.** Entry's own connections out are filtered too. On 2026-12-19 about one in three to Globalping's API hung in the TLS handshake, and the first run on prod lost radar's measurement to one failed poll. A failed request (8 s) is now tried again until the wait runs out; the measurement goes on meanwhile.
 - **The measured case:** on 2026-12-17 and 12-19, 12 of 12 Russian probes timed out to `radar.nekoweather.xyz:8443`, while DE (`212.60.153.208:443`) answered 12 of 12.
 - **Rate:** one run every 15 min with two targets is 48 probe results an hour. Globalping allows 250 an hour without a token.
 
