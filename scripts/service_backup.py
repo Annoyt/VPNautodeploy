@@ -1023,8 +1023,10 @@ RESTORE_ORDER = """\
       версия — `nekovpn-facts/hermes-pip-freeze.txt`. Если `~/.hermes` была ссылкой (v0.23 →
       `/root/.hermes-v023`), файлы лежат под настоящим каталогом, ссылка — рядом.
 4. **Новый адрес** entry или exit: `ENTRY_NODE_IP` / `EXIT_NODE_IP` в .env, DNS доменов, правила
-   DOCKER-USER (`entry-fw-*`); при новом адресе entry — новый сертификат перегона
-   (`hop_tls.py init --force --ip`) и его пин на exit (§53).
+   DOCKER-USER (`entry-fw-*`). Новый адрес entry — по `docs/runbooks/entry_new_address.md`
+   (§80): имена в Cloudflare (`scripts/cf_dns.py`), туннели exit и DE
+   (`scripts/install_revssh.sh --entry`). Сертификат перегона не меняется: exit ходит на
+   `HOP_TLS_IP` и уводит его в туннель (§53, §63).
 """
 
 

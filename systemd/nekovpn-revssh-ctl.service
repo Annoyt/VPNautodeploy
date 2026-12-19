@@ -1,0 +1,20 @@
+[Unit]
+Description=NekoVPN reverse SSH tunnel exit -> entry, control only: the bot's Telegram proxy, the panel, exit's sshd, the hop to entry (AGENTS.md §64)
+Documentation=file:///opt/vpn-bot/docs/runbooks/entry_new_address.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Caddy, the DPI reporter, the hy2 relay and the unit agent dial the hop at
+# HOP_TLS_IP:8448 (the address on the hop's certificate, §53, §63); this
+# REDIRECT takes it into the -L forward below, whatever entry's address is now.
+ExecStartPre=/bin/sh -c 'iptables -t nat -C OUTPUT -d 130.49.146.10/32 -p tcp --dport 8448 -m comment --comment nekovpn-revssh-hop -j REDIRECT --to-ports 18448 2>/dev/null || iptables -t nat -A OUTPUT -d 130.49.146.10/32 -p tcp --dport 8448 -m comment --comment nekovpn-revssh-hop -j REDIRECT --to-ports 18448'
+# Entry's address and key: /etc/nekovpn-revssh/ssh_config (install_revssh.sh --role exit).
+ExecStart=/usr/bin/ssh -F /etc/nekovpn-revssh/ssh_config -N -R 127.0.0.1:19426:127.0.0.1:2026 -R 127.0.0.1:19888:127.0.0.1:8888 -R 127.0.0.1:19423:127.0.0.1:22 -L 127.0.0.1:18448:127.0.0.1:8448 entry-node
+Restart=always
+RestartSec=3
+MemoryMax=64M
+LimitNOFILE=65536:524288
+
+[Install]
+WantedBy=multi-user.target

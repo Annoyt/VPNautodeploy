@@ -1,0 +1,20 @@
+[Unit]
+Description=NekoVPN reverse SSH tunnel exit -> entry, users' traffic: Reality, stls, ssh-exit, hy2 over wstunnel (AGENTS.md §64)
+Documentation=file:///opt/vpn-bot/docs/runbooks/entry_new_address.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+# Entry's address, the account, the key and the pinned host key are in
+# /etc/nekovpn-revssh/ssh_config (scripts/install_revssh.sh --role exit). The
+# server speaks first through sf.py: on entry's address the filter drops a flow
+# whose first payload comes from the client (§64, §80).
+ExecStart=/usr/bin/ssh -F /etc/nekovpn-revssh/ssh_config -N -R 127.0.0.1:19441:127.0.0.1:443 -R 127.0.0.1:19442:127.0.0.1:8444 -R 127.0.0.1:19422:127.0.0.1:22022 -R 127.0.0.1:19460:127.0.0.1:19460 entry-node
+Restart=always
+RestartSec=3
+MemoryMax=128M
+# One open file per forwarded connection; 1024 ran out on 2026-11-20 (§64).
+LimitNOFILE=65536:524288
+
+[Install]
+WantedBy=multi-user.target
