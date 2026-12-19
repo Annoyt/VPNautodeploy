@@ -175,6 +175,39 @@ class TestCollector:
         assert got == {'entry_ru:radar.nekoweather.xyz:8443': None,
                        'entry_ru:212.60.153.208:443': {'probes': 6, 'answered': 6, 'blocked': 0}}
 
+    def test_a_request_that_fails_is_tried_again(self):
+        """2026-12-19: one in three of entry's connections to the API hung in
+        the TLS handshake; the first run lost radar's measurement to one poll."""
+        hc = _hc()
+
+        class Flaky(FakeGlobalping):
+            def __init__(self, polls, fail):
+                super().__init__(polls)
+                self.fail = list(fail)      # one flag per call: raise or answer
+
+            def __call__(self, url, body=None, timeout=20):
+                assert timeout == hc.RU_REACH_REQUEST_S
+                if self.fail and self.fail.pop(0):
+                    self.calls.append((url, body))
+                    raise OSError('The handshake operation timed out')
+                return super().__call__(url, body, timeout)
+        # the start fails once, then a poll fails, then junk, then it is done
+        gp = Flaky([measurement(status='in-progress'), ['junk'], measurement(*[TLS_TIMEOUT] * 6)],
+                   fail=[True, False, False, True, False, False])
+        clock = Clock()
+        got = hc.collect_ru_reach([RADAR], request=gp, sleep=clock.sleep, clock=clock)
+        assert got == {'entry_ru:radar.nekoweather.xyz:8443': {'probes': 6, 'answered': 0, 'blocked': 6}}
+        assert [c[1] is not None for c in gp.calls] == [True, True, False, False, False, False]
+        assert hc.RU_REACH_REQUEST_S == 8 and hc.RU_REACH_WAIT_S == 60
+
+    def test_a_start_that_never_succeeds_is_not_looked(self):
+        hc = _hc()
+        clock = Clock()
+        got = hc.collect_ru_reach([RADAR], request=FakeGlobalping([], fail_post=True),
+                                  sleep=clock.sleep, clock=clock)
+        assert got == {'entry_ru:radar.nekoweather.xyz:8443': None}
+        assert hc.RU_REACH_WAIT_S <= clock.t <= hc.RU_REACH_WAIT_S + hc.RU_REACH_POLL_S
+
     def test_no_targets_asks_nothing(self):
         hc = _hc()
         gp = FakeGlobalping([])
