@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§79: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§80: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -198,6 +198,8 @@ Files with this mark: `test_database.py`, `test_security.py`, `test_state_machin
 | `scripts/service_backup.py` (what goes in), `bot/services/backups.py`, `scripts/backup_send.py`, `scripts/install_service_backup.sh`, `systemd/nekovpn-backup.{service,timer}` | `tests/unit/test_service_backup.py`, `tests/integration/test_backup_send.py`, `tests/integration/test_backup_alert.py`, `tests/unit/test_install_service_backup_sh.py`, `docs/runbooks/backup_restore.md` (its check block runs in the tests); re-run `install_service_backup.sh` on entry after the script changes |
 | `skills/` (a new Hermes skill) | `HERMES_SKILLS` in `scripts/service_backup.py` (a test keeps them equal) |
 | `scripts/server_first_front.py`, `systemd/server-first-front.service`, `scripts/install_server_first_front.sh` | `tests/unit/test_server_first_front.py`, `tests/unit/test_install_server_first_front_sh.py`; re-run the installer on entry after the script changes |
+| `scripts/install_revssh.sh`, `scripts/sf_proxycommand.py`, `systemd/nekovpn-revssh{,-ctl,-de}.service` (the tunnels to entry from exit and DE) | `tests/unit/test_install_revssh_sh.py` (the forwards the rest expects), `tests/unit/test_sf_proxycommand.py`, `docs/runbooks/entry_new_address.md` and `tests/unit/test_entry_new_address_runbook.py`; a changed forward also needs entry's haproxy fronts, `PermitListen` for `nekovpn-de` (§70) and the healthcheck's tunnel watch (§64); re-run the installer on exit and DE after a change (§80) |
+| `scripts/cf_dns.py` (the service's names in Cloudflare) | `tests/unit/test_cf_dns.py`, `docs/runbooks/entry_new_address.md` |
 | VPN's manual picks in the Clash profile (`SubscriptionService._clash_manual_picks`, the groups of `build_clash_config`) | `tests/integration/test_clash_channels.py`, `tests/integration/test_clash_profile.py`, `tests/integration/test_server_first_profile.py`, `tests/integration/test_clash_manual_pick_stand.py` (`requires_docker`, a real mihomo); `docs/flows/06-subscription-serving.md` (C14); the client's `nekoSelectionOf` (lib/neko/zones.dart) reads VPN's members (§79) |
 | `bot/services/client_mode.py` (the NekoVPN app's `neko_mode`, kept per user), `WebAppServer._schedule_neko_app`, the «Выбор сервера» row of the dashboard's user card | `tests/integration/test_client_mode.py`; the client's `nekoModeOf` (lib/neko/zones.dart) sends the same values; `docs/flows/06-subscription-serving.md` (C6); §79 |
 | `SubscriptionService.SERVER_FIRST_MARKER` / the `-sf` twins | the client repo's `nekoServerFirstMarker` (core/neko_server_first.go, the same string), `tests/integration/test_server_first_profile.py` |
@@ -337,3 +339,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §77. Units: each protocol in a container of its own, its users from the bot (2026-12-03) — [docs/insights/77-units-protocols-in-containers-of-their-own.md](docs/insights/77-units-protocols-in-containers-of-their-own.md)
 - §78. Certificates and a fresh hy2 session in the healthcheck; no repeats for what the operator already acted on (2026-12-04) — [docs/insights/78-certificates-and-a-fresh-hy2-session.md](docs/insights/78-certificates-and-a-fresh-hy2-session.md)
 - §79. A manual pick keeps a way out: each server in VPN is «server → Cascade» (2026-12-04) — [docs/insights/79-a-manual-pick-keeps-a-way-out.md](docs/insights/79-a-manual-pick-keeps-a-way-out.md)
+- §80. Entry's second address filtered from Russia; the tunnels to entry and the address change in the repo (2026-12-15 … 12-17) — [docs/insights/80-entry-s-second-address-filtered-the-tunnels-in-the-repo.md](docs/insights/80-entry-s-second-address-filtered-the-tunnels-in-the-repo.md)
