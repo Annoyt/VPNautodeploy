@@ -86,6 +86,14 @@ The profiles name entry by `radar` (`ENTRY_PUBLIC_HOST`, §63), so nobody needed
   The key is then reported unjudged, and the bot keeps it as it was.
 - **On entry.** The timer runs a root-owned copy of the script. Re-run `scripts/install_protocol_healthcheck.sh` on entry after the deploy.
 
+**A look from Russia (G6, the check point outside our servers).** Beside the layers, the healthcheck can ask Globalping's probes in Russia for an HTTPS HEAD to each target, as a user's phone would.
+- **Off by default:** it runs only with `RU_REACH_TARGETS` in the bot's `.env`, comma-separated `host:port[/path]`, at most three. Every run sends those names to Globalping, a third party.
+- **The finding:** `entry_ru:<host>:<port>`, critical, when two thirds or more of 4+ finished probes (6 asked) timed out before TLS finished.
+- **What counts as an answer:** any HTTP status. A TLS alert, a refused connection or a slow first byte count as neither an answer nor a block.
+- **Not looked:** Globalping refusing, a measurement unfinished after 45 s, or fewer than 4 probes.
+- **The measured case:** on 2026-12-17 and 12-19, 12 of 12 Russian probes timed out to `radar.nekoweather.xyz:8443`, while DE (`212.60.153.208:443`) answered 12 of 12.
+- **Rate:** one run every 15 min with two targets is 48 probe results an hour. Globalping allows 250 an hour without a token.
+
 ## Lessons
 
 - An address of entry lasts weeks. Keep the next one ready (G4): a second address or host before it is needed, with the names and the tunnels changed by one script each.
@@ -106,3 +114,9 @@ The profiles name entry by `radar` (`ENTRY_PUBLIC_HOST`, §63), so nobody needed
   - the threshold and the morning of 15.12;
   - the wiring into the report;
   - the bot side: it reaches Telegram, and is kept while entry could not look.
+- `tests/integration/test_ru_reach.py` covers `entry_ru:*`:
+  - the setting parsed strictly;
+  - the API's shapes: answered, blocked, neither;
+  - a measurement as a user would ask, polled to its end, given up after the wait;
+  - the two-thirds threshold;
+  - the bot side.
