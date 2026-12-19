@@ -55,20 +55,51 @@ class E2EStack:
         ))
         return chat_id
 
+    def wait_user(self, chat_id: str, timeout: float = 6.0, **expected):
+        """Poll the DB until the user's row has every expected column value
+        in one read; returns that row.
+
+        Name every column the test is about, not the status alone. A
+        dashboard action writes the user in more than one save: the status
+        first, then the quota of a paid grant or the reject count. A test
+        that waited for the status and then read the other column off the
+        same row could read it between the two saves (CI, 2026-12-19).
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            u = self.db.get_user(chat_id)
+            seen = None if u is None else {c: getattr(u, c) for c in expected}
+            if seen == expected:
+                return u
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.2)
+        if seen is None:
+            raise AssertionError(f"{chat_id}: no such user after {timeout}s")
+        late = '; '.join(
+            f"expected {col} {want!r}, still {seen[col]!r}"
+            for col, want in expected.items() if seen[col] != want)
+        raise AssertionError(f"{chat_id}: {late} after {timeout}s")
+
     def wait_status(self, chat_id: str, expected: str, timeout: float = 6.0):
         """Poll the DB until the user reaches the expected status."""
-        deadline = time.time() + timeout
-        last = None
-        while time.time() < deadline:
-            u = self.db.get_user(chat_id)
-            last = u.status if u else None
-            if last == expected:
-                return u
-            time.sleep(0.2)
-        raise AssertionError(
-            f"{chat_id}: expected status {expected!r}, still {last!r} "
-            f"after {timeout}s"
-        )
+        return self.wait_user(chat_id, timeout=timeout, status=expected)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_admin_budget():
+    """Every test starts with the whole admin rate-limit budget.
+
+    The limiter counts 60 requests a minute by client address, in one place
+    for the process: every test of the stage, and every server a test
+    starts, spent the same budget from 127.0.0.1. The stage had used 52 of
+    the 60 by the end of the bot-token tests (measured 2026-12-19), so a
+    test passed or failed by what ran before it. That day the pages of two
+    failed tests, left open on the Users tab, re-read the list on every
+    later user_update and took the rest: a third test's POST got a 429.
+    """
+    from bot.utils import rate_limit
+    rate_limit._admin_rate_limiter.reset('127.0.0.1')
 
 
 @pytest.fixture(scope='session')
