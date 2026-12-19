@@ -211,6 +211,22 @@ TUNNEL_PROCS = ('sshd', 'sshd-session')
 TUNNEL_FD_SHARE = 0.5          # a session past half its open-files limit: page
 TUNNEL_QUEUE_GAP_S = 2.0       # the accept queues are read twice, this far apart
 TUNNEL_KEYS = ('entry_tunnel:fd', 'entry_tunnel:queue')
+# Users' first bytes that never reach entry (IMPROVEMENT_PLAN G6; AGENTS.md
+# §80). The filter lets the TCP handshake through and drops the client's first
+# payload, so haproxy gets no ClientHello, learns no SNI and hands the
+# connection to its decoy, which sends nothing back. From 11:00 UTC on
+# 2026-12-15 every connection from outside on :8443 ended so (about 2,800 a
+# day) and none carried data; until 09:00 UTC 100–190 an hour carried data and
+# one or two a day were empty. The probes run on entry and stayed green.
+FRONT_LOGS = ('/var/log/haproxy.log.1', '/var/log/haproxy.log')   # older first
+FRONT_NAME = 'xray_in'          # haproxy's frontend on :8443
+FRONT_WINDOW_MIN = 120        # night hours on 15.12 had 6–29 empty an hour
+FRONT_SILENT_MIN = 15           # empty connections from outside in the window
+FRONT_DATA_SHARE = 0.05         # ... and fewer than this share carried data
+FRONT_TAIL_BYTES = 4 * 1024 * 1024
+FRONT_KEY = 'entry_front:silent'
+FRONT_NEXT = ("docs/runbooks/entry_new_address.md (§80): проверить из РФ (Globalping, HTTPS на "
+              "radar:8443); если TLS висит у всех — адрес entry режут, нужен новый (AdminVPS)")
 
 # One definition with the pager, the monitor and /protocols (probe_rules,
 # IMPROVEMENT_PLAN F, B5). Until 2026-11 this script called a window
@@ -1256,10 +1272,105 @@ def collect_layer_b(env: Optional[dict] = None) -> dict:
         out['tunnels'] = collect_entry_tunnels()
     except Exception:                         # noqa: BLE001 - not looked, never "fine"
         out['tunnels'] = None
+    try:
+        out['front'] = collect_entry_front()
+    except Exception:                         # noqa: BLE001 - not looked, never "fine"
+        out['front'] = None
     if errors:
         out['ok'] = False
         out['error'] = '; '.join(errors)
     return out
+
+
+def _rfc3339_utc(stamp) -> Optional[datetime]:
+    """rsyslog's RFC 3339 stamp (``2026-12-17T07:34:32.613755+00:00``) as
+    naive UTC; None for anything else, a stamp without an offset included."""
+    try:
+        ts = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return None
+    if ts.tzinfo is None:
+        return None
+    return ts.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _outside(ip: str) -> bool:
+    """A client address on the internet: not loopback, private, link-local
+    (the bot, the probes, the server-first front, docker), nor unreadable."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    if addr.version == 6 and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    return not (addr.is_private or addr.is_loopback or addr.is_link_local
+                or addr.is_unspecified)
+
+
+def parse_front_log(lines, since: datetime, frontend: str = FRONT_NAME) -> Tuple[int, int, int]:
+    """(data, zero, stamped) over haproxy's tcplog lines as rsyslog writes them:
+
+        <stamp> <host> haproxy[<pid>]: <ip>:<port> [<accept date>] <frontend>
+            <backend>/<server> <Tw/Tc/Tt> <bytes> <state> ...
+
+    ``data``/``zero``: connections from outside to ``frontend`` logged at or
+    after ``since`` (naive UTC) whose server sent the client some bytes / none.
+    ``stamped``: lines whose stamp this reader understood, in or out of the
+    window. Pure."""
+    data = zero = stamped = 0
+    for line in lines or ():
+        parts = str(line).split()
+        if len(parts) < 10:
+            continue
+        ts = _rfc3339_utc(parts[0])
+        if ts is None:
+            continue
+        stamped += 1
+        if ts < since or parts[5] != frontend:
+            continue
+        host, sep, _port = parts[3].rpartition(':')
+        if not sep or not _outside(host.strip('[]')):
+            continue
+        try:
+            sent = int(parts[8])            # '+512' under logasap reads as 512
+        except ValueError:
+            continue
+        if sent > 0:
+            data += 1
+        else:
+            zero += 1
+    return data, zero, stamped
+
+
+def collect_entry_front(paths=FRONT_LOGS, now: Optional[datetime] = None,
+                        tail_bytes: int = FRONT_TAIL_BYTES) -> Optional[dict]:
+    """What haproxy saw of users' first bytes on :8443 over the last
+    FRONT_WINDOW_MIN: ``{'window_min', 'data', 'zero'}``. The tails of the
+    rotated and the current log are read (the window may cross midnight's
+    rotation). None: no log could be read, or none of its lines carried a
+    stamp this reader understands; the key then stays as it was."""
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+    lines: List[str] = []
+    readable = False
+    for path in paths:
+        try:
+            with open(path, 'rb') as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - tail_bytes))
+                chunk = fh.read()
+        except OSError:
+            continue
+        readable = True
+        # A line cut in two by the tail loses its stamp, and a line without a
+        # stamp this reader understands is never counted.
+        lines.extend(chunk.decode('utf-8', 'replace').splitlines())
+    if not readable:
+        return None
+    data, zero, stamped = parse_front_log(lines, now - timedelta(minutes=FRONT_WINDOW_MIN))
+    if lines and not stamped:
+        return None
+    return {'window_min': FRONT_WINDOW_MIN, 'data': data, 'zero': zero}
 
 
 def collect_ssh_relay() -> dict:
@@ -2371,6 +2482,32 @@ def entry_tunnels(b: dict) -> Tuple[List[dict], List[str]]:
     return out, []
 
 
+def entry_front_verdict(b: dict) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for users' first bytes on entry's :8443
+    (``collect_entry_front``; AGENTS.md §80, IMPROVEMENT_PLAN G6).
+
+    ``entry_front:silent``, critical: over the window FRONT_SILENT_MIN or
+    more connections from outside got nothing back and fewer than
+    FRONT_DATA_SHARE of them carried data. That is a filter in front of
+    entry's address: the TCP handshake passes, the ClientHello does not, and
+    haproxy hands the connection to its decoy without an SNI. The probes run
+    on entry itself and cannot see it. Not looked: kept as is."""
+    f = b.get('front')
+    if not isinstance(f, dict):
+        return [], [FRONT_KEY]
+    data, zero = f.get('data'), f.get('zero')
+    if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in (data, zero)):
+        return [], [FRONT_KEY]
+    if zero >= FRONT_SILENT_MIN and data < (data + zero) * FRONT_DATA_SHARE:
+        window = f.get('window_min') or FRONT_WINDOW_MIN
+        return [{'key': FRONT_KEY, 'layer': 'b', 'severity': 'critical',
+                 'title': (f'entry: за {window} мин {zero} подключений снаружи на :8443 без '
+                           f'единого байта ответа, с данными {data}: TCP до entry доходит, '
+                           f'первые байты клиентов нет — так режут адрес (§80)'),
+                 'next': FRONT_NEXT}], []
+    return [], []
+
+
 # ---------------------------------------------------------------------------
 # Certificates and a fresh hy2 session (§78): pure verdicts over what layer B
 # (the users' address, the fresh session) and layer C (hysteria's
@@ -2673,7 +2810,7 @@ def unjudged_for(layers: dict, now: Optional[datetime] = None) -> List[str]:
     off = _cascade_off(layers) or frozenset()
     out: List[str] = []
     if b.get('ok'):
-        out += entry_relay(b)[1] + entry_tunnels(b)[1]
+        out += entry_relay(b)[1] + entry_tunnels(b)[1] + entry_front_verdict(b)[1]
         out += [f'entry_dnat:{tag}' for tag in ENTRY_DNAT_FOR
                 if tag not in off and entry_udp_gaps(tag, b) is None]
         out += entry_tls_verdict(b, now)[1] + entry_fresh_verdict(b, off)[1]
@@ -2756,6 +2893,7 @@ def findings_for(layers: dict, now: Optional[datetime] = None) -> List[dict]:
                             'next': udp_gap_next(gaps)})
         out.extend(entry_relay(b)[0])
         out.extend(entry_tunnels(b)[0])
+        out.extend(entry_front_verdict(b)[0])
         stls = (b.get('services') or {}).get('shadow-tls')
         if stls and stls != 'active':
             out.append({'key': 'unit:shadow-tls', 'severity': 'critical', 'layer': 'b',
