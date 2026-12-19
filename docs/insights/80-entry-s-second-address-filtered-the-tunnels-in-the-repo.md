@@ -67,6 +67,33 @@ The profiles name entry by `radar` (`ENTRY_PUBLIC_HOST`, §63), so nobody needed
   - `nekovpn-de-dnat`;
   - root's open-file limits.
 
+## The healthcheck now sees it (IMPROVEMENT_PLAN G6)
+
+- **The key.** `entry_front:silent`, critical, layer B; the bot pages it like any `entry_*` finding.
+- **What it reads.** `collect_entry_front` in `scripts/protocol_healthcheck.py` reads the tails of `/var/log/haproxy.log.1` and `/var/log/haproxy.log`. It counts the connections from outside to `xray_in` (:8443) over the last 120 min: those whose server sent bytes back, and those that got none.
+  - Loopback, private and link-local clients are not counted: the bot, the probes, the server-first front and docker.
+  - A line counts only with rsyslog's RFC 3339 stamp.
+- **When it pages.** At 15 or more empty connections, with fewer than 5 % of all of them carrying data.
+- **The numbers it was set by.**
+  - Normal days: thousands with data and one or two empty.
+  - 15.12, 10:00–12:00 UTC: 1 with data, 129 empty.
+  - The night hours after: 6–29 empty an hour. Hence a window of 120 min rather than 60.
+- **Checked on entry's live log on 2026-12-19.** 1 with data and 244 empty over the last 120 min, and up to 1,369 at midnight: it pages.
+- **When it cannot look:**
+  - no log could be read;
+  - no line of it had a stamp the reader understands.
+
+  The key is then reported unjudged, and the bot keeps it as it was.
+- **On entry.** The timer runs a root-owned copy of the script. Re-run `scripts/install_protocol_healthcheck.sh` on entry after the deploy.
+
+**A look from Russia (G6, the check point outside our servers).** Beside the layers, the healthcheck can ask Globalping's probes in Russia for an HTTPS HEAD to each target, as a user's phone would.
+- **Off by default:** it runs only with `RU_REACH_TARGETS` in the bot's `.env`, comma-separated `host:port[/path]`, at most three. Every run sends those names to Globalping, a third party.
+- **The finding:** `entry_ru:<host>:<port>`, critical, when two thirds or more of 4+ finished probes (6 asked) timed out before TLS finished.
+- **What counts as an answer:** any HTTP status. A TLS alert, a refused connection or a slow first byte count as neither an answer nor a block.
+- **Not looked:** Globalping refusing, a measurement unfinished after 45 s, or fewer than 4 probes.
+- **The measured case:** on 2026-12-17 and 12-19, 12 of 12 Russian probes timed out to `radar.nekoweather.xyz:8443`, while DE (`212.60.153.208:443`) answered 12 of 12.
+- **Rate:** one run every 15 min with two targets is 48 probe results an hour. Globalping allows 250 an hour without a token.
+
 ## Lessons
 
 - An address of entry lasts weeks. Keep the next one ready (G4): a second address or host before it is needed, with the names and the tunnels changed by one script each.
@@ -82,3 +109,14 @@ The profiles name entry by `radar` (`ENTRY_PUBLIC_HOST`, §63), so nobody needed
 - `tests/unit/test_sf_proxycommand.py`: nothing reaches the server before its line; the line goes to ssh whole; a half-close.
 - `tests/unit/test_cf_dns.py`: `set` changes the address only; the token never reaches the output.
 - `tests/unit/test_entry_new_address_runbook.py`: the runbook names what exists, and its ports are the units' forwards.
+- `tests/integration/test_entry_front_silent.py` covers `entry_front:silent`:
+  - the reader and the collector over logs in entry's shape;
+  - the threshold and the morning of 15.12;
+  - the wiring into the report;
+  - the bot side: it reaches Telegram, and is kept while entry could not look.
+- `tests/integration/test_ru_reach.py` covers `entry_ru:*`:
+  - the setting parsed strictly;
+  - the API's shapes: answered, blocked, neither;
+  - a measurement as a user would ask, polled to its end, given up after the wait;
+  - the two-thirds threshold;
+  - the bot side.

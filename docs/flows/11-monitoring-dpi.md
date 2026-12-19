@@ -87,8 +87,12 @@ flowchart TD
     C3 --> C4["Вердикт протоколов и находки"]
     C2 --> C25["Сертификаты: адрес подписок, hysteria, acme.sh"]
     C2 --> C26["Свежая сессия hy2 через probe-proxy"]
+    C2 --> C27["Журнал haproxy: подключения снаружи без данных"]
+    C1 --> C28["Из РФ: пробы Globalping, если цели заданы"]
     C25 --> C4
     C26 --> C4
+    C27 --> C4
+    C28 --> C4
     C4 --> C5["POST /api/healthcheck/report с токеном"]
     C5 --> C6{"Токен, размер, JSON в порядке?"}
     C6 -->|нет| C7["Отказ 403, 413 или 400"]
@@ -359,6 +363,8 @@ flowchart TD
 | C24 | После 2 неудачных минут; `repeat=False` — одно сообщение на инцидент, без повтора раз в 2 ч; восстановление публикуется, следующий инцидент снова пейджит. | `bot/services/alert_manager.py` · `check_exit_reach`; `bot/services/exit_reach.py` · `MIN_CYCLES` |
 | C25 | Слой B: TLS на 127.0.0.1 к порту адреса подписок (`SUB_PUBLIC_URL`, §60) с его именем, системные CA, как у клиента; не принят — второе рукопожатие без проверки, чтобы назвать, что отдают. Слой C: `tls.cert` из конфига каждого hysteria, имена и конец сертификата в файле; где acme.sh ставит каждый домен (`/root/.acme.sh/*/<домен>.conf`: только `Le_Domain`, `Le_Alt`, `Le_NextRenewTimeStr`, `Le_Real*Path`). Имя hy2 — `HY2_SNI`, иначе `HY2_HOST` из `.env` (§78). | `scripts/protocol_healthcheck.py` · `collect_env`; `scripts/protocol_healthcheck.py` · `collect_entry_tls`; `scripts/protocol_healthcheck.py` · `hy_tls_facts`; `scripts/protocol_healthcheck.py` · `acme_installs`; `scripts/protocol_healthcheck.py` · `cert_file_facts` |
 | C26 | Разовый sing-box в контейнере probe-proxy с копией outbound, куда проба шлёт hy2, на 127.0.0.1:189xx, и один запрос через него: новое рукопожатие, а не долгая сессия пробы (её «client connected» был за сутки до 04.12). Вторая попытка — только после неудачи, новым процессом и к другой цели. Конфиг — через stdin, живёт в /tmp контейнера под `timeout`; в ответе пароли и токены вычищены (§78). | `scripts/protocol_healthcheck.py` · `collect_hy2_fresh`; `scripts/protocol_healthcheck.py` · `fresh_config`; `scripts/protocol_healthcheck.py` · `parse_fresh_output`; `scripts/protocol_healthcheck.py` · `collect_all` |
+| C27 | Слой B: хвосты `/var/log/haproxy.log.1` и `/var/log/haproxy.log`, подключения снаружи к `xray_in` (:8443) за 120 мин — с ответом сервера и без единого байта; loopback, частные и link-local адреса не считаются, строка — только с меткой RFC 3339 от rsyslog. Находка `entry_front:silent`, critical: пустых 15 и больше, с данными меньше 5 % — фильтр перед адресом entry пропускает TCP, но не ClientHello (§80). Журнал не прочитан или ни одной понятной метки — ключ не смотрели. | `scripts/protocol_healthcheck.py` · `collect_entry_front`; `scripts/protocol_healthcheck.py` · `parse_front_log`; `scripts/protocol_healthcheck.py` · `entry_front_verdict` |
+| C28 | Рядом со слоями: для каждой цели из `RU_REACH_TARGETS` в `.env` бота (`host:port[/путь]`, не больше трёх; пусто — ничего не спрашиваем) Globalping делает HTTPS HEAD с 6 проб в РФ, как телефон пользователя. Находка `entry_ru:<host>:<port>`, critical: из 4 и больше законченных проб две трети и больше упали по таймауту до конца TLS (§80). Globalping не ответил, замер не кончился за 45 с или проб меньше 4 — ключ не смотрели. | `scripts/protocol_healthcheck.py` · `parse_ru_targets`; `scripts/protocol_healthcheck.py` · `collect_ru_reach`; `scripts/protocol_healthcheck.py` · `summarize_ru_reach`; `scripts/protocol_healthcheck.py` · `ru_reach_verdict`; `scripts/protocol_healthcheck.py` · `collect_all` |
 | D1 | Джоба `dpi_monitor` раз в `DPI_MONITOR_INTERVAL_MIN` (10 мин); ошибка внутри — строка в логе, джоба жива (§29). | `bot/services/notifications.py` · `NotificationService._dpi_monitor_sync`; `bot/services/dpi_monitor.py` · `DPIMonitor.run_once` |
 | D2 | `app_settings.dpi_monitor_enabled` (его переключает `/cascade on` / `off`), без записи — настройка `DPI_MONITOR_ENABLED`. | `bot/services/dpi_monitor.py` · `DPIMonitor.is_enabled` |
 | D3 | Ни понижений, ни возвратов, ни детектора lockdown; состояние не трогается. Так же, когда `app_settings` не читается: пустое состояние стёрло бы все понижения. | `bot/services/dpi_monitor.py` · `DPIMonitor.run_once` |
@@ -545,6 +551,8 @@ flowchart TD
 | C24 | `tests/integration/test_exit_reach.py::TestThroughTheTick::test_pages_once_then_posts_the_recovery`; `tests/integration/test_exit_reach.py::TestThroughTheTick::test_a_restart_does_not_page_again`; `tests/integration/test_exit_reach.py::TestRepeat` |
 | C25 | `tests/integration/test_healthcheck_certs.py::TestTheUsersAddress`; `tests/integration/test_healthcheck_certs.py::TestExitHelpers`; `tests/integration/test_healthcheck_certs.py::TestLayerCOnExit` |
 | C26 | `tests/unit/test_healthcheck_certs.py::TestFreshConfig`; `tests/unit/test_healthcheck_certs.py::TestParseFreshOutput`; `tests/unit/test_healthcheck_certs.py::TestCollectHy2Fresh` |
+| C27 | `tests/integration/test_entry_front_silent.py::TestReader`; `tests/integration/test_entry_front_silent.py::TestCollector`; `tests/integration/test_entry_front_silent.py::TestVerdict`; `tests/integration/test_entry_front_silent.py::TestTheBot` |
+| C28 | `tests/integration/test_ru_reach.py::TestTargets`; `tests/integration/test_ru_reach.py::TestSummary`; `tests/integration/test_ru_reach.py::TestCollector`; `tests/integration/test_ru_reach.py::TestVerdict`; `tests/integration/test_ru_reach.py::TestTheBot` |
 | D1 | `tests/integration/test_dpi_monitor.py::TestSettingsAndScheduling` |
 | D2 | `tests/integration/test_dpi_monitor.py::TestGuards::test_disabled_flag_skips_evaluation_and_leaves_state_untouched`; `tests/integration/test_dpi_monitor.py::TestGuards::test_env_default_applies_only_when_the_setting_is_unset` |
 | D3 | `tests/integration/test_dpi_monitor.py::TestGuards::test_disabled_flag_skips_evaluation_and_leaves_state_untouched`; `tests/integration/test_dpi_monitor.py::TestPersistenceSafety::test_unreadable_settings_skip_the_run_and_keep_every_demotion` |

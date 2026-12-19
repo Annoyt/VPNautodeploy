@@ -646,7 +646,7 @@ class TestEnv:
         monkeypatch.setattr(hc, 'BOT_ENV', str(env))
         got = hc.collect_env()
         assert got == {'ok': True, 'hy2_sni': 'radar.example.org',
-                       'sub_url': 'https://radar.example.org:8443'}
+                       'sub_url': 'https://radar.example.org:8443', 'ru_reach': []}
         assert 'SECRET' not in json.dumps(got)
 
     def test_hy2_sni_wins_over_the_host(self, tmp_path, monkeypatch):
