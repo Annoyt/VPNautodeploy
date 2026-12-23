@@ -146,6 +146,10 @@ services:
       - SF_REALITY_PORT=${SF_REALITY_PORT:-}
       - SF_STLS_PORT=${SF_STLS_PORT:-}
       - NEKO_SF_MIN_VERSION=${NEKO_SF_MIN_VERSION:-}
+      # The front on exit in front of a unit (AGENTS.md §81): empty = no such server.
+      - SF_EXIT_HOST=${SF_EXIT_HOST:-}
+      - SF_EXIT_PORT=${SF_EXIT_PORT:-}
+      - SF_EXIT_UNIT=${SF_EXIT_UNIT:-}
       - XHR_SNI=${XHR_SNI:-}
       - XHR_PATH=${XHR_PATH:-}
       - XHR_PUBLIC_KEY=${XHR_PUBLIC_KEY:-}

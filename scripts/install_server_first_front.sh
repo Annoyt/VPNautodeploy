@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Install the server-first front on ENTRY (IMPROVEMENT_PLAN G4; AGENTS.md §62).
-# Run as root from a copy of the repo:
+# Install the server-first front on ENTRY (IMPROVEMENT_PLAN G4; AGENTS.md §62)
+# or on EXIT, in front of a unit (§81). Run as root from a copy of the repo:
 #
-#     bash install_server_first_front.sh            # install or update, (re)start
+#     bash install_server_first_front.sh            # entry: install or update, (re)start
+#     bash install_server_first_front.sh --exit     # exit: the same, for a unit
 #     bash install_server_first_front.sh --remove   # stop and remove; the config stays
 #
 # The unit runs a root-owned COPY of scripts/server_first_front.py in
@@ -15,6 +16,11 @@
 # overwritten. The installer never touches haproxy or shadow-tls: it says
 # which target nothing listens on yet, and for a proxy-v2 route the bind line
 # haproxy needs.
+#
+# --exit: the config comes from nekovpn-sf-front-exit.conf.example, a drop-in
+# caps the front's memory (exit has under 1 GB, and its memory watchdog
+# restarts the panel when that runs out), and a proxy-v2 target is a unit,
+# which reads the PROXY v2 header itself: no haproxy there.
 set -euo pipefail
 
 LIB_DIR="${SFF_LIB_DIR:-/usr/local/lib/nekovpn-sf-front}"
@@ -35,18 +41,26 @@ fi
 
 if [ "${1:-}" = "--remove" ]; then
     "$SYSTEMCTL" disable --now "$UNIT" >/dev/null 2>&1 || true
-    rm -f "$UNIT_DIR/$UNIT"
+    rm -f "$UNIT_DIR/$UNIT" "$UNIT_DIR/$UNIT.d/10-exit.conf"
+    rmdir "$UNIT_DIR/$UNIT.d" 2>/dev/null || true
     rm -rf "$LIB_DIR"
     "$SYSTEMCTL" daemon-reload
     echo "removed (the config $CONF stays)"
     exit 0
 fi
+on_exit=0
+if [ "${1:-}" = "--exit" ]; then
+    on_exit=1
+    shift
+fi
 if [ $# -gt 0 ]; then
-    echo "usage: $0 [--remove]" >&2
+    echo "usage: $0 [--exit | --remove]" >&2
     exit 2
 fi
+example="$SRC/systemd/nekovpn-sf-front.conf.example"
+[ "$on_exit" = 0 ] || example="$SRC/systemd/nekovpn-sf-front-exit.conf.example"
 
-for f in "$SRC/scripts/$SCRIPT" "$SRC/systemd/$UNIT" "$SRC/systemd/nekovpn-sf-front.conf.example"; do
+for f in "$SRC/scripts/$SCRIPT" "$SRC/systemd/$UNIT" "$example"; do
     [ -f "$f" ] || { echo "missing: $f" >&2; exit 1; }
 done
 # A copy that does not even compile would take every server-first user down.
@@ -54,7 +68,7 @@ python3 -I -c 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], 
     "$SRC/scripts/$SCRIPT"
 
 if [ ! -e "$CONF" ]; then
-    install -m 0644 -o root -g root "$SRC/systemd/nekovpn-sf-front.conf.example" "$CONF"
+    install -m 0644 -o root -g root "$example" "$CONF"
     echo "wrote $CONF from the example"
 fi
 if ! routes="$(python3 -I "$SRC/scripts/$SCRIPT" --config "$CONF" --check)"; then
@@ -66,6 +80,13 @@ install -d -m 0755 -o root -g root "$LIB_DIR"
 install -m 0644 -o root -g root "$SRC/scripts/$SCRIPT" "$LIB_DIR/$SCRIPT.new"
 mv -f "$LIB_DIR/$SCRIPT.new" "$LIB_DIR/$SCRIPT"
 install -m 0644 -o root -g root "$SRC/systemd/$UNIT" "$UNIT_DIR/$UNIT"
+if [ "$on_exit" = 1 ]; then
+    install -d -m 0755 -o root -g root "$UNIT_DIR/$UNIT.d"
+    dropin="$(mktemp)"
+    printf '# install_server_first_front.sh --exit (AGENTS.md §81)\n[Service]\nMemoryMax=128M\n' > "$dropin"
+    install -m 0644 -o root -g root "$dropin" "$UNIT_DIR/$UNIT.d/10-exit.conf"
+    rm -f "$dropin"
+fi
 "$SYSTEMCTL" daemon-reload
 "$SYSTEMCTL" enable "$UNIT" >/dev/null
 "$SYSTEMCTL" restart "$UNIT"
@@ -104,7 +125,11 @@ while IFS= read -r route; do
     echo "route $route"
     case "$route" in
         *" proxy-v2")
-            if ! haproxy_binds "$target"; then
+            if [ "$on_exit" = 1 ]; then
+                if ! listening "$host" "$port"; then
+                    echo "  nothing listens on $target yet: the unit behind it is not up (nekovpn-unit-agent status)"
+                fi
+            elif ! haproxy_binds "$target"; then
                 if listening "$host" "$port"; then
                     echo "  something else listens on $target: give haproxy's accept-proxy bind another port"
                 fi

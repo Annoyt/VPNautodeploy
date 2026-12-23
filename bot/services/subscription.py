@@ -37,7 +37,7 @@ from bot.services.fallback_node import (
     FallbackNodeService,
     reserve_allowed,
 )
-from bot.services import rule_lists
+from bot.services import exit_direct, rule_lists
 from bot.utils.public_url import entry_public_host, public_base_url
 from bot.services import tls_fingerprint
 
@@ -1362,6 +1362,36 @@ class SubscriptionService:
             twin_calls.append(name)
         return out, twin_calls, by_protocol
 
+    def _with_exit_direct(self, proxies: List[dict], calls: List[str], protocol_of: dict,
+                          user, server: dict) -> tuple:
+        """``(proxies, calls, protocol_of)`` with the server straight to exit
+        (``exit_direct.server_for``, AGENTS.md §81): a unit's VLESS + Reality
+        behind the server-first front on exit, so it carries the marker.
+
+        Right after the last ``-sf`` twin: next in line when entry's front
+        stops answering, before the plain servers the filter kills. In Calls
+        after hy2, which is better for calls where UDP passes, and before the
+        rest: ShadowTLS carries no UDP, so without hy2 this is the server
+        that does. Its protocol is no cascade protocol: no demotion and no
+        telemetry provider names it, like the twins."""
+        prefix = (getattr(user, 'email', '') or 'user').split('@')[0]
+        proxy = self._to_clash_proxy({
+            'type': 'vless', 'tag': f'{prefix}-{exit_direct.PROTOCOL}',
+            'server': server['host'], 'server_port': server['port'],
+            'uuid': user.uuid, 'flow': server['flow'], 'packet_encoding': 'xudp',
+            'tls': {'enabled': True, 'server_name': server['sni'],
+                    'utls': {'enabled': True, 'fingerprint': self._fp(user.uuid)},
+                    'reality': {'enabled': True, 'public_key': server['public_key'],
+                                'short_id': server['short_id']}},
+        }, {})
+        proxy[self.SERVER_FIRST_MARKER] = True
+        at = 1 + max((i for i, p in enumerate(proxies) if p.get(self.SERVER_FIRST_MARKER)),
+                     default=-1)
+        out = proxies[:at] + [proxy] + proxies[at:]
+        lead = 1 if calls and protocol_of.get(calls[0]) == 'hy2' else 0
+        return (out, calls[:lead] + [proxy['name']] + calls[lead:],
+                {**protocol_of, proxy['name']: exit_direct.PROTOCOL})
+
     def build_clash_config(
         self,
         user,
@@ -1371,6 +1401,7 @@ class SubscriptionService:
         demoted: Iterable[str] = frozenset(),
         big_check: bool = False,
         server_first: bool = False,
+        exit_server: Optional[dict] = None,
     ) -> str:
         """The main profile for Clash/mihomo clients (FlClash) — same
         servers, rules and DNS policy as ``build_singbox_config``. That
@@ -1423,6 +1454,10 @@ class SubscriptionService:
         providers stay per plain protocol: ``<proto>-sf`` is no telemetry
         protocol.
 
+        ``exit_server`` (AGENTS.md §81; ``exit_direct.server_for``, the same
+        handler, for the same app only): the server straight to exit, past
+        entry (``_with_exit_direct``). None, the default, adds nothing.
+
         Not carried over: TLS ClientHello fragmentation — mihomo has no
         such option (sing-box ``tls.fragment`` on Reality / ws / stls).
         Emitted as JSON — a YAML 1.2 subset mihomo parses as a profile.
@@ -1439,6 +1474,9 @@ class SubscriptionService:
                                                           emergency=lockdown)
         if server_first:
             proxies, calls, protocol_of = self._server_first_twins(proxies, calls, protocol_of)
+        if exit_server and proxies:
+            proxies, calls, protocol_of = self._with_exit_direct(
+                proxies, calls, protocol_of, user, exit_server)
         names = [p['name'] for p in proxies]
         uuid = getattr(user, 'uuid', None) if user else None
         token = self.derive_token(uuid) if uuid else None

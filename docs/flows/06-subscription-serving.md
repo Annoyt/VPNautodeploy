@@ -87,7 +87,10 @@ flowchart TD
     C13 -->|иначе| C17{"User-Agent Hiddify?"}
     C17 -->|да| C18["sing-box: понижения сети, метка §hide§"]
     C17 -->|нет| C19["sing-box: понижения сети и личные"]
-    C14 --> C20["profile-update-interval и profile-title"]
+    C14 --> C25{"NekoVPN ждёт первым сервер, юнит несёт пользователя?"}
+    C25 -->|да| C26["Плюс сервер прямо на exit, мимо entry"]
+    C25 -->|нет| C20["profile-update-interval и profile-title"]
+    C26 --> C20
     C15 --> C20
     C16 --> C20
     C18 --> C20
@@ -192,6 +195,8 @@ flowchart TD
 | C22 | `content-disposition`: файл NekoVPN.yaml (NekoVPN-RU-zone.yaml, NekoVPN-SOS.yaml), по нему Clash называет профиль. `nekovpn-mirrors`: этот же профиль на каждом https-зеркале SUB_MIRROR_URLS (§39). `nekovpn-plan`: `plan=paid` или демо с обеими квотами (§46). | `bot/core/web_server.py` · `WebAppServer._profile_mirror_urls`; `bot/services/subscription.py` · `SubscriptionService.mirror_bases`; `bot/services/demo_tiers.py` · `plan_header` |
 | C23 | Трафик ключа читается с панели exit прямо в запросе, не в фоне. | `bot/services/xui_service.py` · `XUIService.get_client_traffic` |
 | C24 | `subscription-userinfo`: upload=0, download — отправлено и получено по панели, total — users.quota_gb в байтах, expire — дата оплаты. Ошибка — заголовок пропускается. Clash и ссылки уходят как text/plain, sing-box и Xray — как JSON. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C25 | Сервер прямо на exit (§81) получает только NekoVPN версии `NEKO_SF_MIN_VERSION` и новее, если заданы `SF_EXIT_HOST`, `SF_EXIT_PORT`, `SF_EXIT_UNIT`, юнит по последнему отчёту агента работает и несёт этого пользователя: тот же список `unit_testers` (chat_id или слово `paid` — платящие до срока), что получает агент. Сбой чтения — профиль без этого сервера. | `bot/services/exit_direct.py` · `server_for`; `bot/services/units.py` · `carries`; `bot/services/units.py` · `running_public`; `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
+| C26 | `<имя>-exit-sf`: VLESS + Reality юнита за фронтом «первым говорит сервер» на exit. В Cascade и Auto — сразу после близнецов `-sf`, в Calls — после hy2 (несёт UDP, а ShadowTLS нет), в VPN — «exit-sf → Cascade». Понижений и телеметрии у него нет. | `bot/services/subscription.py` · `SubscriptionService._with_exit_direct` |
 | D1 | Карточка ключа на Android: «📲 Подключить» ведёт на `/open/<token>`. Туда же ведут «📲 Открыть в NekoVPN» из `/start app` и сообщения о выпуске. | `bot/services/neko_client.py` · `connect_button_row`; `bot/services/neko_client.py` · `connect_url`; `bot/services/neko_client.py` · `open_page_url` |
 | D2 | Страница одного нажатия для NekoVPN (§38). | `bot/core/web_server.py` · `WebAppServer.handle_open` |
 | D3 | Тот же поиск токена, что у /sub. | `bot/services/subscription.py` · `SubscriptionService.find_user_by_token` |
@@ -274,6 +279,8 @@ flowchart TD
 | C22 | `tests/integration/test_clash_profile.py::TestSubHandler::test_format_clash`; `tests/integration/test_ru_exit.py::TestSubHandler::test_paid_user_gets_clash_profile`; `tests/integration/test_clash_channels.py::TestMirrorsHeader`; `tests/integration/test_demo_tiers.py::TestPlanHeader` |
 | C23 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_read_only` |
 | C24 | `tests/integration/test_clash_profile.py::TestSubHandler::test_format_clash`; `tests/integration/test_ru_exit.py::TestSubHandler::test_paid_user_gets_clash_profile` |
+| C25 | `tests/integration/test_exit_direct.py::TestWhoTheUnitCarries`; `tests/integration/test_exit_direct.py::TestTheServer`; `tests/integration/test_exit_direct.py::TestTheHandler` |
+| C26 | `tests/integration/test_exit_direct.py::TestTheProfile`; `tests/integration/test_exit_direct_stand.py::test_tcp_and_udp_pass_from_the_profile_to_the_unit` |
 | D1 | `tests/integration/test_neko_client.py::TestButton`; `tests/integration/test_ios_clash_mi.py::TestTheLinks::test_android_opens_nekovpn_instead`; `tests/integration/test_start_app.py::TestKeyHolder` |
 | D2 | `tests/integration/test_neko_client.py::TestOpenPage::test_page` |
 | D3 | `tests/integration/test_neko_client.py::TestOpenPage::test_unknown_token`; `tests/integration/test_tokens_never_500.py::test_a_token_page_answers_404` |

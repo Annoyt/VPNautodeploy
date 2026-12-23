@@ -357,6 +357,13 @@ class Settings:
         self.SF_REALITY_PORT: str = os.getenv('SF_REALITY_PORT', '').strip()
         self.SF_STLS_PORT: str = os.getenv('SF_STLS_PORT', '').strip()
         self.NEKO_SF_MIN_VERSION: str = os.getenv('NEKO_SF_MIN_VERSION', '').strip()
+        # The same front on exit itself, in front of a unit (AGENTS.md §81;
+        # bot/services/exit_direct.py): exit's public address, the front's
+        # port there and the unit behind it. All three set: a NekoVPN app
+        # whose user the unit carries gets that server too, past entry.
+        self.SF_EXIT_HOST: str = os.getenv('SF_EXIT_HOST', '').strip()
+        self.SF_EXIT_PORT: str = os.getenv('SF_EXIT_PORT', '').strip()
+        self.SF_EXIT_UNIT: str = os.getenv('SF_EXIT_UNIT', '').strip()
         self.XHR_SNI: str = os.getenv('XHR_SNI', '').strip()
         self.XHR_PATH: str = os.getenv('XHR_PATH', '/xhr').strip() or '/xhr'
         self.XHR_PUBLIC_KEY: str = os.getenv('XHR_PUBLIC_KEY', '').strip()

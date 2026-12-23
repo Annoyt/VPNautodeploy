@@ -146,7 +146,7 @@ class TestCollector:
         url, body = gp.calls[0]
         assert url == 'https://api.globalping.io/v1/measurements'
         assert body == {'type': 'http', 'target': 'radar.nekoweather.xyz',
-                        'locations': [{'country': 'RU', 'limit': 6}],
+                        'locations': [{'country': 'RU', 'tags': ['eyeball-network'], 'limit': 6}],
                         'measurementOptions': {'protocol': 'HTTPS', 'port': 8443,
                                                'request': {'method': 'HEAD', 'path': '/health'}}}
         assert [c[0] for c in gp.calls[1:]] == ['https://api.globalping.io/v1/measurements/m1'] * 2
