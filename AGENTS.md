@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§81: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§82: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -147,9 +147,9 @@ servers to port 0, put test-only imports in requirements-dev.txt (GeoIP is stubb
 save (the status, then the quota of a paid grant or the reject count), and a test that waited for the status and
 asserted another column read the row between the two (CI, 2026-12-19).
 `E2EStack.wait_user(chat_id, status=…, quota_gb=…)` polls until every named column holds and names the late one.
-Each test also starts with its own admin rate-limit budget (60 requests a minute by address, one limiter for the
-process), and its pages are closed when it ends, failed or not: two pages left open by failed tests spent the
-budget of a third.
+Each test also starts with its own admin rate-limit budget (60 requests a minute per admin, one limiter for the
+process, and the whole stage signs in as one admin; §82), and its pages are closed when it ends, failed or not: two
+pages left open by failed tests spent the budget of a third.
 
 Some tests suppress expected `DeprecationWarning` from the legacy Database facade:
 ```python
@@ -221,6 +221,7 @@ fixed, the test counts its own times from the same moment, and one test puts tha
 | `SubscriptionService.SERVER_FIRST_MARKER` / the `-sf` twins | the client repo's `nekoServerFirstMarker` (core/neko_server_first.go, the same string), `tests/integration/test_server_first_profile.py` |
 | `bot/services/email_link.py` (codes, the link rules), the email prompts in `bot/handlers/messages.py`, `EmailLoginHandler` / `EmailCodeFlowHandler` / `arm_email_prompt` | `tests/integration/test_email_link.py`, `tests/unit/test_pending_email.py`; its table stays in `BOT_DB_LEFT_OUT` in `scripts/service_backup.py` (a test keeps them equal); §68 |
 | A route with a token in its path or a credential in its query | `_TOKEN_AFTER` / `SECRET_PARAMS` in `bot/utils/access_log.py` (the access log redacts them, §65), `tests/unit/test_access_log.py`, `tests/integration/test_access_log_redaction.py` |
+| `WebAppServer._validate_admin_with_rate_limit` (the credentials first, then the budget of the admin they proved), `bot/utils/rate_limit.py`, an admin route put under the limit or taken out | `tests/integration/test_admin_rate_limit.py` (`LIMITED` lists the routes under the limit); a test that needs a whole budget takes a new limiter, never a reset of one key: `_fresh_admin_budget` in `tests/e2e/conftest.py`, the `fresh_admin_rate_limit` fixtures; §82 |
 | `authHeader` in `bot/webapp/app.js` (the dashboard's `Authorization: NekoAdmin` header) | `_dashboard_credentials` in `bot/core/web_server.py`, `TestCredentialsStayOutOfUrls` in `tests/e2e/test_dashboard_playwright.py`, the curl lines in `skills/billing-ops`, `skills/incident-response` and `hermes/AGENTS.md` |
 
 ---
@@ -357,3 +358,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §79. A manual pick keeps a way out: each server in VPN is «server → Cascade» (2026-12-04) — [docs/insights/79-a-manual-pick-keeps-a-way-out.md](docs/insights/79-a-manual-pick-keeps-a-way-out.md)
 - §80. Entry's second address filtered from Russia; the tunnels to entry and the address change in the repo (2026-12-15 … 12-17) — [docs/insights/80-entry-s-second-address-filtered-the-tunnels-in-the-repo.md](docs/insights/80-entry-s-second-address-filtered-the-tunnels-in-the-repo.md)
 - §81. NekoVPN straight to exit, past entry; the bot's links on the mirror (2026-12-23) — [docs/insights/81-nekovpn-straight-to-exit-the-links-on-the-mirror.md](docs/insights/81-nekovpn-straight-to-exit-the-links-on-the-mirror.md)
+- §82. The dashboard's rate limit: each admin's own, counted after the credentials (2026-12-23) — [docs/insights/82-the-dashboard-rate-limit-is-each-admin-s-own.md](docs/insights/82-the-dashboard-rate-limit-is-each-admin-s-own.md)

@@ -87,19 +87,26 @@ class E2EStack:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_admin_budget():
+def _fresh_admin_budget(monkeypatch):
     """Every test starts with the whole admin rate-limit budget.
 
-    The limiter counts 60 requests a minute by client address, in one place
-    for the process: every test of the stage, and every server a test
-    starts, spent the same budget from 127.0.0.1. The stage had used 52 of
-    the 60 by the end of the bot-token tests (measured 2026-12-19), so a
-    test passed or failed by what ran before it. That day the pages of two
-    failed tests, left open on the Users tab, re-read the list on every
-    later user_update and took the rest: a third test's POST got a 429.
+    The limiter counts 60 requests a minute per admin, in one place for the
+    process, and every test of the stage, on every server a test starts,
+    signs in as the same admin: left alone, they spend one budget. The
+    stage had used 52 of the 60 by the end of the bot-token tests (measured
+    2026-12-19, when the key was the caller's address: one budget for the
+    stage just the same), so a test passed or failed by what ran before it.
+    That day the pages of two failed tests, left open on the Users tab,
+    re-read the list on every later user_update and took the rest: a third
+    test's POST got a 429.
+
+    A new limiter rather than a reset of one key: the key became the
+    admin's id on 2026-12-23 (AGENTS.md §82), and the reset by the old key
+    then reset nothing without an error: the stage spent 56 of the 60 by
+    the end of one test and the next one's list got a 429.
     """
     from bot.utils import rate_limit
-    rate_limit._admin_rate_limiter.reset('127.0.0.1')
+    monkeypatch.setattr(rate_limit, '_admin_rate_limiter', rate_limit.RateLimiter())
 
 
 @pytest.fixture(scope='session')
