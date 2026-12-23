@@ -152,6 +152,12 @@ pytestmark = pytest.mark.filterwarnings(
 
 Files with this mark: `test_database.py`, `test_security.py`, `test_state_machine.py`, `test_handlers.py`, `test_full_flow.py`, `test_migration.py`, `test_code_review_fixes.py`
 
+**A test that prints or compares a time of day pins the clock.** The /cascade and /lockdown cards print `HH:MM UTC`
+for today and `DD.MM HH:MM UTC` for any other day, so three tests that counted "30 minutes ago" from the real clock
+failed in the first minutes of every UTC day (found 2026-12-19). The `clock` fixture in
+`tests/unit/test_admin_cascade_cmd.py` is the pattern: the module under test gets a `datetime` whose `utcnow()` is
+fixed, the test counts its own times from the same moment, and one test puts that moment just after midnight.
+
 ---
 
 ## Common Pitfalls
