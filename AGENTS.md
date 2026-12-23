@@ -143,6 +143,14 @@ Chromium with `E2E_REQUIRE_BROWSER=1` (a missing browser fails instead of skippi
 venv with no network: mark live-stack/internet tests `requires_docker`/`requires_network` (pytest.ini), bind test
 servers to port 0, put test-only imports in requirements-dev.txt (GeoIP is stubbed for every test in tests/conftest.py).
 
+**An e2e test waits for the value it asserts** (`tests/e2e`). A dashboard action writes the user in more than one
+save (the status, then the quota of a paid grant or the reject count), and a test that waited for the status and
+asserted another column read the row between the two (CI, 2026-12-19).
+`E2EStack.wait_user(chat_id, status=…, quota_gb=…)` polls until every named column holds and names the late one.
+Each test also starts with its own admin rate-limit budget (60 requests a minute by address, one limiter for the
+process), and its pages are closed when it ends, failed or not: two pages left open by failed tests spent the
+budget of a third.
+
 Some tests suppress expected `DeprecationWarning` from the legacy Database facade:
 ```python
 pytestmark = pytest.mark.filterwarnings(

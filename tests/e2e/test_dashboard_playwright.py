@@ -42,7 +42,7 @@ BLOCKED = ('telegram.org', 'cdn.jsdelivr.net', 'unpkg.com')
 
 
 @pytest.fixture(scope='session')
-def page_factory(e2e_stack):
+def browser():
     try:
         pw = pw_sync.sync_playwright().start()
         browser = pw.chromium.launch()
@@ -50,9 +50,18 @@ def page_factory(e2e_stack):
         if REQUIRE_BROWSER:
             raise
         pytest.skip(f'chromium unavailable: {e}')
+    yield browser
+    browser.close()
+    pw.stop()
+
+
+@pytest.fixture
+def page_factory(browser, e2e_stack):
+    pages = []
 
     def _new_page(users_tab=True, url=None, init_script=None, on_request=None):
         page = browser.new_page()
+        pages.append(page)
         page.route(
             '**/*',
             lambda route: route.abort()
@@ -72,8 +81,11 @@ def page_factory(e2e_stack):
         return page
 
     yield _new_page
-    browser.close()
-    pw.stop()
+    # A test's pages end with it, also when it failed before its own
+    # page.close(): left open on the Users tab, a page re-reads the list
+    # on every later user_update, inside the tests that follow.
+    for page in pages:
+        page.close()
 
 
 def _card(page, chat_id):
@@ -108,8 +120,8 @@ class TestDashboardSmoke:
         assert not modal.get_attribute('class').count('hidden')
         page.click('#modal-confirm')
 
-        u = e2e_stack.wait_status(cid, 'paid')
-        assert u.quota_gb == 100.0
+        # the status is one save, the paid quota a later one: wait for both
+        e2e_stack.wait_user(cid, status='paid', quota_gb=100.0)
         page.close()
 
     def test_confirm_flow_ban(self, page_factory, e2e_stack):
@@ -129,8 +141,8 @@ class TestDashboardSmoke:
         _find_user_card(page, e2e_stack, cid)
         _card(page, cid).get_by_role('button', name='🚫 Reject').click()
         page.click('#modal-confirm')
-        u = e2e_stack.wait_status(cid, 'rejected')
-        assert u.reject_count == 1
+        # the status is one save, the count a later one: wait for both
+        e2e_stack.wait_user(cid, status='rejected', reject_count=1)
         page.close()
 
     def test_detail_modal_grant_paid_button(self, page_factory, e2e_stack):
@@ -154,14 +166,7 @@ class TestDashboardSmoke:
         page.wait_for_selector('#edit-quota')
         page.fill('#edit-quota', '42')
         page.click('[data-edit-action="set_quota"]')
-        deadline_ok = False
-        import time
-        for _ in range(25):
-            if e2e_stack.db.get_user(cid).quota_gb == 42.0:
-                deadline_ok = True
-                break
-            time.sleep(0.2)
-        assert deadline_ok, 'set_quota never persisted'
+        e2e_stack.wait_user(cid, quota_gb=42.0)
         page.close()
 
 
@@ -833,6 +838,20 @@ def _open_token_section(page_factory, stack):
     return page
 
 
+def _token_result(page):
+    """The result line once the change has ended: «✅ Бот работает на новом
+    токене» or an error (⚠); «шифрую…», «проверяю…» and «✅ Токен принят,
+    бот перезапускается…» are steps on the way. The test asserts its words
+    on what comes back, so a failure quotes what the page said: a wait for
+    the expected words alone ran its 20 s out on «⚠️ Rate limit exceeded»
+    and named no cause (CI, 2026-12-19)."""
+    page.wait_for_function("""() => {
+        const t = document.getElementById('bottoken-result').textContent;
+        return t.startsWith('⚠') || t.includes('новом токене');
+    }""", timeout=20000)
+    return page.locator('#bottoken-result').text_content()
+
+
 class TestBotTokenSettings:
 
     def test_the_browser_seals_and_the_bot_switches(self, page_factory, token_stack):
@@ -841,9 +860,7 @@ class TestBotTokenSettings:
         page.fill('#bottoken-input', TB_NEW)
         page.click('#bottoken-apply')
         page.click('#modal-confirm')
-        page.wait_for_function(
-            "document.getElementById('bottoken-result').textContent.includes('новом токене')",
-            timeout=20000)
+        assert 'новом токене' in _token_result(page)
         # the bot opened what Chromium sealed: getMe saw exactly the new token
         assert token_stack.calls[-1] == TB_NEW and token_stack.saved_token() == TB_NEW
         assert page.input_value('#bottoken-input') == ''
@@ -868,9 +885,7 @@ class TestBotTokenSettings:
         page.fill('#bottoken-input', TB_NEW)
         page.click('#bottoken-apply')
         page.click('#modal-confirm')
-        page.wait_for_function(
-            "document.getElementById('bottoken-result').textContent.includes('Telegram не принял')",
-            timeout=20000)
+        assert 'Telegram не принял' in _token_result(page)
         assert token_stack.saved_token() is None
         assert page.input_value('#bottoken-input') == TB_NEW   # left to fix a typo
         page.close()
@@ -906,13 +921,6 @@ def _open_detail(page, chat_id):
 class TestEmailUsers:
     """A user added by email is named by its address, never by its
     synthetic ext_… id (owner's request, 2026-11-15)."""
-
-    @pytest.fixture(autouse=True)
-    def _fresh_admin_budget(self):
-        # The stage shares one admin rate-limit budget (60 requests a minute
-        # from 127.0.0.1), and each of these tests opens several pages.
-        from bot.utils import rate_limit
-        rate_limit._admin_rate_limiter.reset('127.0.0.1')
 
     def test_list_card_and_detail_name_the_address(self, page_factory, e2e_stack):
         cid = _seed_email_user(e2e_stack)
@@ -997,11 +1005,6 @@ class TestCredentialsStayOutOfUrls:
     initData in its URL, and its own address (/?admin_token=…) went out
     as the Referer; the bot's access log wrote both. Now the credentials
     ride in the Authorization header and the Referer is the origin."""
-
-    @pytest.fixture(autouse=True)
-    def _fresh_admin_budget(self):
-        from bot.utils import rate_limit
-        rate_limit._admin_rate_limiter.reset('127.0.0.1')
 
     def test_the_admin_token_rides_in_the_header(self, page_factory, e2e_stack):
         e2e_stack.seed_user('paid')
