@@ -6,9 +6,11 @@
   1. Edit `bot/neko/settings.source.json`.
   2. Run `python3 scripts/neko_settings.py sign`. It validates, sets `version` = signed version + 1 and `signed_at`, and writes `settings.json` as `{kid, doc: base64(compact sorted JSON), sig}`.
   3. Run `python3 scripts/neko_settings.py verify`.
-  4. Commit and deploy (`scripts/deploy_to_entry.sh`).
+  4. Commit, merge and deploy (`scripts/deploy_to_entry.sh`).
+  5. Run `python3 scripts/neko_settings.py check`: what each address in the file serves now, `FAIL` for a dead one or another version.
 
   `test_is_the_source_signed` fails while source and signed file differ.
+  **A merge to main already publishes the file**: the `copies` below are this repo's main on GitHub. An app that reads them takes the new version before the deploy.
 - **Fields (schema 1):**
   - `endpoints`: 1–10 https origins.
     - The app asks each one in order for `/neko/settings`. SOS reports go to them in order too (§41).
@@ -23,5 +25,11 @@
     - Since v2 (2026-11-20): the white-list services, research in `docs/data/whitelist_ru_services.json`.
     - Since v4 (2026-12-01): also every app of the smartphone preinstall lists 2021–2027, on the owner's word of 25.11. The lists are in `docs/data/preinstall_ru_apps.json`, one decree a year. A new decree is added there first: `test_every_preinstall_app_stays_out_of_the_vpn` names the packages the list lacks.
   - `mail` (NEKO6 D1, optional): the service mailbox for the app's `mailto:` links, or null. Only letters, digits and `._+-` before the `@`: nothing that ends the address or adds a header to the link.
+  - The address book (since v5, 2026-12-23; optional, and apps up to 0.9.5-neko.2 skip it): where the app turns when our own addresses are out of reach.
+    - `copies`: 1–5 whole https addresses of this signed file outside our servers. Today they are GitHub raw and jsDelivr, both serving this public repo's main. **They die if the repo becomes private or the file moves**; `test_the_copies_are_this_file_on_main` checks the path only.
+    - `sub_origins`: 1–5 https origins that serve `/sub/<token>`, for a profile whose own address and mirrors do not answer. The CF mirror comes first: entry's address is filtered from Russia (§80).
+    - `hosts`: `{"radar.nekoweather.xyz": {"ips": [...], "until": "YYYY-MM-DD"}}`, 1–4 public IPv4 addresses, for that name only. `sign` wants `until` within 90 days.
+      - **They are spares.** The app asks DNS first and dials these only when that got it nowhere. mihomo's `hosts:` answers before DNS, so the app must not put them there as they are: after a move of entry, which is one DNS record, it would stay on the dead address.
+      - There are none yet: entry's address is the one being filtered. Add the new one after the move (`docs/runbooks/entry_new_address.md`, step 5).
 - **Key loss or rotation** needs a client release carrying the new public key first, because apps trust only the key they carry. Back up the key offline with the APK key.
 - **Tests:** `tests/integration/test_neko_settings.py`. It checks the committed file against the key and the source, the validation, a round trip and tampering, the version, and the endpoint. 12 mutants killed with a positional restore; `TestNeko6Fields` (the D1 fields, 2026-11-20) 12 more. `cryptography` is in requirements-dev.txt only, never in the image.
