@@ -231,12 +231,16 @@ FRONT_NEXT = ("docs/runbooks/entry_new_address.md (§80): проверить и�
 # servers; §80): Globalping's probes in Russia make an HTTPS HEAD to each
 # target, as a user's phone would. The probes on entry cannot see a filter in
 # front of it, and haproxy's log (entry_front:silent) sees only what comes.
+# Users' networks only (the tag): on 2026-12-23 DE's new address opened from 5
+# of 12 datacentre probes and from 1 of 12 home ones. The plain RU list is
+# mostly datacentres; on 2026-12-19 it had called DE fine, 12 of 12.
 # Off unless the bot's .env sets RU_REACH_TARGETS (comma-separated
 # host:port[/path], at most RU_REACH_MAX): every run sends those names to
 # Globalping, a third party.
 RU_REACH_API = 'https://api.globalping.io/v1/measurements'
 RU_REACH_MAX = 3
 RU_REACH_PROBES = 6
+RU_REACH_TAGS = ['eyeball-network']
 RU_REACH_MIN_RESULTS = 4        # fewer finished probes: not looked
 RU_REACH_BLOCKED_SHARE = 2 / 3  # this share or more timed out: page
 RU_REACH_WAIT_S = 60
@@ -275,7 +279,8 @@ CERT_WARN_DAYS = 20
 CERT_CRIT_DAYS = 7
 # The bot's .env keys that name what clients send: hy2's SNI is HY2_SNI, else
 # HY2_HOST (bot/config/settings.py); the users' address is SUB_PUBLIC_URL (§60).
-ENV_NAMES = ('HY2_SNI', 'HY2_HOST', 'SUB_PUBLIC_URL', 'RU_REACH_TARGETS')
+ENV_NAMES = ('HY2_SNI', 'HY2_HOST', 'SUB_PUBLIC_URL', 'SUB_MIRROR_URLS', 'ENTRY_PUBLIC_HOST',
+             'RU_REACH_TARGETS', 'SF_EXIT_HOST')
 
 # A fresh hy2 session every run (§78): a throwaway sing-box in the probe
 # sidecar with a copy of the outbound the probe's hy2 inbound routes to. The
@@ -405,7 +410,7 @@ def sh(cmd, timeout=15):
 out = {"errors": {}}
 svc = {}
 for u in ("hysteria", "hysteria-turbo", "hy2-traffic-collector", "hy2-traffic-collector-turbo",
-          "hy2-auth-relay"):
+          "hy2-auth-relay", "server-first-front"):
     rc, o, e = sh("systemctl is-active " + u, 10)
     svc[u] = (o.strip().splitlines() or [e.strip() or "unknown"])[0]
 out["services"] = svc
@@ -1109,6 +1114,26 @@ def parse_fresh_output(stdout, stderr, rc, secrets=()) -> dict:
 # Collectors (host side effects; not unit-tested beyond the parsers)
 # ---------------------------------------------------------------------------
 
+def entry_sub_url(vals: dict) -> Optional[str]:
+    """The /sub address entry itself serves, whose certificate layer B looks
+    at. ``SUB_PUBLIC_URL`` may be a mirror on another host (Cloudflare → exit
+    since 2026-12-23, §81), where entry's loopback has nothing to answer with:
+    then the first of it and ``SUB_MIRROR_URLS`` whose host is
+    ``ENTRY_PUBLIC_HOST``. None: entry serves none of them. Without
+    ``ENTRY_PUBLIC_HOST`` there is nothing to tell by, and it is
+    ``SUB_PUBLIC_URL`` as before. Pure."""
+    public = vals.get('SUB_PUBLIC_URL')
+    own = str(vals.get('ENTRY_PUBLIC_HOST') or '').strip().lower()
+    if not own:
+        return public
+    for url in [public] + str(vals.get('SUB_MIRROR_URLS') or '').split(','):
+        url = str(url or '').strip()
+        target = parse_https_url(url)
+        if target and target[0].lower() == own:
+            return url
+    return None
+
+
 def collect_env() -> dict:
     """The names clients send, from the bot's .env (ENV_NAMES only): hy2's
     SNI and the users' address. ``ok`` False: the file could not be read,
@@ -1121,7 +1146,8 @@ def collect_env() -> dict:
     if vals is None:
         return {'ok': False, 'error': f'{BOT_ENV} не прочитан'}
     return {'ok': True, 'hy2_sni': vals.get('HY2_SNI') or vals.get('HY2_HOST'),
-            'sub_url': vals.get('SUB_PUBLIC_URL'),
+            'sub_url': entry_sub_url(vals),
+            'exit_front': bool(str(vals.get('SF_EXIT_HOST') or '').strip()),
             'ru_reach': parse_ru_targets(vals.get('RU_REACH_TARGETS'))}
 
 
@@ -1460,7 +1486,7 @@ def collect_ru_reach(targets, request=_globalping, sleep=time.sleep,
         out[key] = None
         deadline = clock() + RU_REACH_WAIT_S
         body = {'type': 'http', 'target': host,
-                'locations': [{'country': 'RU', 'limit': RU_REACH_PROBES}],
+                'locations': [{'country': 'RU', 'tags': RU_REACH_TAGS, 'limit': RU_REACH_PROBES}],
                 'measurementOptions': {'protocol': 'HTTPS', 'port': port,
                                        'request': {'method': 'HEAD', 'path': path}}}
         mid = None
@@ -1950,6 +1976,9 @@ GUARD_KEYS_XRAY = ('xray_api_exposed', 'xray_api_polling')
 # The hy2 auth relay (AGENTS.md §56): while it is down, a hysteria that asks
 # it refuses every new hy2 connection.
 RELAY_UNIT = 'hy2-auth-relay'
+# The server-first front on exit (§81): NekoVPN's way past entry.
+FRONT_UNIT = 'server-first-front'
+EXIT_FRONT_KEY = 'exit_front'
 RELAY_KEY = 'hy2_relay'
 UNIT_RUNNING = ('active', 'activating', 'reloading', 'deactivating')
 HY2_ACL_NEXT = ('AGENTS.md §52: в {config} блок acl: inline: с reject(127.0.0.0/8), reject(::1/128) '
@@ -2298,6 +2327,25 @@ def _relay_verdict(services: dict, hysteria: dict):
     if asking or unread:
         return 'unread'
     return None
+
+
+def exit_front_verdict(c: dict, env: dict) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for the server-first front on exit
+    (``exit_front``, §81), where the bot's .env sends the app to it
+    (SF_EXIT_HOST). Warn: the app's Cascade moves on to entry's front; the
+    users lose the way that does not depend on entry, and their calls."""
+    if not (env or {}).get('exit_front'):
+        return [], []
+    state = (c.get('services') or {}).get(FRONT_UNIT)
+    if state == 'active':
+        return [], []
+    if state not in ('inactive', 'failed', 'activating', 'unknown'):
+        return [], [EXIT_FRONT_KEY]
+    return [{'key': EXIT_FRONT_KEY, 'severity': 'warn', 'layer': 'c',
+             'title': (f'{FRONT_UNIT} на exit: {state} — NekoVPN не попадёт на exit мимо entry, '
+                       'звонки у него останутся без сервера (§81)'),
+             'next': f"ssh exit-node 'systemctl status {FRONT_UNIT} --no-pager; "
+                     f"journalctl -u {FRONT_UNIT} -n 30 --no-pager'"}], []
 
 
 def exit_guard(c: dict) -> Tuple[List[dict], List[str]]:
@@ -2967,6 +3015,7 @@ def unjudged_for(layers: dict, now: Optional[datetime] = None) -> List[str]:
     if c.get('ok'):
         out += exit_guard(c)[1] + exit_servers(c, _cascade_off(layers))[1]
         out += exit_tls_verdict(c, env, off, now)[1] + acme_verdict(c, env)[1]
+        out += exit_front_verdict(c, env)[1]
     return out
 
 
@@ -3030,6 +3079,7 @@ def findings_for(layers: dict, now: Optional[datetime] = None) -> List[dict]:
         out.extend(exit_servers(c, _cascade_off(layers))[0])
         out.extend(exit_tls_verdict(c, env, off, now)[0])
         out.extend(acme_verdict(c, env)[0])
+        out.extend(exit_front_verdict(c, env)[0])
     # Their own looks, whatever entry's iptables answered (§78).
     out.extend(entry_tls_verdict(b, now)[0])
     out.extend(entry_fresh_verdict(b, off)[0])

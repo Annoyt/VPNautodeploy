@@ -12,7 +12,9 @@ token (``X-DPI-Token``).
   ``app_settings.unit_testers`` (separated by commas or spaces) whose status
   holds a key (demo, paid, support_topic) and whose uuid is well formed;
   every unit gets the same list. Dates and quotas are not looked at: a
-  lapsed payer (still status paid) is listed. ``[{"uuid", "label"}]``: VLESS
+  lapsed payer (still status paid) is listed. The word ``paid`` among them
+  adds every payer whose date has not passed (``ru_exit._eligible``, the
+  rule of xhr and the SSH path). ``[{"uuid", "label"}]``: VLESS
   checks the uuid itself, and the label (``ssh_exit.username_for``, ``n`` +
   12 hex of sha256(uuid)) is the user's name inside xray, what it counts and
   lists them under. A read error raises: the endpoint answers 503, never an
@@ -59,12 +61,14 @@ import ipaddress
 import json
 import logging
 import re
+import sqlite3
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
 from bot.services.neko_client import KEY_STATUSES
+from bot.services.ru_exit import _eligible
 from bot.services.ssh_exit import username_for
 
 logger = logging.getLogger(__name__)
@@ -77,6 +81,7 @@ BATCH_ID_RE = re.compile(r'^[0-9a-f]{16,64}$')
 UUID_RE = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 
 TESTERS_KEY = 'unit_testers'
+PAID_WORD = 'paid'                    # in unit_testers: every payer within the date
 AUDIENCE = 'testers'
 
 MAX_UNITS_ASKED = 16
@@ -203,11 +208,15 @@ def _read_testers(db) -> list:
         if not testers:
             return []
         rows = conn.execute(
-            "SELECT chat_id, uuid, status FROM users "
+            "SELECT chat_id, uuid, status, subscription_expiry, previous_state FROM users "
             "WHERE uuid IS NOT NULL AND uuid != ''").fetchall()
     finally:
         conn.close()
-    return [tuple(r) for r in rows if str(r[0]) in testers]
+    payers = PAID_WORD in testers
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    return [tuple(r[:3]) for r in rows
+            if str(r[0]) in testers
+            or (payers and _eligible(r[2], r[1], r[3], r[4], now))]
 
 
 def users_payload(db, units) -> dict:
@@ -223,6 +232,38 @@ def users_payload(db, units) -> dict:
                    key=lambda u: u['label'])
     return {'units': {name: {'audience': AUDIENCE, 'users': [dict(u) for u in users]}
                       for name in units}}
+
+
+def carries(db, user) -> bool:
+    """Do the units carry this user: the very list the agent gets, so a
+    profile never names a unit that would refuse its owner. Raises on a read
+    error, as the list does."""
+    uuid = str(getattr(user, 'uuid', None) or '').strip().lower()
+    return bool(uuid) and any(u['uuid'] == uuid
+                              for u in users_payload(db, ['any'])['units']['any']['users'])
+
+
+def running_public(db, node: str, unit: str) -> Optional[dict]:
+    """The public parameters a running unit last reported (``pbk``, ``sids``,
+    ``sni``, ...); None when it is not running, never reported or reported
+    none. Raises on a read error other than the tables not being there yet."""
+    conn = db._connect()
+    try:
+        row = conn.execute("SELECT state, public_json FROM unit_status "
+                           "WHERE node = ? AND unit = ?", (node, unit)).fetchone()
+    except sqlite3.OperationalError as e:
+        if 'no such table' in str(e):
+            return None
+        raise
+    finally:
+        conn.close()
+    if not row or row[0] != 'running' or not row[1]:
+        return None
+    try:
+        public = json.loads(row[1])
+    except ValueError:
+        return None
+    return public if isinstance(public, dict) else None
 
 
 # ---------- the report ----------

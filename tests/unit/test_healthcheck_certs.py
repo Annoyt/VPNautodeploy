@@ -646,8 +646,34 @@ class TestEnv:
         monkeypatch.setattr(hc, 'BOT_ENV', str(env))
         got = hc.collect_env()
         assert got == {'ok': True, 'hy2_sni': 'radar.example.org',
-                       'sub_url': 'https://radar.example.org:8443', 'ru_reach': []}
+                       'sub_url': 'https://radar.example.org:8443', 'exit_front': False,
+                       'ru_reach': []}
         assert 'SECRET' not in json.dumps(got)
+
+    RADAR_URL, MIRROR = 'https://radar.example.org:8443', 'https://sub.example.org:2096'
+
+    @pytest.mark.parametrize('public, mirrors, own, looked_at', [
+        # before 2026-12-23: the public address is entry's own
+        (RADAR_URL, f'{RADAR_URL},{MIRROR}', 'radar.example.org', RADAR_URL),
+        # since: the public one is the mirror (Cloudflare → exit), entry's is second
+        (MIRROR, f'{RADAR_URL},{MIRROR}', 'radar.example.org', RADAR_URL),
+        (MIRROR, f' {MIRROR} , {RADAR_URL} ', 'RADAR.example.org', RADAR_URL),
+        # entry serves none of them: nothing on its loopback to look at
+        (MIRROR, MIRROR, 'radar.example.org', None),
+        (MIRROR, '', 'radar.example.org', None),
+        # nothing to tell by: as before
+        (MIRROR, RADAR_URL, '', MIRROR),
+        (None, None, 'radar.example.org', None),
+    ])
+    def test_the_address_entry_itself_serves(self, public, mirrors, own, looked_at):
+        """§81: with SUB_PUBLIC_URL on the mirror the look went to entry's
+        loopback :2096, where nothing answers, and would have paged."""
+        assert hc.entry_sub_url({'SUB_PUBLIC_URL': public, 'SUB_MIRROR_URLS': mirrors,
+                                 'ENTRY_PUBLIC_HOST': own}) == looked_at
+
+    def test_no_address_of_entrys_is_nothing_to_say(self):
+        tls = hc.collect_entry_tls(None)
+        assert hc.entry_tls_verdict({'tls_sub': tls}, NOW) == ([], [])
 
     def test_hy2_sni_wins_over_the_host(self, tmp_path, monkeypatch):
         env = tmp_path / '.env'
@@ -663,3 +689,36 @@ class TestEnv:
         monkeypatch.setattr(hc, 'BOT_ENV', str(bad))
         got = hc.collect_env()
         assert got['ok'] is False and 'UnicodeDecodeError' in got['error']
+
+
+class TestExitFront:
+    """The server-first front on exit (§81), watched once the bot sends the app there."""
+
+    ON = {'ok': True, 'exit_front': True}
+
+    def test_only_where_the_bot_sends_the_app(self):
+        for state in ('inactive', 'failed', None):
+            assert hc.exit_front_verdict({'services': {hc.FRONT_UNIT: state}}, {'ok': True}) == ([], [])
+
+    def test_up_says_nothing(self):
+        assert hc.exit_front_verdict({'services': {hc.FRONT_UNIT: 'active'}}, self.ON) == ([], [])
+
+    @pytest.mark.parametrize('state', ['inactive', 'failed', 'activating', 'unknown'])
+    def test_down_is_a_warning_cascade_moves_on(self, state):
+        found, unjudged = hc.exit_front_verdict({'services': {hc.FRONT_UNIT: state}}, self.ON)
+        assert unjudged == [] and len(found) == 1
+        f = found[0]
+        assert (f['key'], f['severity'], f['layer']) == ('exit_front', 'warn', 'c')
+        assert state in f['title'] and '§81' in f['title']
+
+    def test_not_read_keeps_the_key(self):
+        for c in ({}, {'services': {}}, {'services': {hc.FRONT_UNIT: 'Connection refused'}}):
+            assert hc.exit_front_verdict(c, self.ON) == ([], ['exit_front'])
+
+    def test_the_report_carries_it(self):
+        layers = {'env': self.ON, 'a': {'ok': False}, 'b': {'ok': False},
+                  'c': {'ok': True, 'services': {hc.FRONT_UNIT: 'failed'}}}
+        assert 'exit_front' in [f['key'] for f in hc.findings_for(layers)]
+        layers['c']['services'] = {}
+        assert 'exit_front' in hc.unjudged_for(layers)
+        assert hc.FRONT_UNIT in hc.REMOTE_C

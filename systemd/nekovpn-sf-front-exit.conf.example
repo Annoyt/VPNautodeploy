@@ -1,0 +1,13 @@
+# /etc/nekovpn-sf-front.conf — the server-first front on EXIT (AGENTS.md §81).
+# Read as data by scripts/server_first_front.py: key = value lines, anything
+# it does not know is refused. `install_server_first_front.sh --exit` writes
+# this file when there is none and never overwrites it.
+#
+# The line the front writes first. The app drops it; keep it looking like
+# exit's own sshd, the line that reached Russian home networks on 2026-12-23.
+banner = SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u2
+# The unit rt1 (nekovpn-unit-agent new-unit --name rt1 --port 19461, §77). It
+# reads the PROXY v2 header itself, so it sees the user's address. The port on
+# the left is SF_EXIT_PORT in the bot's .env.
+route = 0.0.0.0:10022 127.0.0.1:19461 proxy-v2
+max_conns = 512

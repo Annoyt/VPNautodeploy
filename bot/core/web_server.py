@@ -87,7 +87,7 @@ _INTERNAL_NETS = tuple(ipaddress.ip_network(n) for n in (
 # Settings that hold the public address of one of our nodes. A value that
 # is a host name rather than an IP is skipped, never resolved.
 _OWN_NODE_SETTINGS = ('ENTRY_NODE_IP', 'ENTRY_PUBLIC_HOST', 'EXIT_NODE_IP', 'HY2_HOST',
-                      'FALLBACK_NODE_HOST')
+                      'FALLBACK_NODE_HOST', 'SF_EXIT_HOST')
 
 
 def _contact_email(user) -> Optional[str]:
@@ -1957,13 +1957,22 @@ class WebAppServer:
             app_version = neko_app_version(request.headers.get('User-Agent', ''))
             clash_cascade = (cascade if app_version
                              else tuple(p for p in cascade if p != 'xhr'))
+            server_first = self.subscription.server_first_for(app_version)
+            exit_server = None
+            if server_first:
+                # §81: past entry, straight to a unit on exit, for the users
+                # that unit carries. Two sqlite reads, on a worker thread.
+                from bot.services import exit_direct
+                exit_server = await asyncio.to_thread(
+                    exit_direct.server_for, self.db, self.config, user)
             text_body = self.subscription.build_clash_config(
                 user, clash_cascade, lockdown=lockdown,
                 demoted=await asyncio.to_thread(demoted_here),
                 big_check=self._big_check_for(user),
                 # G4 (AGENTS.md §62): the server-first twins, only for an app
                 # whose core drops the front's banner.
-                server_first=self.subscription.server_first_for(app_version),
+                server_first=server_first,
+                exit_server=exit_server,
             )
         elif fmt == 'links' or (not fmt and 'happ' in ua):
             text_body = self.subscription.build_links(user, cascade)

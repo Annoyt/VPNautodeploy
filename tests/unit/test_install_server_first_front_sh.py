@@ -25,6 +25,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / 'scripts' / 'install_server_first_front.sh'
 UNIT = REPO / 'systemd' / 'server-first-front.service'
 EXAMPLE = REPO / 'systemd' / 'nekovpn-sf-front.conf.example'
+EXIT_EXAMPLE = REPO / 'systemd' / 'nekovpn-sf-front-exit.conf.example'
 FRONT = REPO / 'scripts' / 'server_first_front.py'
 
 FAKE_SYSTEMCTL = r'''#!/usr/bin/env python3
@@ -242,6 +243,45 @@ class TestInstall:
         env.set('listen', '10.0.0.5:443\n')
         r = env.run()
         assert 'nothing listens on 127.0.0.1:443 yet' in r.stdout
+
+    def test_exit_gets_its_own_example_and_a_memory_cap(self, env):
+        """--exit (AGENTS.md §81): in front of a unit, which reads PROXY v2 itself."""
+        env.set('listen', '127.0.0.1:19461\n')
+        r = env.run('--exit')
+        assert r.returncode == 0, r.stderr
+        assert env.conf.read_bytes() == EXIT_EXAMPLE.read_bytes()
+        dropin = env.units / 'server-first-front.service.d' / '10-exit.conf'
+        assert '[Service]\nMemoryMax=128M\n' in dropin.read_text()
+        assert (env.units / 'server-first-front.service').read_bytes() == UNIT.read_bytes()
+        assert 'route 0.0.0.0:10022->127.0.0.1:19461 proxy-v2' in r.stdout
+        for word in ('haproxy', 'nothing listens', 'accept-proxy'):
+            assert word not in r.stdout, word
+        # systemd reads the drop-in only after a reload: before the restart
+        calls = [c[1:] for c in env.calls('systemctl')]
+        assert calls.index(['daemon-reload']) < calls.index(['restart', 'server-first-front.service'])
+
+    def test_exit_names_the_unit_when_nothing_listens_behind_the_front(self, env):
+        r = env.run('--exit')
+        assert r.returncode == 0, r.stderr
+        assert 'nothing listens on 127.0.0.1:19461 yet: the unit behind it is not up' in r.stdout
+        assert 'haproxy' not in r.stdout
+
+    def test_exit_keeps_a_config_that_is_there(self, env):
+        mine = 'route = 0.0.0.0:10023 127.0.0.1:19462 proxy-v2\n'
+        env.conf.write_text(mine)
+        assert env.run('--exit').returncode == 0
+        assert env.conf.read_text() == mine
+
+    def test_entry_gets_no_memory_cap(self, env):
+        assert env.run().returncode == 0
+        assert not (env.units / 'server-first-front.service.d').exists()
+
+    def test_remove_takes_the_cap_away_too(self, env):
+        assert env.run('--exit').returncode == 0
+        r = env.run('--remove')
+        assert r.returncode == 0, r.stderr
+        assert not (env.units / 'server-first-front.service.d').exists()
+        assert env.conf.exists()
 
     def test_an_active_ufw_is_mentioned(self, env):
         env.set('ufw', 'Status: active\n')

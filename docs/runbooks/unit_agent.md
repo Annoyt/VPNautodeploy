@@ -60,6 +60,29 @@ docker exec unit-rt1 xray api inboundusercount -s 127.0.0.1:10085 -tag=unit-in
 - The count equals the testers who hold a key.
 - In the dashboard, `GET /api/admin/units` shows the unit `running`, its users, `online_now` and today's bytes.
 
+## The way in from the app (§81)
+
+The NekoVPN app reaches the unit on exit directly, past entry, through the server-first front on exit. Install the front from the same kind of fresh copy:
+
+```bash
+D=$(ssh vpn-exit mktemp -d)
+ssh vpn-exit "mkdir $D/scripts $D/systemd"
+scp scripts/server_first_front.py scripts/install_server_first_front.sh "vpn-exit:$D/scripts/"
+scp systemd/server-first-front.service systemd/nekovpn-sf-front-exit.conf.example "vpn-exit:$D/systemd/"
+ssh vpn-exit "bash $D/scripts/install_server_first_front.sh --exit && rm -rf $D"
+```
+
+- It listens on `:10022` and leads to `127.0.0.1:19461`, rt1. Another unit or port goes into `/etc/nekovpn-sf-front.conf` on exit.
+- In entry's `.env`, and as three lines in its hand-kept compose, then `docker compose up -d --no-deps vpn-bot`:
+  ```
+  SF_EXIT_HOST=<exit's public address>
+  SF_EXIT_PORT=10022
+  SF_EXIT_UNIT=rt1
+  ```
+- The users the unit carries get the server at the app's next refresh (within 6 hours, or by hand in the app).
+- Every payer instead of single testers: `app_settings.unit_testers = "paid"`. Chat_ids may stand beside the word.
+- When exit's address changes, change `SF_EXIT_HOST`.
+
 ## When something is off
 
 - **`spec-failed` in the report.** A changed spec did not come up. The previous config runs and the agent retries after 30 min. Fix the spec (`/etc/nekovpn-units/units.json`, then a sync); a fixed spec goes in at once.
