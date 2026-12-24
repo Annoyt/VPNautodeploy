@@ -675,8 +675,21 @@ class TestSubscriptionService:
         assert servers['remote']['address'] == 'https://1.1.1.1/dns-query'
         assert servers['local']['address'] == 'local'
 
-        # Check final is local (to avoid foreign-DNS detection)
-        assert dns['final'] == 'local'
+        # Check final is remote: the provider reads plain DNS (§85)
+        assert dns['final'] == 'remote'
+
+    @pytest.mark.parametrize('lockdown', [False, True])
+    def test_dns_what_the_provider_may_be_asked(self, mock_config_full, sample_user_ru, lockdown):
+        """'local' gets our own servers first ('remote' goes through them, so a
+        named one would wait for itself), then Russian names, by name only:
+        geoip-ru in a DNS rule asks 'local' about every site (§85)."""
+        config = SubscriptionService(mock_config_full).build_singbox_config(
+            sample_user_ru, ('reality',), lockdown=lockdown)
+        local = [r for r in config['dns']['rules'] if r['server'] == 'local']
+        assert config['dns']['rules'][0] == {'outbound': 'any', 'server': 'local'}
+        assert local[1:] == [{'clash_mode': 'Direct', 'server': 'local'}] + (
+            [] if lockdown else [{'rule_set': ['geosite-category-ru'], 'server': 'local'}])
+        assert config['dns']['final'] == 'remote'
 
     # ===== Sing-box Config: Route Rules Tests =====
 

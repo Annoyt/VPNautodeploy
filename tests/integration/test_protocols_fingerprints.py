@@ -102,6 +102,13 @@ class TestFingerprints:
         assert tls_fingerprint.pool(cfg) == ('firefox', 'chrome', 'edge')
         assert tls_fingerprint.pool(_config(TLS_FINGERPRINTS='bogus')) == ('chrome',)
 
+    def test_a_fingerprint_reality_cannot_use_is_refused(self):
+        """android and 360 carry no TLS 1.3 key share: with them every
+        Reality connection fails (stand, 2026-12-24)."""
+        assert tls_fingerprint.pool(_config(TLS_FINGERPRINTS='android,360')) == ('chrome',)
+        assert tls_fingerprint.pool(_config(TLS_FINGERPRINTS='360,firefox,android,safari')) \
+            == ('firefox', 'safari')
+
     def test_stable_per_user_and_spread_over_users(self):
         cfg = _config(TLS_FINGERPRINTS='chrome,firefox,edge,safari')
         picks = [tls_fingerprint.for_user(cfg, str(uuidlib.UUID(int=i))) for i in range(400)]

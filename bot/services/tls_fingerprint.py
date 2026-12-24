@@ -14,15 +14,18 @@ unusable = ``chrome`` for everyone, byte-identical profiles.
 
 Only values every client core we serve knows are accepted: mihomo
 (``client-fingerprint``), sing-box (``utls.fingerprint``) and xray
-(``fingerprint`` / ``fp``) share chrome, firefox, edge, safari, ios,
-android, 360, qq and random.
+(``fingerprint`` / ``fp``) share chrome, firefox, edge, safari, ios, qq and
+random. They share android and 360 too, and those are refused here: their
+ClientHello has no TLS 1.3 key share, so Reality cannot use them (0 of 3
+connections on a stand with xray 26.6.22, 2026-12-24) and their users would
+be cut off.
 """
 
 import hashlib
 from typing import Optional, Tuple
 
 DEFAULT = 'chrome'
-ALLOWED = ('chrome', 'firefox', 'edge', 'safari', 'ios', 'android', '360', 'qq', 'random')
+ALLOWED = ('chrome', 'firefox', 'edge', 'safari', 'ios', 'qq', 'random')
 
 
 def pool(config) -> Tuple[str, ...]:
