@@ -27,7 +27,8 @@ improvisation. It reads the THREE signals that actually distinguish
      each session's open files against its limit, each forwarded port's
      accept queue (``entry_tunnels()``);
   C) the exit host (ONE ssh round-trip): hysteria daemons, xray RUNTIME
-     users per inbound (``xray api inbounduser``) vs config.json, recent
+     users per inbound (``xray api inbounduser``) vs the panel's database
+     (``exit_users_verdict()``, AGENTS.md §87) and config.json, recent
      accepted connections per inbound, hop REDIRECT rules, hysteria
      connections in the last hour, the Reality dest certificate size
      (the 2026-07-20 outage: cert > 8192 bytes kills Reality for all),
@@ -433,18 +434,43 @@ for u in ("hysteria", "hysteria-turbo", "hy2-traffic-collector", "hy2-traffic-co
 out["services"] = svc
 # RUNTIME users = what xray actually authenticates right now. The panel
 # hot-applies client edits as RemoveUser+AddUser and the AddUser can fail
-# silently — runtime < config.json is the signature of that drift.
-rt = {}
-for tag in ("inbound-443", "inbound-2053", "inbound-8444", "inbound-2054"):
+# silently: whoever its database has on and xray does not let in is lost
+# (AGENTS.md 87).
+def running(tag):
     rc, o, e = sh("docker exec 3x-ui sh -c '/app/bin/xray-linux-amd64 api inbounduser "
                   "-s 127.0.0.1:62789 -tag %%s'" %% tag, 15)
     try:
-        users = json.loads(o).get("users") or []
+        return json.loads(o).get("users") or []
+    except Exception as ex:
+        raise RuntimeError((e.strip() or str(ex))[:200])
+rt, asked = {}, {}
+for tag in ("inbound-443", "inbound-2053", "inbound-8444", "inbound-2054"):
+    try:
+        users = asked[tag] = running(tag)
         rt[tag] = {"count": len(users),
                    "with_flow": sum(1 for u in users if (u.get("account") or {}).get("flow"))}
     except Exception as ex:
-        rt[tag] = {"error": (e.strip() or str(ex))[:200]}
+        asked[tag] = ex
+        rt[tag] = {"error": str(ex)}
 out["runtime"] = rt
+def let_in(tag):
+    # The first look takes what was just answered, a failure too (xray that
+    # hangs costs 3 s a question, and this script has 45 s); the second asks.
+    users = asked.pop(tag) if tag in asked else running(tag)
+    if isinstance(users, Exception):
+        raise users
+    return {u.get("email") for u in users}
+out["users"] = {}
+try:
+    db = panel_db()
+    out["users"]["inbounds"] = users_lost(db, let_in)
+    out["users"]["unfit_keys"] = unfit_keys(db)
+except Exception as ex:
+    out["users"]["error"] = str(ex)[:200]
+try:
+    out["users"]["sync"] = user_sync_facts(USER_SYNC_STATE)
+except Exception as ex:
+    out["users"]["sync"] = {"looked_s": None, "error": "state file: " + str(ex)[:160], "lost_s": None}
 cfg = {}
 xcfg = None
 rc, o, e = sh("docker exec 3x-ui cat /app/bin/config.json", 15)
@@ -547,10 +573,12 @@ print(json.dumps(out))
 # them from stdin.
 GUARD_HELPERS = r'''
 import json as _gjson
+import base64 as _gb64
 import os as _gos
 import re as _gre
 import ssl as _gssl
 import subprocess as _gsub
+import time as _gtime
 
 
 def guard_read(path):
@@ -806,6 +834,112 @@ def acme_installs(home):
             "paths": {k: vals[k] for k in ("fullchain", "key", "cert", "ca") if vals.get(k)},
         })
     return {"home": home, "installs": installs}
+
+
+# Whom the running xray should let in, by the panel's own records (AGENTS.md
+# 87). The same rule as WANTED_SQL in scripts/xray_user_sync.py (a test keeps
+# the two equal), here for every protocol xray serves: MTProto runs beside it.
+# bin/config.json is no source: it is written when the xray process starts, not
+# on an edit.
+PANEL_USERS_SQL = """
+SELECT i.tag, c.email, c.password
+  FROM inbounds i
+  JOIN client_inbounds l ON l.inbound_id = i.id
+  JOIN clients c ON c.id = l.client_id
+  LEFT JOIN client_traffics t ON t.email = c.email
+ WHERE i.enable AND i.node_id IS NULL AND i.protocol <> 'mtproto'
+   AND c.enable AND COALESCE(t.enable, 1)
+   AND NOT (COALESCE(t.total, 0) > 0 AND t.up + t.down >= t.total)
+   AND NOT (COALESCE(t.expiry_time, 0) > 0 AND t.expiry_time <= :now_ms)
+"""
+PANEL_DB_MOUNT = '{{range .Mounts}}{{if eq .Destination "/etc/x-ui"}}{{.Source}}{{end}}{{end}}'
+USER_SYNC_STATE = _gos.environ.get("NEKO_USER_SYNC_STATE") or "/var/lib/nekovpn-user-sync/state.json"
+
+
+def panel_db():
+    """The panel's x-ui.db on this host: where its container mounts it from."""
+    p = _gsub.run(["docker", "inspect", "-f", PANEL_DB_MOUNT, "3x-ui"],
+                  capture_output=True, text=True, timeout=10)
+    if p.returncode or not p.stdout.strip():
+        raise RuntimeError("no x-ui.db: " + (p.stderr.strip() or "nothing at /etc/x-ui")[:120])
+    return _gos.path.join(p.stdout.strip(), "x-ui.db")
+
+
+def panel_rows(path, sql):
+    import sqlite3
+    db = sqlite3.connect("file:" + path + "?mode=ro", uri=True, timeout=5)
+    try:
+        return db.execute(sql, {"now_ms": int(_gtime.time() * 1000)}).fetchall()
+    finally:
+        db.close()
+
+
+def panel_users(path):
+    """{tag: {client name}} by the panel's records."""
+    out = {}
+    for tag, name, key in panel_rows(path, PANEL_USERS_SQL):
+        out.setdefault(tag, set()).add(name)
+    return out
+
+
+def unfit_keys(path):
+    """How many Shadowsocks-2022 keys in the panel xray would not start with:
+    one keeps every inbound down. The rule is key_fits in
+    scripts/xray_user_sync.py (a test keeps the two equal)."""
+    methods = {tag: str(_gjson.loads(settings or "{}").get("method") or "") for tag, settings in
+               panel_rows(path, "SELECT tag, settings FROM inbounds WHERE protocol = 'shadowsocks'")}
+    unfit = 0
+    for tag, name, key in panel_rows(path, PANEL_USERS_SQL):
+        method = methods.get(tag, "")
+        if not method.startswith("2022-"):
+            continue
+        try:
+            size = len(_gb64.b64decode(key or "", validate=True))
+        except ValueError:
+            size = 0
+        unfit += size < (16 if "aes-128" in method else 32)
+    return unfit
+
+
+def users_lost(path, ask, sleep=None):
+    """{tag: {"on", "lost"}} for every inbound the panel has clients on: how
+    many, and how many of them the running xray does not let in; "error"
+    instead of "lost" where it did not answer. ``ask(tag)`` is whom it lets
+    in. On an edit the panel takes a user out for a moment, so only a user
+    missing twice, 5 s apart, is lost. Counts only: no name leaves the host."""
+    def look():
+        seen = {}
+        for tag, on in panel_users(path).items():
+            try:
+                seen[tag] = {"on": len(on), "gone": on - ask(tag)}
+            except Exception as ex:
+                seen[tag] = {"on": len(on), "error": str(ex)[:120]}
+        return seen
+    first = last = look()
+    if any(i.get("gone") for i in first.values()):
+        (sleep or _gtime.sleep)(5)
+        last = look()
+    out = {}
+    for tag, i in last.items():
+        before = first.get(tag) or {"gone": set()}
+        why = i.get("error") or before.get("error")
+        out[tag] = ({"on": i["on"], "error": why} if why else
+                    {"on": i["on"], "lost": len(i["gone"] & before["gone"])})
+    return out
+
+
+def user_sync_facts(path):
+    """What scripts/xray_user_sync.py last wrote here, ages by this host's
+    clock; None where it was never installed."""
+    try:
+        doc = _gjson.loads(guard_read(path))
+    except FileNotFoundError:
+        return None
+    now = _gtime.time()
+    since = list((doc.get("lost") or {}).values())
+    return {"looked_s": int(now - doc["looked_at"]) if doc.get("looked_at") else None,
+            "error": str(doc.get("error") or "")[:200],
+            "lost_s": int(now - min(since)) if since else None}
 '''
 
 # The certificate helpers serve entry too: the certificate the users' address
@@ -898,7 +1032,7 @@ def parse_exit_json(text: str) -> dict:
             'accepted': {}, 'last_accepted': {}, 'nat_prerouting': [],
             'hy2_connections_1h': {}, 'cert_lines': [], 'cert_sni': None,
             'free_ram_mb': None, 'errors': {}, 'guard': {}, 'exit_servers': {},
-            'tls': {}, 'acme': {}}
+            'tls': {}, 'acme': {}, 'users': {}}
     text = (text or '').strip()
     # ssh banners / MOTD may precede the blob: take the last line that parses.
     candidate = None
@@ -2068,6 +2202,15 @@ RELAY_UNIT = 'hy2-auth-relay'
 # The server-first front on exit (§81): NekoVPN's way past entry.
 FRONT_UNIT = 'server-first-front'
 EXIT_FRONT_KEY = 'exit_front'
+# The users the panel has on and the running xray does not let in (§87).
+USERS_KEY = 'exit_users:lost'
+USER_SYNC_KEY = 'exit_users:sync'
+USER_SYNC_MAX_AGE_S = 300    # it looks every minute
+USERS_LOST_MIN_S = 180       # it brings a user back within about a minute
+RESTART_XRAY = ('docker exec -e PYTHONPATH=/app vpn-bot python3 -c "import asyncio; from bot.config import Settings; '
+                'from bot.services.xui_service import XUIService; x=XUIService(Settings()); '
+                'print(asyncio.run(x.api.restart_xray()))"')
+USERS_WHO = "Кто это: ssh exit-node 'nekovpn-user-sync status --names'"
 RELAY_KEY = 'hy2_relay'
 UNIT_RUNNING = ('active', 'activating', 'reloading', 'deactivating')
 HY2_ACL_NEXT = ('AGENTS.md §52: в {config} блок acl: inline: с reject(127.0.0.0/8), reject(::1/128) '
@@ -2435,6 +2578,72 @@ def exit_front_verdict(c: dict, env: dict) -> Tuple[List[dict], List[str]]:
                        'звонки у него останутся без сервера (§81)'),
              'next': f"ssh exit-node 'systemctl status {FRONT_UNIT} --no-pager; "
                      f"journalctl -u {FRONT_UNIT} -n 30 --no-pager'"}], []
+
+
+def user_sync_state(c: dict) -> Optional[str]:
+    """scripts/xray_user_sync.py on exit (§87): ``alive``, ``silent`` (its
+    last good look is older than USER_SYNC_MAX_AGE_S) or ``absent`` (never
+    installed, or taken off with --disable). None: this run did not look."""
+    users = c.get('users') or {}
+    if not c.get('ok') or 'sync' not in users:
+        return None
+    sync = users['sync']
+    if sync is None:
+        return 'absent'
+    looked = sync.get('looked_s')
+    return 'alive' if looked is not None and looked <= USER_SYNC_MAX_AGE_S else 'silent'
+
+
+def restart_next(c: dict, note: str = '') -> str:
+    """The command that brings back whom the running xray lost, with ``note``
+    behind it. Not where a key in the panel would keep xray from starting:
+    the restart would then cut off everybody (§87)."""
+    unfit = (c.get('users') or {}).get('unfit_keys')
+    if unfit:
+        return (f'НЕ перезапускать xray: негодных ключей Shadowsocks в панели: {unfit}, с ними он не '
+                f"запустится ни для кого. {USERS_WHO}; выдать этим людям ключ заново")
+    return RESTART_XRAY + (f'  # {note}' if note else '')
+
+
+def exit_users_verdict(c: dict) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for the users the panel on exit has on and
+    the running xray does not let in (§87). Critical when there are any: their
+    app shows a working key and does not connect. Those out of Shadowsocks are
+    left to the user sync for USERS_LOST_MIN_S while it is alive; the other
+    inbounds nobody mends. A user sync that stopped looking is a warn: the
+    next edit in the panel would cut somebody off for good."""
+    users = c.get('users') or {}
+    findings: List[dict] = []
+    unjudged: List[str] = []
+    state = user_sync_state(c)
+    sync = users.get('sync') or {}
+    counts = users.get('inbounds')
+    if counts is None or any('error' in n for n in counts.values()):
+        unjudged.append(USERS_KEY)
+    lost = {tag: n for tag, n in sorted((counts or {}).items()) if n.get('lost')}
+    if state == 'alive' and (sync.get('lost_s') or 0) < USERS_LOST_MIN_S:
+        lost.pop(INBOUND_FOR['stls'], None)
+    if lost:
+        where = ', '.join(f"{tag}{f' ({PROTOCOL_OF_INBOUND[tag]})' if tag in PROTOCOL_OF_INBOUND else ''} "
+                          f"{n['lost']} из {n['on']}" for tag, n in lost.items())
+        findings.append({
+            'key': USERS_KEY, 'severity': 'critical', 'layer': 'c',
+            'title': f'xray на exit не пускает людей, включённых в панели: {where} (§87)',
+            'next': restart_next(c, 'перезапуск xray вернёт всех, связь прервётся на пару секунд. '
+                                    + USERS_WHO)})
+    if state is None:
+        unjudged.append(USER_SYNC_KEY)
+    elif state == 'silent':
+        looked = sync.get('looked_s')
+        ago = f'{_humanize(looked / 60)} назад' if looked is not None else 'ни разу'
+        why = f": {sync['error']}" if sync.get('error') else ''
+        findings.append({
+            'key': USER_SYNC_KEY, 'severity': 'warn', 'layer': 'c',
+            'title': f'сверка людей на exit не работает, последний раз смотрела {ago}{why} — '
+                     'кого правка в панели выкинет из stls, тот не вернётся сам (§87)',
+            'next': "ssh exit-node 'systemctl status nekovpn-user-sync.timer --no-pager; "
+                    "journalctl -u nekovpn-user-sync -n 20 --no-pager'"})
+    return findings, unjudged
 
 
 def exit_guard(c: dict) -> Tuple[List[dict], List[str]]:
@@ -3140,7 +3349,7 @@ def unjudged_for(layers: dict, now: Optional[datetime] = None) -> List[str]:
     if c.get('ok'):
         out += exit_guard(c)[1] + exit_servers(c, _cascade_off(layers))[1]
         out += exit_tls_verdict(c, env, off, now)[1] + acme_verdict(c, env)[1]
-        out += exit_front_verdict(c, env)[1]
+        out += exit_front_verdict(c, env)[1] + exit_users_verdict(c)[1]
     return out
 
 
@@ -3205,6 +3414,7 @@ def findings_for(layers: dict, now: Optional[datetime] = None) -> List[dict]:
         out.extend(exit_tls_verdict(c, env, off, now)[0])
         out.extend(acme_verdict(c, env)[0])
         out.extend(exit_front_verdict(c, env)[0])
+        out.extend(exit_users_verdict(c)[0])
     # Their own looks, whatever entry's iptables answered (§78).
     out.extend(entry_tls_verdict(b, now)[0])
     out.extend(entry_fresh_verdict(b, off)[0])
@@ -3291,6 +3501,26 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
                                  "docker inspect -f '{{.State.Status}}' probe-proxy"})
 
     # --- layer C evidence per inbound (works even when A failed) ------------
+    def _known(ib: str) -> dict:
+        """``users_lost``'s counts for the inbound; {} when xray or the panel's
+        database did not answer."""
+        n = ((c.get('users') or {}).get('inbounds') or {}).get(ib) or {}
+        return n if 'lost' in n else {}
+
+    def _short(ib: str) -> Optional[str]:
+        """How many users the running xray lacks, or None. By the panel's
+        records (§87); by config.json, which is only written when xray
+        starts, where they were not read."""
+        rt = runtime.get(ib) or {}
+        known = _known(ib)
+        if known:
+            return (f'рантайм без {known["lost"]} из {known["on"]} включённых в панели'
+                    if known['lost'] else None)
+        cf = config.get(ib) or {}
+        if 'error' not in rt and cf and rt.get('count', 0) < cf.get('count', 0):
+            return f'рантайм {rt.get("count")} против {cf.get("count")} в config.json'
+        return None
+
     def _exit_evidence(tag: str) -> List[str]:
         ib = INBOUND_FOR.get(tag)
         if not ib or not c_ok:
@@ -3307,6 +3537,9 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
             line += f'; config.json {cf.get("count", "?")}'
             if tag == 'reality':
                 line += f' / {cf.get("with_flow", "?")} с flow'
+            known = _known(ib)
+            if known:
+                line += f'; в панели включено {known["on"]}, из них xray не пускает {known["lost"]}'
             ev.append(line)
         n = accepted.get(ib, 0)
         ev.append(f'accepted среди последних 5000 accepted-строк access.log: {n}'
@@ -3517,15 +3750,14 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
                                  'next': "for h in www.bing.com dl.google.com www.cloudflare.com; do printf '%s ' $h; "
                                          "timeout 20 openssl s_client -connect $h:443 -servername $h -tls1_3 -msg </dev/null 2>/dev/null "
                                          "| grep -oE 'Handshake \\[length [0-9a-f]+\\], Certificate'; done  # взять тот, что <= 0x1f40"})
-            if 'error' not in rt and cf and (
-                    rt.get('with_flow', 0) < cf.get('with_flow', 0) or rt.get('count', 0) < cf.get('count', 0)):
+            if _short('inbound-443') or ('error' not in rt and cf
+                                         and rt.get('with_flow', 0) < cf.get('with_flow', 0)):
                 suspects.append({'rank': 20, 'protocol': 'reality',
-                                 'title': f'panel hot-apply drift — в рантайме xray {rt.get("count")} юзеров / '
-                                          f'{rt.get("with_flow")} с flow против {cf.get("count")} / {cf.get("with_flow")} в config.json; '
+                                 'title': f'panel hot-apply drift — {_short("inbound-443") or "flow"}; в рантайме xray '
+                                          f'{rt.get("count")} юзеров / {rt.get("with_flow")} с flow, '
+                                          f'в config.json {cf.get("count")} / {cf.get("with_flow")}; '
                                           'restart xray via panel',
-                                 'next': 'docker exec -e PYTHONPATH=/app vpn-bot python3 -c "import asyncio; from bot.config import Settings; '
-                                         'from bot.services.xui_service import XUIService; x=XUIService(Settings()); '
-                                         'print(asyncio.run(x.api.restart_xray()))"'})
+                                 'next': restart_next(c)})
             if not any(s['protocol'] == 'reality' for s in suspects):
                 suspects.append({'rank': 40, 'protocol': 'reality',
                                  'title': 'inbound-443 сам по себе (flow на месте, cert в норме, рантайм совпадает) — смотри error.log',
@@ -3536,30 +3768,21 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
                 suspects.append({'rank': 5, 'protocol': 'stls',
                                  'title': f'shadow-tls на entry: {(b.get("services") or {}).get("shadow-tls")} — фронт :443 не принимает',
                                  'next': 'systemctl status shadow-tls --no-pager; journalctl -u shadow-tls -n 40 --no-pager'})
-            rt = runtime.get('inbound-8444') or {}
-            cf = config.get('inbound-8444') or {}
-            if 'error' not in rt and cf and rt.get('count', 0) < cf.get('count', 0):
+            if _short('inbound-8444'):
                 suspects.append({'rank': 20, 'protocol': 'stls',
-                                 'title': f'shadowsocks hot-apply drift (Unknown account type: ...ServerConfig) — рантайм '
-                                          f'{rt.get("count")} против {cf.get("count")} в config.json; restart xray',
-                                 'next': 'docker exec -e PYTHONPATH=/app vpn-bot python3 -c "import asyncio; from bot.config import Settings; '
-                                         'from bot.services.xui_service import XUIService; x=XUIService(Settings()); '
-                                         'print(asyncio.run(x.api.restart_xray()))"'})
+                                 'title': f'shadowsocks hot-apply drift (Unknown account type: ...ServerConfig) — '
+                                          f'{_short("inbound-8444")}; restart xray',
+                                 'next': restart_next(c)})
             if not any(s['protocol'] == 'stls' for s in suspects):
                 suspects.append({'rank': 40, 'protocol': 'stls',
                                  'title': 'inbound-8444 / shadow-tls мост — смотри error.log на exit',
                                  'next': "ssh exit-node \"docker exec 3x-ui sh -c 'tail -300 /etc/x-ui/error.log | grep -i shadowsocks | tail -20'\""})
 
         if states.get('ws') == 'DOWN':
-            rt = runtime.get('inbound-2053') or {}
-            cf = config.get('inbound-2053') or {}
-            if 'error' not in rt and cf and rt.get('count', 0) < cf.get('count', 0):
+            if _short('inbound-2053'):
                 suspects.append({'rank': 20, 'protocol': 'ws',
-                                 'title': f'panel hot-apply drift — inbound-2053 рантайм {rt.get("count")} против '
-                                          f'{cf.get("count")} в config.json; restart xray',
-                                 'next': 'docker exec -e PYTHONPATH=/app vpn-bot python3 -c "import asyncio; from bot.config import Settings; '
-                                         'from bot.services.xui_service import XUIService; x=XUIService(Settings()); '
-                                         'print(asyncio.run(x.api.restart_xray()))"'})
+                                 'title': f'panel hot-apply drift — inbound-2053: {_short("inbound-2053")}; restart xray',
+                                 'next': restart_next(c)})
             else:
                 suspects.append({'rank': 40, 'protocol': 'ws',
                                  'title': 'ws-путь (CF/entry 3x-ui → exit inbound-2053) — смотри error.log',
@@ -3660,6 +3883,8 @@ def assess(layers: dict, now: Optional[datetime] = None) -> dict:
         'findings': findings,
         'unjudged': unjudged_for(layers, now),
         'certs': cert_lines(layers, now),
+        # The bot's monthly renewal asks (§87, bot/services/exit_users.py).
+        'user_sync': user_sync_state(c),
         'layers': {
             'a': 'ok' if a_ok else f'FAILED: {a.get("error") or "нет данных"}',
             'b': 'ok' if b.get('ok') else f'FAILED: {b.get("error") or "нет данных"}',

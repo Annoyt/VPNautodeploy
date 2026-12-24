@@ -1,9 +1,10 @@
 # 11. Мониторинг и блокировки
 
-Как сервис замечает, что протокол заблокирован или что-то легло, и что с этим делает. Запускают таймеры (пробы — 15 мин, тик тревог — 60 с, DPIMonitor — 10 мин, скрипт проверки на entry — 15 мин, репортёр на exit — 5 мин, сводка DPI — 09:00 UTC) и клиенты со своей телеметрией.
+Как сервис замечает, что протокол заблокирован или что-то легло, и что с этим делает. Запускают таймеры (пробы — 15 мин, тик тревог — 60 с, DPIMonitor — 10 мин, скрипт проверки на entry — 15 мин, репортёр на exit — 5 мин, сверка людей на exit — раз в минуту, сводка DPI — 09:00 UTC) и клиенты со своей телеметрией.
 Кончается тревогой в топике `TOPIC_AI` с ACK и разбором агента, понижением протокола в каскаде (`cascade_auto`), режимом lockdown или сообщением пользователям сети (обратный SOS).
 Как понижение и lockdown меняют профиль пользователя — в [06-subscription-serving.md](06-subscription-serving.md).
 Пейджер стоит на entry и говорит через бота. Молчит ли сам бот, смотрит сторож на DE — часть 9; как к сторожу попадает токен его бота — часть 10. Код обеих в репозитории с 2026-12-24; на серверах сторож ещё не стоит.
+Панель на exit при правке клиента теряет его из работающего Shadowsocks (stls); возвращает его сверка на exit — часть 11 (§87). Код в репозитории с 2026-12-24; на exit сверка ещё не стоит.
 
 ## Схема: часть 1 — пробы протоколов и пейджер
 
@@ -347,6 +348,43 @@ flowchart TD
     class X6 timer
 ```
 
+## Схема: часть 11 — потерянные люди Shadowsocks на exit
+
+```mermaid
+flowchart TD
+    U1["Каждую минуту на exit: сверка людей"] --> U2["Кого пускает работающий xray, затем кто включён в панели"]
+    U2 --> U3{"xray и база панели ответили?"}
+    U3 -->|нет| U4["Ничего не трогаем"]
+    U3 -->|да| U5{"Кого-то не хватает?"}
+    U5 -->|нет| U6["Все на месте"]
+    U5 -->|да| U7["Через 5 с ещё раз то же чтение"]
+    U7 --> U8{"Не хватает тех же людей?"}
+    U8 -->|нет| U6
+    U8 -->|да| U9["Добавить их в работающий xray, без перезапуска"]
+    U9 --> U10["Перечитать панель: кого за это время выключили или перевели на новый ключ — убрать"]
+    U10 --> U11{"Все вернулись?"}
+    U11 -->|да| U6
+    U11 -->|нет| U12["Кто потерян и с какого времени"]
+    U4 --> U13["Файл состояния: время, итог, потерянные"]
+    U6 --> U13
+    U12 --> U13
+    U14["Каждые 15 мин: скрипт проверки (C2) сверяет xray с панелью сам"] --> U15{"Кого-то не хватает?"}
+    U15 -->|нет| U16["Все на месте, находки нет"]
+    U15 -->|да| U17{"Только в Shadowsocks, сверка живая, пропажа моложе 3 мин?"}
+    U17 -->|"да, она их вернёт"| U16
+    U17 -->|нет| U18["🔴 «xray на exit не пускает людей»"]
+    U14 --> U19{"Сверка смотрела за последние 5 мин?"}
+    U13 -.-> U19
+    U19 -->|"да, или её не ставили"| U20["Находки нет"]
+    U19 -->|нет| U21["🟠 «Сверка людей не работает»"]
+    U18 --> U22["Тревога healthcheck:‹key› (C16)"]
+    U21 --> U22
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    classDef timer fill:#fff5e0,stroke:#c9a14a
+    class U1,U14 timer
+    class U2,U7,U9,U10 ext
+```
+
 ## Шаги и код
 
 | Шаг | Что происходит | Код |
@@ -400,9 +438,9 @@ flowchart TD
 | B24 | Только админ; кнопка старше 2 ч отклоняется; одна кнопка — один запуск (память процесса и аудит). `restart_xray` — перезапуск xray через API панели exit, `demote` — ручное понижение на 6 ч (`cascade_manual`). Аудит `agent_action_<действие>`; результат дописывается в сообщение, иначе — в тот же топик. | `bot/handlers/callbacks/admin.py` · `AgentActionHandler.handle`; `bot/services/agent_actions.py` · `parse_callback`; `bot/services/agent_actions.py` · `execute`; `bot/services/agent_actions.py` · `already_done` |
 | B25 | Карточка без модели: пробы, bulk, сессии hy2, путь к exit, сверка панели, тревоги за 6 ч. | `bot/handlers/admin/ops.py` · `AdminOpsMixin.show_protocols`; `bot/handlers/admin/ops.py` · `AdminOpsMixin._build_protocols_report` |
 | C1 | Таймер `protocol-healthcheck` (systemd, раз в 15 мин, root на entry; ставит `scripts/install_protocol_healthcheck.sh`) запускает копию скрипта с `--post http://127.0.0.1:8080/api/healthcheck/report` (§50). | `scripts/protocol_healthcheck.py` · `main` |
-| C2 | Три слоя параллельно; у A и C свой тайм-аут, B — цепочка команд по 10 с без общего предела (`TIMEOUT_B` объявлен, но не используется): A — `bot.db` (строки проб, тревоги, `/health`, сверка полей клиентов панели); B — entry (сервисы, сайдкары, правила UDP для hy2, ретранслятор SSH, туннели); C — exit одним ssh (xray, hysteria, сертификат Reality-dest, порт-хоп, что видно туннельному юзеру, ssh-exit и xhr-exit). Несобранный слой — FAILED, а не OK. | `scripts/protocol_healthcheck.py` · `collect_all`; `scripts/protocol_healthcheck.py` · `collect_layer_a`; `scripts/protocol_healthcheck.py` · `collect_layer_b`; `scripts/protocol_healthcheck.py` · `collect_layer_c` |
+| C2 | Три слоя параллельно; у A и C свой тайм-аут, B — цепочка команд по 10 с без общего предела (`TIMEOUT_B` объявлен, но не используется): A — `bot.db` (строки проб, тревоги, `/health`, сверка полей клиентов панели); B — entry (сервисы, сайдкары, правила UDP для hy2, ретранслятор SSH, туннели); C — exit одним ssh (xray, кого он пускает против записей панели (часть 11), hysteria, сертификат Reality-dest, порт-хоп, что видно туннельному юзеру, ssh-exit и xhr-exit). Несобранный слой — FAILED, а не OK. | `scripts/protocol_healthcheck.py` · `collect_all`; `scripts/protocol_healthcheck.py` · `collect_layer_a`; `scripts/protocol_healthcheck.py` · `collect_layer_b`; `scripts/protocol_healthcheck.py` · `collect_layer_c` |
 | C3 | Слой B: sshd-сессии со слушателями на 127.0.0.1 — открытые файлы против лимита и очереди accept, прочитанные дважды с паузой 2 с (§64). | `scripts/protocol_healthcheck.py` · `collect_entry_tunnels`; `scripts/protocol_healthcheck.py` · `entry_tunnels` |
-| C4 | Состояние каждого протокола OK, DEGRADED, DOWN, UNKNOWN или OFF и код выхода 0/1/2 (2 — «не смог посмотреть»). Находки: сертификат dest (больше 7000 Б — warn, больше 8000 — critical), юниты hysteria и shadow-tls, путь UDP с entry до exit, порт-хоп, сверка панели, что видно туннельному юзеру на exit, ssh-exit и xhr-exit, `entry_tunnel:fd` (половина лимита файлов и больше) и `entry_tunnel:queue` (очередь в обоих чтениях) — оба critical; сертификаты (§78): `entry_tls:sub` и `exit_tls:<юнит>` — чужое имя, истёк или клиент не принимает цепочку — critical, меньше 20 дней — warn, меньше 7 — critical; `acme_paths` — два домена ставятся в один файл или в файл hysteria ставится не имя hy2 — critical; `entry_fresh:hy2` — новая сессия hy2 не встала дважды — critical, и hy2 DOWN при зелёных пробах; не прочитанное — `exit_tls_unread`, `entry_fresh_unread:hy2` (warn); `exit_front` (warn) — фронт «первым говорит сервер» на exit не работает, а бот шлёт туда NekoVPN (§81). Плюс список ключей, которые этот прогон не смог посмотреть. | `scripts/protocol_healthcheck.py` · `assess`; `scripts/protocol_healthcheck.py` · `entry_tls_verdict`; `scripts/protocol_healthcheck.py` · `exit_tls_verdict`; `scripts/protocol_healthcheck.py` · `acme_verdict`; `scripts/protocol_healthcheck.py` · `entry_fresh_verdict`; `scripts/protocol_healthcheck.py` · `findings_for`; `scripts/protocol_healthcheck.py` · `unjudged_for`; `scripts/protocol_healthcheck.py` · `exit_code_for` |
+| C4 | Состояние каждого протокола OK, DEGRADED, DOWN, UNKNOWN или OFF и код выхода 0/1/2 (2 — «не смог посмотреть»). Находки: сертификат dest (больше 7000 Б — warn, больше 8000 — critical), юниты hysteria и shadow-tls, путь UDP с entry до exit, порт-хоп, сверка панели, что видно туннельному юзеру на exit, ssh-exit и xhr-exit, `entry_tunnel:fd` (половина лимита файлов и больше) и `entry_tunnel:queue` (очередь в обоих чтениях) — оба critical; сертификаты (§78): `entry_tls:sub` и `exit_tls:<юнит>` — чужое имя, истёк или клиент не принимает цепочку — critical, меньше 20 дней — warn, меньше 7 — critical; `acme_paths` — два домена ставятся в один файл или в файл hysteria ставится не имя hy2 — critical; `entry_fresh:hy2` — новая сессия hy2 не встала дважды — critical, и hy2 DOWN при зелёных пробах; не прочитанное — `exit_tls_unread`, `entry_fresh_unread:hy2` (warn); `exit_front` (warn) — фронт «первым говорит сервер» на exit не работает, а бот шлёт туда NekoVPN (§81); `exit_users:lost` (critical) и `exit_users:sync` (warn) — часть 11 (§87). Плюс список ключей, которые этот прогон не смог посмотреть. | `scripts/protocol_healthcheck.py` · `assess`; `scripts/protocol_healthcheck.py` · `entry_tls_verdict`; `scripts/protocol_healthcheck.py` · `exit_tls_verdict`; `scripts/protocol_healthcheck.py` · `acme_verdict`; `scripts/protocol_healthcheck.py` · `entry_fresh_verdict`; `scripts/protocol_healthcheck.py` · `findings_for`; `scripts/protocol_healthcheck.py` · `unjudged_for`; `scripts/protocol_healthcheck.py` · `exit_code_for` |
 | C5 | Отчёт без сырых слоёв, заголовок `X-DPI-Token` из `DPI_REPORT_TOKEN` в `/opt/vpn-bot/.env`. | `scripts/protocol_healthcheck.py` · `post_report`; `bot/core/web_server.py` · `WebAppServer.handle_healthcheck_report` |
 | C6 | Тот же токен, что у отчёта exit (сравнение в постоянное время); тело до 256 КБ — по длине и по прочитанному; JSON-объект. | `bot/core/web_server.py` · `WebAppServer.handle_healthcheck_report`; `bot/core/web_server.py` · `WebAppServer._dpi_token_ok` |
 | C7 | 403, 413 или 400; не записалось — 500. | `bot/core/web_server.py` · `WebAppServer.handle_healthcheck_report` |
@@ -568,6 +606,28 @@ flowchart TD
 | X12 | Номер версии, группа, топик и токен; ответ не кэшируется. Потерянный ответ ничего не стоит: до X14 токен отдаётся снова. | `bot/services/watchdog_link.py` · `WatchdogLink.handout` |
 | X13 | Файл настроек на DE, читать его может только сторож: токен, группа, топик, версия; запись через временный файл. С ним сторож пишет и тогда, когда бот лежит. Получив новую версию, сторож один раз пишет в топик «🛡 Сторож бота подключён» с состоянием путей: видно, что он дошёл до Telegram с DE. | `scripts/bot_watchdog.py` · `pull_settings`; `scripts/bot_watchdog.py` · `clean_settings`; `scripts/bot_watchdog.py` · `hello` |
 | X14 | В том же прогоне сторож повторяет запрос уже с новой версией: бот стирает токен из памяти и ставит в запись «забран» с временем. Назвать версию сторож может, только получив её целиком, поэтому отметка ставится и тогда, когда бот между выдачей и ответом перезапустился. Сторож, который позже снова спрашивает с меньшей версией, потерял свой файл: отметка снимается, блок просит токен снова. | `scripts/bot_watchdog.py` · `pull_settings`; `bot/services/watchdog_link.py` · `WatchdogLink.handout` |
+| U1 | Таймер `nekovpn-user-sync` (systemd, раз в минуту, root на exit; ставит `scripts/install_user_sync.sh`) запускает копию скрипта с командой `sync`. Один прогон за раз: второй, застав замок, выходит (§87). | `scripts/xray_user_sync.py` · `main` |
+| U2 | По каждому входу Shadowsocks-2022 сначала спрашиваем работающий xray (`xray api inbounduser`), потом базу панели: включён ли ключ, читаем последним, перед самым добавлением. Пускать xray должен тех, кого панель кладёт в его конфиг: привязан к входу, включён, не на квоте, не просрочен. База открывается только на чтение и там, откуда её берёт контейнер панели: по постоянному пути после переезда панели читался бы старый файл. `bin/config.json` не годится: панель пишет его при старте xray, а не при правке. | `scripts/xray_user_sync.py` · `Sync.look`; `scripts/xray_user_sync.py` · `Xray.users`; `scripts/xray_user_sync.py` · `Xray.database`; `scripts/xray_user_sync.py` · `wanted`; `scripts/xray_user_sync.py` · `WANTED_SQL` |
+| U3 | Ответили docker, xray и база. Вход, которого xray не знает, — ошибка, а не пустой вход. | `scripts/xray_user_sync.py` · `Xray.call`; `scripts/xray_user_sync.py` · `Trouble` |
+| U4 | Никого не добавляем и не убираем. В файл состояния — причина; время последнего удачного взгляда и список потерянных остаются прежними. | `scripts/xray_user_sync.py` · `Sync.sync` |
+| U5 | В панели включён, а xray его не пускает. Обратный случай (в панели удалён или выключен, а xray пускает) только считается, имена показывает `status --names`: скрипт не убирает никого, кроме тех, кого сам добавил. Так остаётся клиент, которого удалили на странице панели: она вынимает его из работающего xray только на последнем из его входов. Бот удаляет со всех. | `scripts/xray_user_sync.py` · `Sync.look`; `scripts/xray_user_sync.py` · `Sync.status` |
+| U6 | Список потерянных пуст. | `scripts/xray_user_sync.py` · `Sync.sync` |
+| U7 | При каждой правке панель на мгновение вынимает человека из xray, а истёкший ключ сначала убирает из xray и только потом пишет это в базу. Поэтому одного взгляда мало. | `scripts/xray_user_sync.py` · `Sync.bring_back`; `scripts/xray_user_sync.py` · `SETTLE_S` |
+| U8 | Возвращаем только тех, кого не было оба раза. Кто пропал между взглядами, ждёт следующей минуты. | `scripts/xray_user_sync.py` · `Sync.bring_back` |
+| U9 | `xray api adu`, один вызов на вход; имена и ключи идут через stdin, не в командной строке. Перезапуска нет, чужие соединения не рвутся. Пустой или короткий ключ не отправляем: xray его принимает и показывает в списке, но после этого не пускает никого нового. Такой человек остаётся потерянным. | `scripts/xray_user_sync.py` · `Xray.add`; `scripts/xray_user_sync.py` · `key_fits` |
+| U10 | Ключ выключили или сменили, пока его добавляли, — убираем обратно (`xray api rmu`); новый ключ добавит следующий прогон. Больше скрипт не убирает никого. | `scripts/xray_user_sync.py` · `Sync.bring_back`; `scripts/xray_user_sync.py` · `Xray.remove` |
+| U11 | Ещё один взгляд, как U2. | `scripts/xray_user_sync.py` · `Sync.sync` |
+| U12 | Вместо имени — метка: `n` и 12 знаков sha256. Время первого промаха переживает следующие прогоны: по нему скрипт проверки видит, что сверка не справляется. | `scripts/xray_user_sync.py` · `Sync.sync`; `scripts/xray_user_sync.py` · `label_for` |
+| U13 | `/var/lib/nekovpn-user-sync/state.json`, читает только root. Имён и ключей в нём и в журнале нет. `nekovpn-user-sync status` показывает то же сейчас, `--names` — имена. | `scripts/xray_user_sync.py` · `save_state`; `scripts/xray_user_sync.py` · `Sync.status` |
+| U14 | Слой C скрипта проверки (C2) сам сравнивает xray с базой панели, по всем входам, тоже дважды с паузой 5 с. Правило «кто должен быть внутри» — то же, что в U2, тест держит их равными. xray, который не отвечает, спрашивается один раз: каждый вопрос тогда стоит 3 с, а у всего слоя C их 45. С exit уходят только числа. Раньше сравнение шло с `bin/config.json` и 2–4 декабря 2026 ничего не показало: 79 человек 44 часа без stls. | `scripts/protocol_healthcheck.py` · `users_lost`; `scripts/protocol_healthcheck.py` · `panel_users`; `scripts/protocol_healthcheck.py` · `unfit_keys`; `scripts/protocol_healthcheck.py` · `user_sync_facts`; `scripts/protocol_healthcheck.py` · `collect_layer_c` |
+| U15 | Хоть на одном входе. Вход, про который xray не ответил, не «чистый»: ключ попадает в «не смог посмотреть», и открытая тревога не закрывается. | `scripts/protocol_healthcheck.py` · `exit_users_verdict` |
+| U16 | Находки `exit_users:lost` нет. | `scripts/protocol_healthcheck.py` · `exit_users_verdict` |
+| U17 | Живая сверка сама вернёт выпавших из Shadowsocks: ей даётся 3 минуты с первого промаха. Остальные входы она не чинит, о них — сразу. | `scripts/protocol_healthcheck.py` · `exit_users_verdict`; `scripts/protocol_healthcheck.py` · `USERS_LOST_MIN_S` |
+| U18 | `exit_users:lost`, critical: «xray на exit не пускает людей, включённых в панели: ‹вход› N из M». Следующая команда — перезапуск xray через панель: он возвращает всех, связь у всех прерывается на пару секунд. Но если в базе панели есть пустой или короткий ключ Shadowsocks — «НЕ перезапускать xray»: с таким ключом он не запустится ни для кого. | `scripts/protocol_healthcheck.py` · `exit_users_verdict`; `scripts/protocol_healthcheck.py` · `restart_next`; `scripts/protocol_healthcheck.py` · `RESTART_XRAY` |
+| U19 | Время последнего удачного взгляда в файле состояния (U13), по часам exit. Файла нет — сверку не ставили или сняли (`install_user_sync.sh --disable`). Ответ (`alive`, `silent`, `absent`) идёт и в отчёт: его читает месячное продление ([10](10-traffic-accounting.md), B31). | `scripts/protocol_healthcheck.py` · `user_sync_state`; `scripts/protocol_healthcheck.py` · `USER_SYNC_MAX_AGE_S` |
+| U20 | Находки `exit_users:sync` нет. | `scripts/protocol_healthcheck.py` · `exit_users_verdict` |
+| U21 | `exit_users:sync`, warn: пока все на месте, но следующая правка в панели оставит человека без stls. | `scripts/protocol_healthcheck.py` · `exit_users_verdict` |
+| U22 | Как любая находка скрипта проверки: critical — в Telegram, warn — только в дашборде. | `bot/services/alert_manager.py` · `check_healthcheck` |
 
 ## Как проверено
 
@@ -790,6 +850,20 @@ flowchart TD
 | X12 | `tests/integration/test_watchdog_link.py::TestHandout::test_the_new_version_comes_with_its_token`; `tests/integration/test_watchdog_link.py::TestTheWatchdogsRoute::test_the_key_in_the_header_gets_the_settings` |
 | X13 | `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_new_settings_are_written_here_and_named_back`; `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_an_answer_that_is_not_settings_is_not_kept`; `tests/unit/test_bot_watchdog.py::TestNoSettingsYet::test_the_hello_is_said_once_per_version`; `tests/integration/test_bot_watchdog_stand.py::TestTheSettingsContract::test_the_token_goes_from_the_bots_service_to_the_watchdogs_file`; `tests/integration/test_bot_watchdog_stand.py::TestTheSettingsContract::test_a_new_topic_arrives_as_the_next_version` |
 | X14 | `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_new_settings_are_written_here_and_named_back`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_settings_asked_for_real`; `tests/integration/test_watchdog_link.py::TestHandout::test_named_back_it_is_forgotten_here`; `tests/integration/test_watchdog_link.py::TestHandout::test_a_restart_between_the_handout_and_the_answer`; `tests/integration/test_watchdog_link.py::TestHandout::test_a_watchdog_that_lost_what_it_took_is_seen` |
+| U1 | `tests/unit/test_xray_user_sync.py::TestTheRun::test_one_run_at_a_time`; `tests/unit/test_xray_user_sync.py::TestTheRun::test_a_run_by_hand_before_the_timers_first`; `tests/unit/test_install_user_sync_sh.py` |
+| U2 | `tests/unit/test_xray_user_sync.py::TestWhoIsWanted`; `tests/unit/test_xray_user_sync.py::TestTheXrayCalls::test_who_is_in`; `tests/unit/test_xray_user_sync.py::TestTheXrayCalls::test_the_database_is_where_the_container_has_it`; `tests/integration/test_user_sync_stand.py` |
+| U3 | `tests/unit/test_xray_user_sync.py::TestTheXrayCalls::test_an_answer_that_does_not_read_is_not_an_empty_inbound`; `tests/unit/test_xray_user_sync.py::TestTheXrayCalls::test_no_database_to_be_found` |
+| U4 | `tests/unit/test_xray_user_sync.py::TestWhatCannotBeDone::test_xray_that_does_not_answer`; `tests/unit/test_xray_user_sync.py::TestWhatCannotBeDone::test_a_database_that_does_not_read` |
+| U5, U6 | `tests/unit/test_xray_user_sync.py::TestTheLostComeBack::test_a_quiet_minute_touches_nothing`; `tests/unit/test_xray_user_sync.py::TestTheRun::test_status_says_who_and_why` |
+| U7, U8 | `tests/unit/test_xray_user_sync.py::TestTheLostComeBack::test_out_for_a_moment_is_not_lost`; `tests/unit/test_xray_user_sync.py::TestTheLostComeBack::test_a_key_that_ran_out_is_not_brought_back`; `tests/unit/test_xray_user_sync.py::TestTheLostComeBack::test_lost_after_the_first_look_waits_for_its_own_second_look` |
+| U9 | `tests/integration/test_user_sync_stand.py`; `tests/unit/test_xray_user_sync.py::TestTheLostComeBack::test_everybody_lost_comes_back_in_one_call`; `tests/unit/test_xray_user_sync.py::TestTheXrayCalls::test_adding`; `tests/unit/test_xray_user_sync.py::TestWhatCannotBeDone::test_which_key_xray_takes`; `tests/unit/test_xray_user_sync.py::TestWhatCannotBeDone::test_a_key_that_does_not_fit_holds_nobody_else_up`; `tests/integration/test_user_sync_stand.py::test_a_key_that_does_not_fit_keeps_nobody_else_out` |
+| U10 | `tests/unit/test_xray_user_sync.py::TestTheLostComeBack::test_turned_off_while_it_was_being_added`; `tests/unit/test_xray_user_sync.py::TestTheLostComeBack::test_given_a_new_key_while_it_was_being_added`; `tests/unit/test_xray_user_sync.py::TestTheLostComeBack::test_the_panel_was_quicker_to_take_it_out`; `tests/unit/test_xray_user_sync.py::TestTheLostComeBack::test_it_removes_nobody_it_did_not_add` |
+| U11, U12 | `tests/unit/test_xray_user_sync.py::TestWhatCannotBeDone::test_how_long_somebody_is_lost` |
+| U13 | `tests/unit/test_xray_user_sync.py::TestTheRun::test_no_name_and_no_key_in_the_log_or_the_state`; `tests/unit/test_xray_user_sync.py::TestTheRun::test_status_looks_and_changes_nothing`; `tests/unit/test_healthcheck_exit_users.py::TestTheSyncsState::test_what_the_real_script_writes` |
+| U14 | `tests/unit/test_healthcheck_exit_users.py::TestWhoIsLost`; `tests/unit/test_healthcheck_exit_users.py::TestTheExitScript` |
+| U15–U18 | `tests/unit/test_healthcheck_exit_users.py::TestTheVerdict` |
+| U19–U21 | `tests/unit/test_healthcheck_exit_users.py::TestTheSyncsState`; `tests/unit/test_healthcheck_exit_users.py::TestTheVerdict::test_what_the_bot_reads`; `tests/unit/test_healthcheck_exit_users.py::TestTheVerdict::test_a_sync_that_stopped_is_a_warning_of_its_own`; `tests/unit/test_install_user_sync_sh.py::test_taken_off_is_not_broken` |
+| U22 | `tests/integration/test_adviser.py::TestHealthcheckAlerts`; `tests/unit/test_healthcheck_exit_users.py::TestTheVerdict::test_what_the_admin_reads_fits_the_alert` |
 
 ## Пробелы в тестах
 
@@ -809,3 +883,5 @@ flowchart TD
 - X3 — настоящий Telegram не спрашивался: `check_token` и `post_test` в тестах службы подменены, у `post_test` проверен разбор ответов на поддельной сессии `requests`.
 - X7 — что запрос сторожа по туннелю DE приходит без заголовков прокси, а через Caddy и Cloudflare — с ними, проверено как правило на заголовках; настоящие Caddy, Cloudflare и ssh не поднимались.
 - X9 — тревоги «сторож молчит» нет: строку в блоке надо увидеть глазами.
+- U1 — тесты читают файлы юнита и таймера и запускают скрипт так же (`python3 -I`). Под настоящим systemd установка, прогон по таймеру и снятие посреди прогона проверены один раз руками, в контейнере (2026-12-24). На exit сверка ещё не стоит.
+- U2, U9 — что делают настоящие панель и xray, проверяет только стенд `tests/integration/test_user_sync_stand.py` (docker): CI его пропускает, запускать руками.
