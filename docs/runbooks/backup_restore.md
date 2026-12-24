@@ -321,7 +321,8 @@ ssh vpn-exit 'rm -f /root/restore-exit.tar'
 4. Фронт server-first (§62): `etc/nekovpn-sf-front.conf`, затем `install_server_first_front.sh`.
    Самого фронта в архиве нет, а через него ходит NekoVPN, пока адрес entry режут (§80).
 5. `/opt/vpn-bot`: код из репо (`scripts/deploy_to_entry.sh`), `.env` и `docker-compose.yml` из
-   архива. Том бота — по шагу «bot.db» выше, затем сам бот.
+   архива. Том бота — по шагу «bot.db» выше, затем сам бот. Приём обычных клиентов —
+   `install_wait_front.sh` (§86): его файлы только в репо, а его юнит из архива без них не встанет.
 6. RU-зона (`etc/ru-exit`, затем `setup_ru_exit.sh`) и ssh-relay (`etc/ssh-relay`, затем
    `setup_ssh_entry_relay.sh`).
 7. Сайдкары проб: `opt/vpn-bot/probe-proxy*`; сайдкар перезапуска xray: `etc/xray-reload.env`.

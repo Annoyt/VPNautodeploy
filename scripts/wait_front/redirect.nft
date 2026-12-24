@@ -1,0 +1,30 @@
+# The waiting front on entry (AGENTS.md §86): loaded by nekovpn-wait-front.service
+# once the front listens, deleted when it stops. Without this table every
+# connection goes straight to its service, as before the front.
+table inet nekovpn_wait_front
+delete table inet nekovpn_wait_front
+table inet nekovpn_wait_front {
+	# Before docker's nat chains. Only a connection's first packet is turned to
+	# the front, so those already open stay where they are. The flags are named
+	# because on a node where nothing tracked connections before this table, an
+	# open one comes here as new, from its middle.
+	chain to_front {
+		type nat hook prerouting priority -110; policy accept;
+		tcp flags & (fin | syn | rst | ack) != syn accept
+		meta nfproto ipv4 iifname != "lo" fib daddr type local tcp dport 443 counter redirect to :2453
+		meta nfproto ipv4 iifname != "lo" fib daddr type local tcp dport 8443 counter redirect to :2454
+	}
+
+	# The front's own ports are not a second way in.
+	chain own_ports {
+		type filter hook input priority 0; policy accept;
+		iifname != "lo" tcp dport { 2453, 2454 } ct original proto-dst != { 443, 8443 } reject with tcp reset
+	}
+
+	# The client may send only what the window allows. The first segment that
+	# opens it carries the server's first line.
+	chain hold {
+		type filter hook output priority 300; policy accept;
+		tcp sport { 2453, 2454 } tcp flags & (syn | ack) == (syn | ack) tcp window set 0 counter
+	}
+}

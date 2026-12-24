@@ -1,6 +1,6 @@
 # Runbook: entry gets a new address (AGENTS.md §80)
 
-Entry's address was filtered from Russia twice: 130.49.146.10 on 2026-11-19, 157.22.231.40 on 2026-12-15. The filter lets a TCP connection open and drops it at the first payload the client sends. Flows where the server speaks first still pass. The fix both times was a new address.
+Entry's address was filtered from Russia twice: 130.49.146.10 on 2026-11-19, 157.22.231.40 on 2026-12-15. The filter lets a TCP connection open and drops it at the first payload the client sends. Flows where the server speaks first still pass. The fix both times was a new address. Since §86 there is a stopgap that needs none: `scripts/install_wait_front.sh` makes entry speak first on 443 and 8443, and ordinary clients pass from most home networks. It does not depend on the address and may stay on the new one.
 
 Every step on prod needs the owner's «да» first.
 
