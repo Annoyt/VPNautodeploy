@@ -3,7 +3,7 @@
 Как сервис замечает, что протокол заблокирован или что-то легло, и что с этим делает. Запускают таймеры (пробы — 15 мин, тик тревог — 60 с, DPIMonitor — 10 мин, скрипт проверки на entry — 15 мин, репортёр на exit — 5 мин, сводка DPI — 09:00 UTC) и клиенты со своей телеметрией.
 Кончается тревогой в топике `TOPIC_AI` с ACK и разбором агента, понижением протокола в каскаде (`cascade_auto`), режимом lockdown или сообщением пользователям сети (обратный SOS).
 Как понижение и lockdown меняют профиль пользователя — в [06-subscription-serving.md](06-subscription-serving.md).
-Пейджер стоит на entry и говорит через бота. Молчит ли сам бот, смотрит сторож на DE — часть 9 (предложение от 2026-12-23, кода ещё нет).
+Пейджер стоит на entry и говорит через бота. Молчит ли сам бот, смотрит сторож на DE — часть 9; его код в репозитории с 2026-12-24, на DE он ещё не стоит. Как к нему попадает токен — часть 10: сторона бота пока только нарисована.
 
 ## Схема: часть 1 — пробы протоколов и пейджер
 
@@ -286,7 +286,7 @@ flowchart TD
     class H11 timer
 ```
 
-## Схема: часть 9 — сторож бота на DE (предложение, кода ещё нет)
+## Схема: часть 9 — сторож бота на DE
 
 ```mermaid
 flowchart TD
@@ -319,10 +319,10 @@ flowchart TD
 ```
 
 Чего сторож не видит:
-- **Сторож сам лёг.** Если выключен DE или остановлен таймер, сторож молчит. О лежащем DE пишет бот (`protocol_down:de`, A17). Остановленный таймер виден в дашборде: бот помнит, когда сторож последний раз приходил за настройками (X9). Тревоги об этом нет.
+- **Сторож сам лёг.** Если выключен DE или остановлен таймер, сторож молчит. О лежащем DE пишет бот (`protocol_down:de`, A17). Остановленный таймер сегодня не видит никто. Когда будет написана часть 10, его покажет дашборд: бот запомнит, когда сторож последний раз приходил за настройками (X9); тревоги об этом в ней нет.
 - **Авария, которая уносит и DE.** Если DE и exit лягут разом (один хостинг, одна сеть), молчат и бот, и сторож. Это довод за второго сторожа вне наших серверов (план G8).
 
-## Схема: часть 10 — токен сторожа: из дашборда на DE (предложение, кода ещё нет)
+## Схема: часть 10 — токен сторожа: из дашборда на DE (сторона бота ещё не написана)
 
 ```mermaid
 flowchart TD
@@ -532,39 +532,39 @@ flowchart TD
 | H9 | Строка на событие под случайным id: время, вид, сеть, оператор, сигнал, протоколы, сота и geohash (этап 2), версия приложения; ни токена, ни chat_id, ни адреса. Таблица создаётся при первой записи и в бэкап не идёт. В боте её пока никто не читает. | `bot/services/netstat.py` · `store` |
 | H10 | Сохранено. | `bot/core/web_server.py` · `WebAppServer.handle_neko_netstat` |
 | H11 | Джоба `netstat_cleanup`: раз в сутки, первый раз через 15 мин после старта. | `bot/services/notifications.py` · `NotificationService._cleanup_netstat_sync`; `bot/services/netstat.py` · `cleanup` |
-| W1 | Таймер `nekovpn-bot-watchdog` на DE (systemd, раз в минуту): один прогон и выход. Он вне entry: пробы, тик тревог и скрипт проверки (части 1–3) стоят на entry и пишут через бота, поэтому о молчащем боте сказать было некому — 19–20.11, 21.11 и 25.11 (§64, §70, §71; план G8, шаг 1). На DE, а не на exit: exit за месяц падал трижды, и сторож упал бы вместе с ним, а с DE к боту ведут два независимых пути. | кода ещё нет: `scripts/bot_watchdog.py`, юнит и таймер в `systemd/` |
-| W2 | Один GET `/health` по каждому пути, на каждый 10 с. Путь ответил — HTTP 200 и `status: healthy` в теле. Иначе отказ, и причина идёт в сообщение: код HTTP, таймаут, порт закрыт, ошибка TLS, имя не находится. `/health` говорит, что процесс бота жив и база читается. Про Telegram он сегодня не говорит; сторож ждёт в нём поле «сколько секунд назад Telegram последний раз ответил боту» (W18). | `bot/core/web_server.py` · `WebAppServer.handle_health`; сторож — кода ещё нет |
-| W3 | Адрес зеркала подписок из `SUB_MIRROR_URLS` (`sub…:2096`): Cloudflare → Caddy на exit → проброс `-L 18448` туннеля управления exit (§64) → HTTPS-вход бота `:8448` (§53). Этим же путём приложения берут подписку. Коды 521–523 от Cloudflare — exit не отвечает; 502 от Caddy — exit жив, до бота не дошёл. Путь есть сегодня, открывать нечего. | `systemd/nekovpn-revssh-ctl.service`, `scripts/caddy_entry_hop.py`; сторож — кода ещё нет |
-| W4 | Порт на 127.0.0.1 самого DE, который туннель DE → entry (§70) ведёт в тот же HTTPS-вход бота `:8448`; сертификат закреплён, имя `entry-hop.invalid`, как на exit (§53). Сегодня такого проброса нет: туннель DE несёт только пробросы от entry к DE (§70, §71). Нужны `-L 127.0.0.1:18448:127.0.0.1:8448` в юните туннеля на DE и, на entry, для учётки `nekovpn-de` — `AllowTcpForwarding yes` (по §70 там `remote`) с `PermitOpen 127.0.0.1:8448`. Порт на DE закрыт — туннель DE не поднят; порт открыт, а ответа нет — туннель держится, значит entry жив, а бот молчит. | `bot/core/web_server.py` · `WebAppServer.start_sites`; `bot/services/hop_tls.py` · `client_context`; `systemd/nekovpn-revssh-de.service`; сторож — кода ещё нет |
-| W5 | Считаются ответы этого прогона. | кода ещё нет |
-| W6 | Ответили оба пути, и бот на Telegram не жалуется. | кода ещё нет |
-| W7 | Ответил один: бот жив. Пути идут по тем же двум туннелям, по которым бот ходит в Telegram (exit — основной, DE — запасной, §24, §70), так что бот, скорее всего, говорит сам и его тревоги доходят. | кода ещё нет |
-| W8 | Не ответил ни один: лежит бот или entry — или оба туннеля разом, и тогда бот жив, но выйти в Telegram ему нечем. В любом из случаев сам он об этом не напишет. | кода ещё нет |
-| W9 | Файл состояния на DE, запись через временный файл: по каждому пути — отвечает ли, с какого времени и почему нет; серия одинаковых вердиктов подряд; что объявлено в топике. Прогоны дальше 3 мин друг от друга серию не продолжают: после простоя DE она начинается заново. Перезагрузка DE открытый инцидент не теряет и второй раз о нём не пишет. | кода ещё нет |
-| W10 | Вердикт прогона не совпадает с объявленным и повторился 2 прогона подряд (около 2 мин после сбоя); для «бот отвечает» — 3 прогона. Объявленный вердикт не повторяется: ни раз в минуту, ни раз в 2 ч, как у пейджера бота (B8). | кода ещё нет |
-| W11 | Ничего не шлём. | кода ещё нет |
-| W12 | `sendMessage` в топик форума, прямо с DE в Bot API, токеном отдельного бота-сторожа: его заводит владелец, а токен основного бота с entry не уходит. Тексты: «🟡 Бот жив, путь через … лежит», «🟠 Бот жив, но до Telegram не доходит», «🔴 Бот не отвечает ни по одному пути», «✅ Бот снова отвечает» — по строке на путь с причиной и временем, в последнем — сколько длилось. Переход между сбоями (лёг второй путь, поднялся один из двух) — тоже одно сообщение. Токен не попадает ни в журнал, ни в текст ошибки. | кода ещё нет |
-| W13 | Bot API ответил `ok: true`. | кода ещё нет |
-| W14 | Объявленным становится этот вердикт; время начала инцидента остаётся для «сколько длилось». | кода ещё нет |
-| W15 | Объявленное не меняется, следующий прогон попробует снова и скажет только то, что увидит сам. Поэтому сбой сети самого DE не даёт ложной тревоги: пока DE без сети, сказать нечем, а когда сеть вернулась, пути уже отвечают. | кода ещё нет |
-| W16 | Файл настроек на DE (X13): токен бота-сторожа, группа, топик. Его приносит часть 10; в крайнем случае его кладут на DE руками. | кода ещё нет |
-| W17 | Сторож ещё не получил токен: проверки и серии идут как обычно, вердикт остаётся необъявленным, в журнале DE — строка «сказать нечем». Получил токен — объявит то, что видит в этот момент. | кода ещё нет |
-| W18 | Поле в `/health` бота: сколько секунд назад Bot API последний раз ответил боту (долгий опрос возвращается каждые полминуты и без сообщений). 180 с и больше на каждом ответившем пути — бот нем. Поля нет (бот старой версии) — ответ «нет». Единственное место части 9, где меняется основной бот: поле добавляется вместе с частью 10. | `bot/core/web_server.py` · `WebAppServer.handle_health`; `bot/core/telegram_client.py` · `TelegramClient._note_success`; поле и сторож — кода ещё нет |
-| W19 | Бот отвечает нам, а в Telegram выйти не может: лежат оба его прокси, Telegram отказывает самому боту или встал его опрос. Тревоги бота в это время не доходят. Если при этом лежит и путь, строка о нём идёт в то же сообщение. | кода ещё нет |
+| W1 | Таймер `nekovpn-bot-watchdog` на DE (systemd, раз в минуту): один прогон и выход. Он вне entry: пробы, тик тревог и скрипт проверки (части 1–3) стоят на entry и пишут через бота, поэтому о молчащем боте сказать было некому — 19–20.11, 21.11 и 25.11 (§64, §70, §71; план G8, шаг 1). На DE, а не на exit: exit за месяц падал трижды, и сторож упал бы вместе с ним, а с DE к боту ведут два независимых пути. Юнит без прав (`DynamicUser`), ключ и ручные настройки получает как credentials; ставит `scripts/install_bot_watchdog.sh`, копия скрипта принадлежит root. | `scripts/bot_watchdog.py` · `run_once`; `scripts/bot_watchdog.py` · `main`; `systemd/nekovpn-bot-watchdog.service`, `systemd/nekovpn-bot-watchdog.timer` |
+| W2 | Один GET `/health` по каждому пути, все разом: у каждого шага запроса 8 с, на все пути вместе 20 с. Путь ответил — HTTP 200 и `status: healthy` в теле. Иначе отказ, и причина идёт в сообщение: код HTTP, таймаут, порт закрыт, ошибка TLS, имя не находится. `/health` говорит, что процесс бота жив и база читается. Про Telegram он сегодня не говорит; сторож ждёт в нём поле «сколько секунд назад Telegram последний раз ответил боту» (W18). Переменные прокси из окружения не читаются. | `bot/core/web_server.py` · `WebAppServer.handle_health`; `scripts/bot_watchdog.py` · `probe_all`; `scripts/bot_watchdog.py` · `probe`; `scripts/bot_watchdog.py` · `read_health`; `scripts/bot_watchdog.py` · `why` |
+| W3 | Адрес зеркала подписок из `SUB_MIRROR_URLS` (`sub…:2096`): Cloudflare → Caddy на exit → проброс `-L 18448` туннеля управления exit (§64) → HTTPS-вход бота `:8448` (§53). Этим же путём приложения берут подписку. Коды 521–523 от Cloudflare — exit не отвечает; 502 от Caddy — exit жив, до бота не дошёл. Путь есть сегодня, открывать нечего. К адресу добавляется метка времени: ответ из кэша CDN был бы худшим из ответов. | `systemd/nekovpn-revssh-ctl.service`, `scripts/caddy_entry_hop.py`; `scripts/bot_watchdog.py` · `probe`; `scripts/bot_watchdog.py` · `_status_hint` |
+| W4 | Порт на 127.0.0.1 самого DE, который туннель DE → entry (§70) ведёт в тот же HTTPS-вход бота `:8448`; сертификат закреплён, имя `entry-hop.invalid`, как на exit (§53). Проброс `-L 127.0.0.1:18448:127.0.0.1:8448` есть в юните туннеля DE в репозитории; на серверах его ещё нет (по §70 и §71 туннель DE несёт только пробросы от entry к DE). На entry для учётки `nekovpn-de` нужны `AllowTcpForwarding yes` (по §70 там `remote`) и `PermitOpen 127.0.0.1:8448`. Установщик туннеля не занимает порт, который держит чужая программа: с `ExitOnForwardFailure` туннель тогда не встал бы вовсе. Порт на DE закрыт — туннель DE не поднят; порт открыт, а соединение оборвано — entry жив, порт бота закрыт; порт открыт, а ответа нет — бот завис. | `bot/core/web_server.py` · `WebAppServer.start_sites`; `scripts/bot_watchdog.py` · `fetch`; `scripts/bot_watchdog.py` · `_context`; `scripts/bot_watchdog.py` · `why`; `systemd/nekovpn-revssh-de.service`, `scripts/install_revssh.sh` |
+| W5 | Считаются ответы этого прогона. Какие пути лежат — часть вердикта: второй упавший путь под открытым инцидентом — новость. | `scripts/bot_watchdog.py` · `verdict` |
+| W6 | Ответили оба пути, и бот на Telegram не жалуется. | `scripts/bot_watchdog.py` · `verdict` |
+| W7 | Ответил один: бот жив. Пути идут по тем же двум туннелям, по которым бот ходит в Telegram (exit — основной, DE — запасной, §24, §70), так что бот, скорее всего, говорит сам и его тревоги доходят. | `scripts/bot_watchdog.py` · `verdict` |
+| W8 | Не ответил ни один: лежит бот или entry — или оба туннеля разом, и тогда бот жив, но выйти в Telegram ему нечем. В любом из случаев сам он об этом не напишет. | `scripts/bot_watchdog.py` · `verdict` |
+| W9 | Файл состояния на DE (`state.json` в каталоге состояния юнита, 0600), запись через временный файл: по каждому пути — отвечает ли, с какого времени и почему нет; серия одинаковых вердиктов подряд; что объявлено в топике. Прогоны дальше 3 мин друг от друга серию не продолжают: после простоя DE она начинается заново. Перезагрузка DE открытый инцидент не теряет и второй раз о нём не пишет. Увиденное пишется до любых сообщений: прогон, убитый по лимиту юнита, место в серии не теряет. Нечитаемый файл — начало с чистого листа, ценой одного повторного сообщения. | `scripts/bot_watchdog.py` · `advance`; `scripts/bot_watchdog.py` · `save_state`; `scripts/bot_watchdog.py` · `load_state`; `scripts/bot_watchdog.py` · `STREAK_GAP_S` |
+| W10 | Вердикт прогона не совпадает с объявленным и повторился 2 прогона подряд (около 2 мин после сбоя); для «бот отвечает» — 3 прогона. Объявленный вердикт не повторяется: ни раз в минуту, ни раз в 2 ч, как у пейджера бота (B8). | `scripts/bot_watchdog.py` · `due`; `scripts/bot_watchdog.py` · `CONFIRM_RUNS`; `scripts/bot_watchdog.py` · `CONFIRM_RUNS_OK` |
+| W11 | Ничего не шлём. Пока все пути отвечают, молчит и журнал DE. | `scripts/bot_watchdog.py` · `run_once` |
+| W12 | `sendMessage` в топик форума, прямо с DE в Bot API, токеном отдельного бота-сторожа: его заводит владелец, а токен основного бота с entry не уходит. Тексты: «🟡 Бот жив, путь через … лежит», «🟠 Бот жив, но до Telegram не доходит», «🔴 Бот не отвечает ни по одному пути», «✅ Бот снова отвечает» — по строке на путь с причиной и временем, в последнем — сколько длилось. Переход между сбоями (лёг второй путь, поднялся один из двух) — тоже одно сообщение. Токен не попадает ни в журнал, ни в текст ошибки. | `scripts/bot_watchdog.py` · `compose`; `scripts/bot_watchdog.py` · `path_lines`; `scripts/bot_watchdog.py` · `send` |
+| W13 | Bot API ответил HTTP 200 и `ok: true`. На отправку 8 с по часам, а не по тайм-ауту сокета. | `scripts/bot_watchdog.py` · `send`; `scripts/bot_watchdog.py` · `bounded` |
+| W14 | Объявленным становится этот вердикт; время начала инцидента остаётся для «сколько длилось». | `scripts/bot_watchdog.py` · `mark_announced` |
+| W15 | Объявленное не меняется, следующий прогон попробует снова и скажет только то, что увидит сам. Поэтому сбой сети самого DE не даёт ложной тревоги: пока DE без сети, сказать нечем, а когда сеть вернулась, пути уже отвечают. В журнале DE — причина словами Telegram, без токена. | `scripts/bot_watchdog.py` · `run_once`; `scripts/bot_watchdog.py` · `due`; `scripts/bot_watchdog.py` · `send` |
+| W16 | Файл настроек на DE (X13): токен бота-сторожа, группа, топик. Его приносит часть 10. Ручной файл root (`/etc/nekovpn-bot-watchdog/manual-settings.json`) главнее, когда в нём есть токен: на день, когда бот не вернётся. | `scripts/bot_watchdog.py` · `load_settings`; `scripts/bot_watchdog.py` · `usable`; `scripts/bot_watchdog.py` · `clean_settings` |
+| W17 | Сторож ещё не получил токен: проверки и серии идут как обычно, вердикт остаётся необъявленным, в журнале DE — строка «сказать нечем». Получил токен — объявит то, что видит в этот момент. | `scripts/bot_watchdog.py` · `run_once` |
+| W18 | Поле в `/health` бота: сколько секунд назад Bot API последний раз ответил боту (долгий опрос возвращается каждые полминуты и без сообщений). 180 с и больше на каждом ответившем пути — бот нем. Поля нет (бот старой версии) — ответ «нет». Единственное место части 9, где меняется основной бот: поле добавляется вместе с частью 10, сторож его уже читает. | `scripts/bot_watchdog.py` · `read_health`; `scripts/bot_watchdog.py` · `verdict`; `scripts/bot_watchdog.py` · `MUTE_AFTER_S`; `bot/core/web_server.py` · `WebAppServer.handle_health`; `bot/core/telegram_client.py` · `TelegramClient._note_success`; поле в боте — кода ещё нет |
+| W19 | Бот отвечает нам, а в Telegram выйти не может: лежат оба его прокси, Telegram отказывает самому боту или встал его опрос. Тревоги бота в это время не доходят. Если при этом лежит и путь, строка о нём идёт в то же сообщение. | `scripts/bot_watchdog.py` · `verdict`; `scripts/bot_watchdog.py` · `compose` |
 | X1 | Дашборд, «Настройки» → «Сторож бота», рядом с «Токен бота» (§54). Блок показывает, какой бот сторожит, в какой топик пишет, когда сторож последний раз выходил на связь и забрал ли он токен. Токена в ответах статуса нет. | кода ещё нет: `bot/webapp/app.js`, `bot/core/web_server.py` |
-| X2 | Три поля: токен бота-сторожа, топик (по умолчанию тот, куда идут тревоги бота), отпечаток ключа сторожа. Токен страница запечатывает так же, как токен основного бота: одноразовая доля, 10 мин. Отпечаток — sha256 ключа, который установщик создал на DE: сам ключ с DE не уходит, отпечаток не секрет, его называет установщик. | `bot/utils/token_envelope.py` · `seal`; `bot/utils/token_envelope.py` · `ChallengeStore`; блок — кода ещё нет |
+| X2 | Три поля: токен бота-сторожа, топик (по умолчанию тот, куда идут тревоги бота), отпечаток ключа сторожа. Токен страница запечатывает так же, как токен основного бота: одноразовая доля, 10 мин. Отпечаток — sha256 ключа, который установщик создал на DE: сам ключ с DE не уходит, отпечаток не секрет, его называет установщик. | `bot/utils/token_envelope.py` · `seal`; `bot/utils/token_envelope.py` · `ChallengeStore`; `scripts/bot_watchdog.py` · `fingerprint`; `scripts/install_bot_watchdog.sh`; блок — кода ещё нет |
 | X3 | Формат токена; id бота не равен id основного: токен основного бота сторожу не отдаётся. getMe через прокси бота, как при смене токена основного бота. Пробное сообщение этим токеном в выбранный топик: бот-сторож добавлен в группу и может туда писать. | `bot/services/bot_token.py` · `check_token`; остальное — кода ещё нет |
 | X4 | Причина — в блоке: «это токен основного бота», «бот не в группе или не может писать в топик», «Telegram недоступен». Ничего не меняется. | кода ещё нет |
 | X5 | Топик, имя бота-сторожа, отпечаток и номер версии настроек — в `app_settings`. Сам токен — только в памяти процесса бота: на диск entry и в бэкап он не попадает. Сторож не забрал его за 15 мин или бот перезапустился — токен забыт, блок просит ввести снова. | кода ещё нет |
-| X6 | В каждом прогоне, только по пути DE (W4): он идёт внутри ssh-туннеля и по закреплённому сертификату, а путь exit проходит через Cloudflare, который видит содержимое. Ключ сторожа — в заголовке `Authorization`, не в адресе (§65). Сторож называет номер версии, который у него уже есть. | кода ещё нет |
+| X6 | В каждом прогоне, только по пути DE (W4): он идёт внутри ssh-туннеля и по закреплённому сертификату, а путь exit проходит через Cloudflare, который видит содержимое. Ключ сторожа — в заголовке `Authorization`, не в адресе (§65). Сторож называет номер версии, который у него уже есть. Настройки не спрашиваются, пока этот путь не ответил на `/health`, и вовсе не спрашиваются при ручном файле. Конфиг сторожа не примет путь настроек без закреплённого сертификата. У сегодняшнего бота такой ручки нет: ответ 404, сторож молчит. | `scripts/bot_watchdog.py` · `ask_settings`; `scripts/bot_watchdog.py` · `pull_settings`; `scripts/bot_watchdog.py` · `read_key`; `scripts/bot_watchdog.py` · `parse_config` |
 | X7 | sha256 присланного ключа равен отпечатку из X2, сравнение в постоянное время; и у запроса нет заголовка `X-Forwarded-For`: через Caddy и Cloudflare настройки не отдаются никому. | кода ещё нет |
 | X8 | Отпечаток не задан — 404, как будто ручки нет. Ключ не тот или запрос пришёл через прокси — 403. | кода ещё нет |
 | X9 | Время последнего запроса с верным ключом; его показывает блок (X1). Так бот видит, жив ли сам сторож. | кода ещё нет |
 | X10 | Номер версии настроек у бота больше того, что назвал сторож. | кода ещё нет |
 | X11 | Только номер версии: сторож работает со своим файлом. | кода ещё нет |
 | X12 | Номер версии, группа, топик и токен, если владелец его вводил и он ещё ждёт. Сменили только топик — токена в ответе нет, сторож оставляет прежний. | кода ещё нет |
-| X13 | Файл настроек на DE, читать его может только сторож: токен, группа, топик, версия; запись через временный файл. С ним сторож пишет и тогда, когда бот лежит. | кода ещё нет |
-| X14 | В том же прогоне сторож повторяет запрос уже с новой версией: бот стирает токен из памяти и ставит отметку «забран». До этого бот отдаёт токен снова: потерянный ответ не оставляет сторожа без токена. | кода ещё нет |
+| X13 | Файл настроек на DE, читать его может только сторож: токен, группа, топик, версия; запись через временный файл. С ним сторож пишет и тогда, когда бот лежит. Сменили только топик — прежний токен остаётся. Получив новую версию, сторож один раз пишет в топик «🛡 Сторож бота подключён» с состоянием путей: видно, что он дошёл до Telegram с DE. | `scripts/bot_watchdog.py` · `pull_settings`; `scripts/bot_watchdog.py` · `clean_settings`; `scripts/bot_watchdog.py` · `hello` |
+| X14 | В том же прогоне сторож повторяет запрос уже с новой версией: бот стирает токен из памяти и ставит отметку «забран». До этого бот отдаёт токен снова: потерянный ответ не оставляет сторожа без токена. | `scripts/bot_watchdog.py` · `pull_settings`; сторона бота — кода ещё нет |
 
 ## Как проверено
 
@@ -753,39 +753,39 @@ flowchart TD
 | H9 | `tests/integration/test_neko_netstat.py::TestAccepted::test_a_valid_batch_is_stored`; `tests/integration/test_neko_netstat.py::TestAccepted::test_ids_are_random_not_a_sequence`; `tests/integration/test_neko_netstat.py::TestNothingNamesTheUser::test_the_table_has_no_token_chat_id_or_address` |
 | H10 | `tests/integration/test_neko_netstat.py::TestAccepted::test_a_valid_batch_is_stored` |
 | H11 | `tests/integration/test_neko_netstat.py::TestCleanup`; `tests/integration/test_neko_netstat.py::TestJob` |
-| W1 | — |
-| W2 | `tests/integration/test_hop_tls.py::TestCheck` |
-| W3 | `tests/integration/test_hop_tls_stand.py::TestCaddy::test_exits_caddy_over_the_pinned_hop`; `tests/unit/test_install_revssh_sh.py::TestUnits::test_exit_control_tunnel_carries_control_only` |
-| W4 | `tests/integration/test_hop_tls.py::TestListener::test_the_same_app_over_tls`; `tests/integration/test_hop_tls.py::TestListener::test_a_client_without_the_pin_is_refused` |
-| W5 | — |
-| W6 | — |
-| W7 | — |
-| W8 | — |
-| W9 | — |
-| W10 | — |
-| W11 | — |
-| W12 | — |
-| W13 | — |
-| W14 | — |
-| W15 | — |
-| W16 | — |
-| W17 | — |
-| W18 | — |
-| W19 | — |
+| W1 | `tests/unit/test_install_bot_watchdog_sh.py::TestTheUnits`; `tests/unit/test_install_bot_watchdog_sh.py::TestInstall`; `tests/unit/test_bot_watchdog.py::TestAsTheUnitRunsIt` |
+| W2 | `tests/unit/test_bot_watchdog.py::TestReadHealth`; `tests/unit/test_bot_watchdog.py::TestWhy`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_proxy_variables_are_ignored`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_a_path_slower_than_the_run_did_not_answer`; `tests/integration/test_bot_watchdog_stand.py::TestAgainstTheRealBot::test_the_bot_as_it_is_today_answers_by_both_paths`; `tests/integration/test_hop_tls.py::TestCheck` |
+| W3 | `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_a_public_path_never_takes_a_cached_answer`; `tests/unit/test_bot_watchdog.py::TestReadHealth::test_a_proxys_error_page_names_who_gave_up`; `tests/integration/test_hop_tls_stand.py::TestCaddy::test_exits_caddy_over_the_pinned_hop`; `tests/unit/test_install_revssh_sh.py::TestUnits::test_exit_control_tunnel_carries_control_only` |
+| W4 | `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_the_hop_by_its_name_through_a_loopback_port`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_another_certificate_gets_nothing`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_the_pin_is_the_only_trust_anchor`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_a_closed_port_on_a_tunnel_path_is_the_tunnel`; `tests/integration/test_bot_watchdog_stand.py::TestAgainstTheRealBot::test_another_certificate_on_the_tunnel_path_is_not_an_answer`; `tests/unit/test_install_revssh_sh.py::TestUnits::test_de_tunnel_listens_on_its_four_docker_bridge_ports`; `tests/unit/test_install_revssh_sh.py::TestInstall::test_de_does_not_take_a_port_something_else_holds`; `tests/integration/test_hop_tls.py::TestListener::test_the_same_app_over_tls` |
+| W5 | `tests/unit/test_bot_watchdog.py::TestVerdict` |
+| W6 | `tests/unit/test_bot_watchdog.py::TestVerdict::test_every_path_answers`; `tests/unit/test_bot_watchdog.py::TestRuns::test_all_is_well_and_nothing_is_said` |
+| W7 | `tests/unit/test_bot_watchdog.py::TestVerdict::test_alive_with_one_path_down_names_the_path`; `tests/unit/test_bot_watchdog.py::TestRuns::test_alive_with_one_path_down_reads_differently`; `tests/integration/test_bot_watchdog_stand.py::TestAgainstTheRealBot::test_one_listener_gone_then_the_whole_bot_then_back` |
+| W8 | `tests/unit/test_bot_watchdog.py::TestVerdict::test_nothing_answers`; `tests/unit/test_bot_watchdog.py::TestRuns::test_nothing_answers_is_said_once_then_the_recovery`; `tests/integration/test_bot_watchdog_stand.py::TestAgainstTheRealBot::test_one_listener_gone_then_the_whole_bot_then_back` |
+| W9 | `tests/unit/test_bot_watchdog.py::TestStreak`; `tests/unit/test_bot_watchdog.py::TestRuns::test_a_reboot_neither_loses_the_incident_nor_raises_it_again`; `tests/unit/test_bot_watchdog.py::TestRuns::test_a_reboot_in_the_middle_of_a_count_starts_it_again`; `tests/unit/test_bot_watchdog.py::TestRuns::test_the_state_is_private_and_written_whole`; `tests/unit/test_bot_watchdog.py::TestRuns::test_a_damaged_state_file_starts_fresh`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_what_a_run_saw_is_stored_before_it_speaks` |
+| W10 | `tests/unit/test_bot_watchdog.py::TestStreak::test_a_failure_is_due_on_its_second_run_in_a_row`; `tests/unit/test_bot_watchdog.py::TestStreak::test_a_recovery_takes_three`; `tests/unit/test_bot_watchdog.py::TestStreak::test_two_failures_hours_apart_are_not_two_in_a_row`; `tests/unit/test_bot_watchdog.py::TestRuns::test_nothing_answers_is_said_once_then_the_recovery` |
+| W11 | `tests/unit/test_bot_watchdog.py::TestStreak::test_what_was_already_said_is_never_due`; `tests/unit/test_bot_watchdog.py::TestRuns::test_all_is_well_and_nothing_is_said` |
+| W12 | `tests/unit/test_bot_watchdog.py::TestRuns::test_every_change_of_the_verdict_is_one_message`; `tests/unit/test_bot_watchdog.py::TestRuns::test_it_goes_to_the_topic_with_the_watchdog_bots_token`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_send_posts_json_to_the_bot_api`; `tests/unit/test_bot_watchdog.py::TestTheTokenStaysOutOfSight` |
+| W13 | `tests/unit/test_bot_watchdog.py::TestTheTokenStaysOutOfSight::test_200_without_ok_true_is_not_taken`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_a_telegram_that_hangs_is_not_delivered_and_does_not_hold_the_run` |
+| W14 | `tests/unit/test_bot_watchdog.py::TestRuns::test_a_reboot_neither_loses_the_incident_nor_raises_it_again`; `tests/unit/test_bot_watchdog.py::TestRuns::test_every_change_of_the_verdict_is_one_message` |
+| W15 | `tests/unit/test_bot_watchdog.py::TestRuns::test_a_message_telegram_did_not_take_is_said_on_the_next_run`; `tests/unit/test_bot_watchdog.py::TestRuns::test_this_hosts_own_network_loss_raises_nothing`; `tests/unit/test_bot_watchdog.py::TestRuns::test_only_what_this_run_saw_is_ever_said` |
+| W16 | `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_roots_manual_file_wins_and_the_bot_is_not_asked`; `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_a_manual_file_without_a_token_does_not_win` |
+| W17 | `tests/unit/test_bot_watchdog.py::TestNoSettingsYet` |
+| W18 | `tests/unit/test_bot_watchdog.py::TestReadHealth::test_the_telegram_field`; `tests/unit/test_bot_watchdog.py::TestReadHealth::test_an_age_that_is_not_one_is_no_age`; `tests/unit/test_bot_watchdog.py::TestVerdict::test_a_bot_without_the_field_is_never_mute`; `tests/integration/test_bot_watchdog_stand.py::TestAgainstTheRealBot::test_the_bot_as_it_is_today_answers_by_both_paths` |
+| W19 | `tests/unit/test_bot_watchdog.py::TestVerdict::test_the_bot_alive_but_mute`; `tests/unit/test_bot_watchdog.py::TestRuns::test_the_bot_alive_but_mute`; `tests/unit/test_bot_watchdog.py::TestRuns::test_mute_with_a_path_down_and_the_way_out_of_it` |
 | X1 | — |
-| X2 | `tests/unit/test_token_envelope.py` |
+| X2 | `tests/unit/test_token_envelope.py`; `tests/unit/test_install_bot_watchdog_sh.py::TestTheKey`; `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_the_fingerprint_is_the_sha256_of_the_key` |
 | X3 | `tests/integration/test_bot_token_change.py` |
 | X4 | — |
 | X5 | — |
-| X6 | — |
+| X6 | `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_it_asks_over_the_pinned_path_with_the_key_in_a_header`; `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_not_asked_while_that_path_does_not_answer`; `tests/unit/test_bot_watchdog.py::TestConfig::test_the_settings_never_ride_a_public_chain`; `tests/integration/test_bot_watchdog_stand.py::TestAgainstTheRealBot::test_todays_bot_has_no_settings_route_and_that_is_quiet` |
 | X7 | — |
 | X8 | — |
 | X9 | — |
 | X10 | — |
 | X11 | — |
 | X12 | — |
-| X13 | — |
-| X14 | — |
+| X13 | `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_new_settings_are_written_here_and_named_back`; `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_a_new_topic_keeps_the_token_it_has`; `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_an_answer_that_is_not_settings_is_not_kept`; `tests/unit/test_bot_watchdog.py::TestNoSettingsYet::test_the_hello_is_said_once_per_version` |
+| X14 | `tests/unit/test_bot_watchdog.py::TestSettingsFromTheBot::test_new_settings_are_written_here_and_named_back`; `tests/unit/test_bot_watchdog.py::TestOnTheWire::test_settings_asked_for_real` |
 
 ## Пробелы в тестах
 
@@ -799,5 +799,8 @@ flowchart TD
 - C20 — что при пустом ответе открытые `reach:*` лечатся: тест проверяет только сам ответ (`'reach:'`, пустой список).
 - C26 — `collect_all` (свежая сессия рядом со слоями, её ответ кладётся в слой B) и сам скрипт `FRESH_SH` в контейнере без теста: тесты подменяют `docker exec` готовыми ответами. Скрипт проверен на проде 04.12 вручную (ответ 204 за 1 с, новый «client connected» на exit).
 - F25 — разбор агента в ежедневной сводке (запись в `dpi_reports.kimi_analysis`) без теста; тест сводки идёт с выключенным агентом.
-- W1–W19 — сторож бота предложен 2026-12-23, кода и тестов ещё нет. Тесты у W2–W4 проверяют только сторону бота: `/health` через его HTTPS-вход по пину и проброс туннеля exit. Проброса туннеля DE к боту (W4) в репозитории нет; по §70 и §71 его нет и на серверах.
-- X1–X14 — токен сторожа через дашборд: предложено 2026-12-24 по слову владельца («вводить токен второго бота через чат или веб-панель»), кода и тестов ещё нет. Тесты у X2 и X3 проверяют то, что уже есть для токена основного бота: запечатывание и getMe через прокси.
+- W1 — юнит под настоящим systemd не запускался нигде: тесты читают его файл и запускают скрипт так же (`python3 -I`), но `DynamicUser`, `LoadCredential` и `StateDirectory` проверит только установка. На DE сторож ещё не стоит.
+- W3 — путь через настоящие Cloudflare и Caddy сторожем не пройден: коды 52x и 502 разбираются на поддельных ответах.
+- W4 — проброс туннеля DE и строки sshd на entry проверены только как текст юнита и ранбука; настоящий ssh с `PermitOpen` не поднимался.
+- W18 — поля `telegram.ok_age_s` в `/health` бота ещё нет: сторож проверен на ответах с этим полем, собранных в тесте.
+- X1–X5, X7–X12 — сторона бота (блок дашборда, проверка токена, выдача настроек) не написана: предложено 2026-12-24 по слову владельца («вводить токен второго бота через чат или веб-панель»). Тесты у X2 и X3 проверяют то, что уже есть для токена основного бота: запечатывание и getMe через прокси. Сторона сторожа (X6, X13, X14) проверена на поддельном боте; против настоящего бота — только то, что сегодня ручки нет и ответ 404 ничего не ломает.
