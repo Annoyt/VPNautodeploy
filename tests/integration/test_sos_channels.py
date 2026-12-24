@@ -254,7 +254,9 @@ class TestEmergencySub:
 
     def test_singbox_emergency_is_ws_first_with_dns_through_the_tunnel(self, server):
         cfg = json.loads(self._get(server, {'emergency': '1'}).text)
-        assert cfg['dns']['rules'] == [{'clash_mode': 'Direct', 'server': 'local'}]
+        assert cfg['dns']['rules'] == [
+            {'outbound': 'any', 'server': 'local'},        # our own servers (§85)
+            {'clash_mode': 'Direct', 'server': 'local'}]
         assert cfg['dns']['final'] == 'remote'
         selector = next(o for o in cfg['outbounds'] if o['tag'] == 'proxy')
         assert selector['outbounds'][1].endswith('-cdn-ws')

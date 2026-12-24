@@ -775,37 +775,34 @@ class SubscriptionService:
                 outbounds.append(ru_exit)
                 ru_exit_tag = ru_exit['tag']
 
-        if lockdown:
-            # LOCKDOWN (B5): under a whitelist the ISP resolver is the
-            # first thing poisoned or NXDOMAIN'd, and a poisoned answer
-            # for the CF host takes down the one transport that still
-            # works — so EVERY lookup rides the tunnel, RU domains
-            # included (the Yandex "foreign DNS = VPN" banner is a
-            # price worth paying while the alternative is no DNS at
-            # all). Only the user's explicit Clash "Direct" mode keeps
-            # the local resolver. Route rules are untouched on purpose:
-            # the RU-direct TCP bypass is what keeps whitelisted sites
-            # working, the UDP/calls path is unchanged.
-            dns_rules = [
-                {'clash_mode': 'Direct', 'server': 'local'},
-            ]
-            dns_final = 'remote'
-        else:
-            dns_rules = [
-                {'clash_mode': 'Direct', 'server': 'local'},
+        dns_rules = [
+            # Our own servers, before anything else: 'remote' goes through
+            # them, so a server with a NAME (entry has one, §63) asked for
+            # there waits for itself: «DNS query loopback», and nothing
+            # opens.
+            {'outbound': 'any', 'server': 'local'},
+            {'clash_mode': 'Direct', 'server': 'local'},
+        ]
+        if not lockdown:
+            dns_rules += [
                 {'clash_mode': 'Global', 'server': 'remote'},
-                # Domains explicitly routed to proxy below need
-                # remote-resolved DNS too — otherwise the resolver
-                # would leak the lookup to the local ISP before the
-                # rule kicks in.
                 {'rule_set': self._PROXY_RULE_SET_TAGS, 'server': 'remote'},
-                # Russian domestic — resolve locally for speed and
-                # so user's ISP DNS treats them as native traffic.
-                {'rule_set': self._DIRECT_RULE_SET_TAGS, 'server': 'local'},
+                # Russian names at the provider's own resolver: quick, and
+                # Yandex takes a foreign one for a VPN. By name only:
+                # geoip-ru here makes sing-box ask 'local' about EVERY site
+                # to see whether the answer is Russian (§85).
+                {'rule_set': ['geosite-category-ru'], 'server': 'local'},
             ]
-            # Default to local DNS to avoid foreign-DNS detection
-            # by services like Yandex that treat non-RU DNS as VPN.
-            dns_final = 'local'
+        # LOCKDOWN (B5): under a whitelist the ISP resolver is the
+        # first thing poisoned or NXDOMAIN'd, and a poisoned answer
+        # for the CF host takes down the one transport that still
+        # works — so EVERY site's lookup rides the tunnel, RU domains
+        # included (the Yandex "foreign DNS = VPN" banner is a
+        # price worth paying while the alternative is no DNS at
+        # all). Only the user's explicit Clash "Direct" mode keeps
+        # the local resolver. Route rules are untouched on purpose:
+        # the RU-direct TCP bypass is what keeps whitelisted sites
+        # working, the UDP/calls path is unchanged.
 
         return {
             'log': {'level': 'warn'},
@@ -819,7 +816,9 @@ class SubscriptionService:
                     {'tag': 'local', 'address': 'local', 'detour': 'direct'},
                 ],
                 'rules': dns_rules,
-                'final': dns_final,
+                # Whatever no rule named goes through the tunnel: the
+                # provider reads plain DNS.
+                'final': 'remote',
             },
             'outbounds': outbounds,
             'route': {
@@ -1008,6 +1007,10 @@ class SubscriptionService:
     _CLASH_TEST_URL = 'https://www.gstatic.com/generate_204'
     # Group health-check cadence, seconds (Cascade / Auto / Calls).
     _CLASH_GROUP_INTERVAL = 180
+    # Yandex's resolvers, plain DNS: Russian names and our own servers, in
+    # the clear on purpose (§85). By IP, not 'system', so TUN on a desktop
+    # can't loop DNS into itself.
+    _RU_RESOLVERS = ('77.88.8.8', '77.88.8.1')
     # proxy-provider refresh cadence, seconds. FlClash refreshes the
     # profile itself once a day and does not read profile-update-interval
     # (NekoVPN does since 0.9.2-neko.1: 6 h), but it honours provider intervals — so the emergency channel (E20)
@@ -1555,10 +1558,24 @@ class SubscriptionService:
                 'proxy-server-nameserver': ['https://1.1.1.1/dns-query', 'system'],
             }
         else:
-            # Russian resolver, like the sing-box 'local' final: Yandex
-            # and friends treat a foreign resolver as a VPN tell. By IP,
-            # not 'system', so TUN on desktop can't loop DNS into itself.
-            dns_servers = {'nameserver': ['77.88.8.8', '77.88.8.1']}
+            dns_servers = {
+                # The provider reads plain DNS, and GEOIP,RU needs the
+                # address of every site no rule names: until 2026-12-24
+                # each of them was asked for in the clear (§85). Two
+                # resolvers: while the only one is down, every new site
+                # would wait out the core's 5 s.
+                'nameserver': ['https://1.1.1.1/dns-query#VPN',
+                               'https://8.8.8.8/dns-query#VPN'],
+                # Russian names (.ru whole, VK, Yandex) and whatever goes
+                # DIRECT: a Russian resolver. Yandex and friends take a
+                # foreign one for a VPN, and the provider reads these names
+                # in the connection anyway.
+                'nameserver-policy': {'geosite:category-ru': list(self._RU_RESOLVERS)},
+                'direct-nameserver': list(self._RU_RESOLVERS),
+                # Our own servers by name: through the tunnel they would
+                # wait for themselves.
+                'proxy-server-nameserver': list(self._RU_RESOLVERS),
+            }
 
         config = {
             'mode': 'rule',
@@ -1567,8 +1584,8 @@ class SubscriptionService:
             'dns': {
                 'enable': True,
                 'ipv6': False,
-                # fake-ip: a proxied name reaches the server unresolved,
-                # so nothing about it leaks to the local resolver.
+                # fake-ip: a proxied name reaches the server unresolved.
+                # The rules may still ask for its address: see above.
                 'enhanced-mode': 'fake-ip',
                 'fake-ip-range': '198.18.0.1/16',
                 **dns_servers,

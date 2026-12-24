@@ -162,10 +162,30 @@ class TestRulesAndDns:
         codes = [r.split(',')[1] for r in rules if r.startswith('GEOSITE,') and r.endswith(',VPN')]
         assert codes == [t.split('-', 1)[1] for t in SubscriptionService._PROXY_RULE_SET_TAGS]
 
-    def test_dns_normal_is_russian_resolver(self):
+    def test_dns_names_no_rule_knows_are_asked_through_the_tunnel(self):
+        """§85: GEOIP,RU needs an address, so the core asks for every name no
+        rule matched. In the clear that is the list of sites the user opens."""
         dns = _build()[0]['dns']
-        assert dns['nameserver'] == ['77.88.8.8', '77.88.8.1']
         assert dns['enhanced-mode'] == 'fake-ip'
+        assert dns['nameserver'] == ['https://1.1.1.1/dns-query#VPN',
+                                     'https://8.8.8.8/dns-query#VPN']
+        ru = ['77.88.8.8', '77.88.8.1']
+        # in the clear: Russian names, what goes DIRECT, our own servers
+        assert {k: v for k, v in dns.items() if 'nameserver' in k and k != 'nameserver'} == {
+            'nameserver-policy': {'geosite:category-ru': ru},
+            'direct-nameserver': ru,
+            'proxy-server-nameserver': ru,
+        }
+
+    @pytest.mark.parametrize('lockdown', [False, True])
+    def test_dns_servers_are_never_asked_for_through_themselves(self, lockdown):
+        """A resolver behind the tunnel cannot tell where the tunnel's own
+        server is, and entry's server is a NAME on prod (§63)."""
+        cfg = _build(lockdown=lockdown)[0]
+        behind = {g['name'] for g in cfg['proxy-groups']}
+        assert all(ns.split('#')[1] in behind for ns in cfg['dns']['nameserver'])
+        own = cfg['dns']['proxy-server-nameserver']
+        assert own and not any('#' in ns for ns in own)
 
     def test_dns_lockdown_goes_through_tunnel(self):
         dns = _build(lockdown=True)[0]['dns']

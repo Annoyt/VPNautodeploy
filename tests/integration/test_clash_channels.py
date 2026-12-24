@@ -547,7 +547,7 @@ class TestLockdownProfile:
         srv, db = _server(tmp_path, status=status)
         before = json.loads((await _sub(srv, {'format': 'clash'})).text)
         assert _groups(before)['Cascade']['proxies'] == _names(*normal)
-        assert before['dns']['nameserver'] == ['77.88.8.8', '77.88.8.1']
+        assert before['dns']['direct-nameserver'] == ['77.88.8.8', '77.88.8.1']
 
         lockdown_mod.set_mode(db, 'on', by='admin:1', reason='test')
         cfg = json.loads((await _sub(srv, {'format': 'clash'})).text)
@@ -555,6 +555,7 @@ class TestLockdownProfile:
         assert g['Cascade']['proxies'] == _names(*expected)
         assert g['Auto']['proxies'] == _names(*expected)
         assert cfg['dns']['nameserver'] == ['https://1.1.1.1/dns-query#VPN']
+        assert 'direct-nameserver' not in cfg['dns']       # Russian names too
         # the 10-min channel serves the lockdown order too
         body = json.loads((await _sub(srv, {'format': 'clash-proxies'})).text)
         assert [p['name'] for p in body['proxies']] == _names(*expected)
