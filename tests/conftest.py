@@ -42,6 +42,18 @@ def _fresh_hy2_auth_memory():
 
 
 @pytest.fixture(autouse=True)
+def _fresh_telegram_seen():
+    """When the Bot API last answered is process-wide
+    (bot/core/telegram_client.py, TG_API_SEEN), and /health reports it: a
+    client one test drove must not make the next test's bot say how long
+    ago Telegram answered it."""
+    from bot.core import telegram_client
+    telegram_client.TG_API_SEEN.update(first_try=None, last_ok=None)
+    yield
+    telegram_client.TG_API_SEEN.update(first_try=None, last_ok=None)
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_geoip(monkeypatch, tmp_path_factory):
     """GeoIP never downloads anything and never reads /var/lib in tests.
 

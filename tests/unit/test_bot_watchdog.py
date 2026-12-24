@@ -508,26 +508,26 @@ class TestRuns:
     def test_the_bot_alive_but_mute(self, box):
         box.run(exit=alive(400), de=alive(401)).run()
         assert box.texts()[0].splitlines() == [
-            '🟠 Бот отвечает, но до Telegram не доходит уже 6 мин. '
+            '🟠 Бот жив, но Telegram не отвечает ему уже 6 мин. '
             'Его тревоги сейчас не приходят.',
             '• через exit: отвечает',
             '• через туннель DE: отвечает',
         ]
         box.run(exit=alive(3), de=alive(3)).run().run()
         assert box.texts()[1].startswith(
-            '✅ Бот снова доходит до Telegram и отвечает по всем путям. Сбой длился 2 мин.')
+            '✅ Telegram снова отвечает боту, и бот отвечает по всем путям. Сбой длился 2 мин.')
 
     def test_mute_with_a_path_down_and_the_way_out_of_it(self, box):
         box.run(exit=fail(), de=alive(900)).run()
         assert box.texts()[0].splitlines()[:2] == [
-            '🟠 Бот отвечает, но до Telegram не доходит уже 15 мин. '
+            '🟠 Бот жив, но Telegram не отвечает ему уже 15 мин. '
             'Его тревоги сейчас не приходят.',
             '• через exit: не отвечает с 10:01 UTC — HTTP 522: Cloudflare не достучался до exit',
         ]
         # Telegram is back for the bot, the path is not: said as it is
         box.run(de=alive(4)).run()
         assert box.texts()[1].splitlines()[0] == (
-            '🟡 Бот снова доходит до Telegram, но один путь к нему лежит.')
+            '🟡 Telegram снова отвечает боту, но один путь к нему лежит.')
         box.run(exit=fail(), de=fail()).run()
         assert box.texts()[2].splitlines()[0] == '🔴 Бот не отвечает ни по одному пути.'
 

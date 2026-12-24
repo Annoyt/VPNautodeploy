@@ -14,8 +14,14 @@ What is pinned:
   * the HTTPS listener gone while the app runs: «alive, one path down»;
     the whole bot gone: «nothing answers»; back: the recovery, once;
   * another certificate on the tunnel path is a failed path, not an answer;
-  * today's bot has no settings route: the watchdog's question is a quiet
-    404 and changes nothing here.
+  * a bot nobody gave a fingerprint answers the watchdog's question with a
+    quiet 404, and that changes nothing here;
+  * the contract of part 10, both ends real: a token given to the bot's
+    service is fetched by the script over the pinned listener with its own
+    key, written on the watchdog's side, named back and forgotten by the
+    bot; another key gets nothing;
+  * /health's ``telegram.ok_age_s`` as the bot writes it reads as «alive
+    but mute» on the watchdog's side.
 """
 
 import asyncio
@@ -27,7 +33,11 @@ import threading
 
 import pytest
 
+from bot.core import telegram_client
 from bot.services import hop_tls
+from bot.services import watchdog_link as wl
+from bot.services.bot_token import TokenCheck
+from bot.utils.token_envelope import seal
 
 from . import hop_tls_support
 from .hop_tls_support import REPO, Server
@@ -83,18 +93,27 @@ class FakeTelegram:
 
 
 class Stand:
-    def __init__(self, tmp_path, monkeypatch):
+    def __init__(self, tmp_path, monkeypatch, settings=True):
         self.tmp, self.monkeypatch = tmp_path, monkeypatch
         self.telegram = FakeTelegram()
-        self.bot = Server(tmp_path / 'bot-1')
+        self.bot = Server(tmp_path / 'bot-1', FORUM_GROUP_ID=str(CHAT), TOPIC_AI=THREAD)
         self.bot_up = True
+        # The bot's side of part 10, with Telegram's two answers faked: the
+        # token is "accepted" and the test line "posted".
+        self.link = wl.WatchdogLink(
+            self.bot.config, self.bot.db,
+            check=lambda token, **kw: TokenCheck('ok', {'id': int(token.split(':')[0]),
+                                                        'username': 'neko_watch_bot'}),
+            post=lambda token, chat, thread, *a, **kw: TokenCheck('ok'))
+        self.bot.srv.watchdog_link = self.link
         # what this checkout's /health calls its version ("dev" without a deploy stamp)
         self.version = json.loads(self.bot.plain('/health')[1])['version'].split()[0]
         self.state = tmp_path / 'state'
         self.state.mkdir()
         (tmp_path / 'key').write_text(KEY + '\n')
-        (self.state / 'settings.json').write_text(json.dumps(
-            {'version': 1, 'chat_id': CHAT, 'thread_id': THREAD, 'token': TOKEN}))
+        if settings:
+            (self.state / 'settings.json').write_text(json.dumps(
+                {'version': 1, 'chat_id': CHAT, 'thread_id': THREAD, 'token': TOKEN}))
         self.write_config()
 
     def write_config(self, pin=None):
@@ -138,6 +157,15 @@ class Stand:
     def saved(self):
         return json.loads((self.state / 'state.json').read_text())
 
+    def settings(self):
+        path = self.state / 'settings.json'
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def give_token(self, token=TOKEN, **extra):
+        """What the dashboard's «Подключить сторожа» does on the bot."""
+        extra.setdefault('fingerprint', wl.fingerprint_of(KEY))
+        return self.link.apply('42', {**seal(self.link.challenge(), token.encode()), **extra})
+
     def close(self):
         self.telegram.close()
         if self.bot_up:
@@ -149,6 +177,15 @@ def stand(tmp_path, monkeypatch):
     (tmp_path / 'bot-1').mkdir()
     (tmp_path / 'bot-2').mkdir()
     s = Stand(tmp_path, monkeypatch)
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def bare(tmp_path, monkeypatch):
+    """A watchdog just installed: its key, no token yet."""
+    (tmp_path / 'bot-1').mkdir()
+    s = Stand(tmp_path, monkeypatch, settings=False)
     yield s
     s.close()
 
@@ -212,7 +249,7 @@ class TestAgainstTheRealBot:
         assert '• через туннель DE: не отвечает с ' in stand.telegram.sent[1][1]['text']
         assert stand.telegram.sent[1][1]['text'].endswith(' — сертификат не тот')
 
-    def test_todays_bot_has_no_settings_route_and_that_is_quiet(self, stand):
+    def test_a_bot_nobody_gave_a_fingerprint_answers_404_and_that_is_quiet(self, stand):
         r = stand.run(2)
         assert r.stderr == ''
         # what the watchdog holds is untouched
@@ -230,3 +267,76 @@ class TestAgainstTheRealBot:
             'вердикт: ok',
         ]
         assert not (stand.state / 'state.json').exists() and stand.telegram.sent == []
+
+
+class TestTheSettingsContract:
+    """Part 10 with both ends real: bot/services/watchdog_link.py behind the
+    bot's pinned HTTPS listener, scripts/bot_watchdog.py asking it."""
+
+    def test_the_token_goes_from_the_bots_service_to_the_watchdogs_file(self, bare):
+        bare.run()
+        assert bare.settings() is None and bare.telegram.sent == []
+        status, body = bare.give_token(thread_id=5)
+        assert status == 200, body
+        assert bare.link.status()['token_state'] == 'waiting'
+
+        r = bare.run()
+        # written on the watchdog's side, whole, for its eyes only
+        assert bare.settings() == {'version': 1, 'chat_id': CHAT, 'thread_id': 5, 'token': TOKEN}
+        assert (bare.state / 'settings.json').stat().st_mode & 0o777 == 0o600
+        assert 'settings version 1 taken from the bot' in r.stderr
+        # named back in the same run: the bot's copy is gone
+        status = bare.link.status()
+        assert status['token_state'] == 'picked' and bare.link._pending is None
+        assert status['seen_age_s'] is not None and status['seen_age_s'] < 60
+        # and the watchdog says so in the topic, with the token it was handed
+        path, sent = bare.telegram.sent[0]
+        assert path == f'/bot{TOKEN}/sendMessage'
+        assert (sent['chat_id'], sent['message_thread_id']) == (CHAT, 5)
+        assert sent['text'].startswith('🛡 Сторож бота подключён')
+        # the next minutes ask, are told "nothing new", and say nothing
+        bare.run(2)
+        assert len(bare.telegram.sent) == 1
+        assert bare.settings()['version'] == 1
+
+    def test_a_new_topic_arrives_as_the_next_version(self, bare):
+        bare.give_token(thread_id=5)
+        bare.run()
+        other = '123456789:TEST-watchdog-token-MARKER-the-second-one'
+        assert bare.give_token(other, thread_id=9)[1]['version'] == 2
+        bare.run()
+        assert bare.settings() == {'version': 2, 'chat_id': CHAT, 'thread_id': 9, 'token': other}
+        assert [s[1]['message_thread_id'] for s in bare.telegram.sent] == [5, 9]
+        assert bare.telegram.sent[1][0] == f'/bot{other}/sendMessage'
+        assert bare.link.status()['token_state'] == 'picked'
+
+    def test_another_key_gets_nothing_and_is_told_what_to_do(self, bare):
+        bare.give_token()
+        (bare.tmp / 'key').write_text('ef' * 32 + '\n')
+        r = bare.run()
+        assert "refused the watchdog's key" in r.stderr
+        assert bare.settings() is None and bare.telegram.sent == []
+        # the bot still holds the token for the right key, and saw no watchdog
+        assert bare.link.status()['token_state'] == 'waiting'
+        assert bare.link.status()['seen_age_s'] is None
+
+    def test_a_token_nobody_fetched_in_time_is_not_handed_out_later(self, bare, monkeypatch):
+        bare.give_token()
+        now = bare.link._clock()
+        monkeypatch.setattr(bare.link, '_clock', lambda: now + wl.PENDING_TTL_S + 1)
+        r = bare.run()
+        assert bare.settings() is None and bare.telegram.sent == []
+        assert r.stderr == ''                       # nothing new is not a problem to log
+        assert bare.link.status()['token_state'] == 'lost'
+
+    def test_the_bots_word_on_telegram_reads_as_mute(self, stand):
+        import time
+        stand.run()                                  # the hello
+        telegram_client.TG_API_SEEN.update(first_try=time.time() - 3600,
+                                           last_ok=time.time() - 400)
+        stand.run(2)
+        head = stand.telegram.sent[1][1]['text'].splitlines()[0]
+        assert head.startswith('🟠 Бот жив, но Telegram не отвечает ему уже 6 мин.')
+        telegram_client.TG_API_SEEN['last_ok'] = time.time()
+        stand.run(3)
+        assert stand.telegram.heads()[2].startswith('✅ Telegram снова отвечает боту')

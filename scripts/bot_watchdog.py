@@ -15,8 +15,9 @@ docs/flows/11-monitoring-dpi.md parts 9 and 10):
   2. Makes one verdict of the answers:
        ok       every path answered;
        partial  the bot is alive, a path to it is down;
-       mute     the bot answers but says Telegram has not answered it for
-                MUTE_AFTER_S (the ``telegram.ok_age_s`` field of /health);
+       mute     the bot answers but says the Bot API has given it no good
+                answer for MUTE_AFTER_S (``telegram.ok_age_s`` in /health):
+                its proxies are down, or its token is revoked;
        down     nothing answers.
   3. Says a verdict once: when it differs from what was last said and has
      held for CONFIRM_RUNS runs in a row (CONFIRM_RUNS_OK for a recovery).
@@ -565,8 +566,8 @@ def compose(state: dict, key: str, paths: list, now: float) -> str:
     before = kind_of(state["announced"].get("key", "ok"))
     failed = [n for n in key.split(":", 1)[1].split(",") if n] if ":" in key else []
     if kind == "ok":
-        head = ("✅ Бот снова доходит до Telegram и отвечает по всем путям." if before == "mute"
-                else "✅ Бот снова отвечает по всем путям.")
+        head = ("✅ Telegram снова отвечает боту, и бот отвечает по всем путям."
+                if before == "mute" else "✅ Бот снова отвечает по всем путям.")
         since = state["announced"].get("incident_since")
         if isinstance(since, (int, float)):
             head += f" Сбой длился {lasted(state['candidate']['first_ts'] - since)}."
@@ -575,7 +576,9 @@ def compose(state: dict, key: str, paths: list, now: float) -> str:
     elif kind == "mute":
         age = state.get("tg_age")
         how_long = f" уже {lasted(age)}" if isinstance(age, (int, float)) else ""
-        head = (f"🟠 Бот отвечает, но до Telegram не доходит{how_long}. "
+        # "does not answer it": a dead proxy and a revoked token read the
+        # same from here, and either way the bot's own alerts do not arrive.
+        head = (f"🟠 Бот жив, но Telegram не отвечает ему{how_long}. "
                 f"Его тревоги сейчас не приходят.")
     else:
         what = ("один путь к нему" if len(failed) == 1 else f"{len(failed)} пути к нему")
@@ -583,7 +586,7 @@ def compose(state: dict, key: str, paths: list, now: float) -> str:
         if before == "down":
             head = f"🟡 Бот снова отвечает, но {what} ещё {lies}."
         elif before == "mute":
-            head = f"🟡 Бот снова доходит до Telegram, но {what} {lies}."
+            head = f"🟡 Telegram снова отвечает боту, но {what} {lies}."
         else:
             head = f"🟡 Бот жив, но {what} {lies}."
     return "\n".join([head, *path_lines(state, paths, now)])

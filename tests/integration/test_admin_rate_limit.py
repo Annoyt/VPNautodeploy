@@ -53,6 +53,8 @@ LIMITED = [
     ('POST', '/api/admin/failure_reports/1/ack'),
     ('POST', '/api/admin/bot_token/challenge'),
     ('POST', '/api/admin/bot_token/apply'),
+    ('POST', '/api/admin/watchdog/challenge'),
+    ('POST', '/api/admin/watchdog/apply'),
 ]
 
 
