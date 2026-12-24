@@ -25,7 +25,10 @@ cmd = sys.argv[-1]
 with open(st / 'ssh.log', 'a') as f:
     f.write(json.dumps(sys.argv[1:]) + '\n')
 stamp = (Path(os.environ['CHECKOUT']) / 'bot' / 'version.txt').read_text().strip()
-if 'deploy_entry_bot.sh' in cmd:
+if cmd == 'entry':                               # the connection itself: -O check, -fN, -O exit
+    sys.exit(0)
+if '/run/vpn-bot-deploy.' in cmd:                # the rebuild: started, followed, its exit code
+    print(0)
     sys.exit(0)
 if '127.0.0.1:8080/health' in cmd:
     print(json.dumps({'status': 'healthy', 'version': stamp}))
