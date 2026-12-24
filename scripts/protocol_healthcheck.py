@@ -219,7 +219,9 @@ TUNNEL_KEYS = ('entry_tunnel:fd', 'entry_tunnel:queue')
 # day) and none carried data; until 09:00 UTC 100–190 an hour carried data and
 # one or two a day were empty. The probes run on entry and stayed green.
 FRONT_LOGS = ('/var/log/haproxy.log.1', '/var/log/haproxy.log')   # older first
-FRONT_NAME = 'xray_in'          # haproxy's frontend on :8443
+# haproxy's frontends on :8443: the main one, and the waiting front before it
+# (§86), which logs only the clients that sent nothing
+FRONT_NAMES = ('xray_in', 'wait_https')
 FRONT_WINDOW_MIN = 120        # night hours on 15.12 had 6–29 empty an hour
 FRONT_SILENT_MIN = 15           # empty connections from outside in the window
 FRONT_DATA_SHARE = 0.05         # ... and fewer than this share carried data
@@ -227,6 +229,21 @@ FRONT_TAIL_BYTES = 4 * 1024 * 1024
 FRONT_KEY = 'entry_front:silent'
 FRONT_NEXT = ("docs/runbooks/entry_new_address.md (§80): проверить из РФ (Globalping, HTTPS на "
               "radar:8443); если TLS висит у всех — адрес entry режут, нужен новый (AdminVPS)")
+# The waiting front (scripts/install_wait_front.sh; AGENTS.md §86): on 443 and
+# 8443 the server speaks first, or ordinary clients in Russia (Clash Mi on an
+# iPhone, FlClash, Karing) do not pass the filter in front of entry. Users'
+# whole way in on these ports goes through it. Looked at only where the
+# installer has enabled its unit.
+WAIT_FRONT_UNIT = 'nekovpn-wait-front'
+WAIT_FRONT_TABLE = 'nekovpn_wait_front'
+WAIT_FRONT_PORTS = ((443, 2453), (8443, 2454))     # the public port, the front's own
+WAIT_FRONT_HELLO = bytes.fromhex('15030100020170')  # scripts/wait_front/speak_first.lua
+WAIT_FRONT_SNI = 'ya.ru'            # shadow-tls serves it; haproxy gives any name its decoy
+WAIT_FRONT_RETRY_S = 3              # a service behind it may be restarting
+WAIT_FRONT_KEY = 'entry_front:wait'
+WAIT_FRONT_NEXT = ('/opt/vpn-bot/scripts/install_wait_front.sh --check; systemctl status '
+                   'nekovpn-wait-front --no-pager; journalctl -u nekovpn-wait-front -n 30 '
+                   '--no-pager  # docs/insights/86')
 # A look from Russia (IMPROVEMENT_PLAN G6, the check point outside our
 # servers; §80): Globalping's probes in Russia make an HTTPS HEAD to each
 # target, as a user's phone would. The probes on entry cannot see a filter in
@@ -1324,6 +1341,10 @@ def collect_layer_b(env: Optional[dict] = None) -> dict:
         out['front'] = collect_entry_front()
     except Exception:                         # noqa: BLE001 - not looked, never "fine"
         out['front'] = None
+    try:
+        out['wait_front'] = collect_wait_front()
+    except Exception:                         # noqa: BLE001 - not looked, never "fine"
+        out['wait_front'] = None
     if errors:
         out['ok'] = False
         out['error'] = '; '.join(errors)
@@ -1355,13 +1376,13 @@ def _outside(ip: str) -> bool:
                 or addr.is_unspecified)
 
 
-def parse_front_log(lines, since: datetime, frontend: str = FRONT_NAME) -> Tuple[int, int, int]:
+def parse_front_log(lines, since: datetime, frontends=FRONT_NAMES) -> Tuple[int, int, int]:
     """(data, zero, stamped) over haproxy's tcplog lines as rsyslog writes them:
 
         <stamp> <host> haproxy[<pid>]: <ip>:<port> [<accept date>] <frontend>
             <backend>/<server> <Tw/Tc/Tt> <bytes> <state> ...
 
-    ``data``/``zero``: connections from outside to ``frontend`` logged at or
+    ``data``/``zero``: connections from outside to ``frontends`` logged at or
     after ``since`` (naive UTC) whose server sent the client some bytes / none.
     ``stamped``: lines whose stamp this reader understood, in or out of the
     window. Pure."""
@@ -1374,7 +1395,7 @@ def parse_front_log(lines, since: datetime, frontend: str = FRONT_NAME) -> Tuple
         if ts is None:
             continue
         stamped += 1
-        if ts < since or parts[5] != frontend:
+        if ts < since or parts[5] not in frontends:
             continue
         host, sep, _port = parts[3].rpartition(':')
         if not sep or not _outside(host.strip('[]')):
@@ -1419,6 +1440,74 @@ def collect_entry_front(paths=FRONT_LOGS, now: Optional[datetime] = None,
     if lines and not stamped:
         return None
     return {'window_min': FRONT_WINDOW_MIN, 'data': data, 'zero': zero}
+
+
+def _speaks_first(port: int, timeout: float = 3.0) -> bool:
+    """Does 127.0.0.1:``port`` send the front's first line to a client that
+    says nothing?"""
+    got = b''
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout) as s:
+            s.settimeout(timeout)
+            while len(got) < len(WAIT_FRONT_HELLO):
+                more = s.recv(len(WAIT_FRONT_HELLO) - len(got))
+                if not more:
+                    break
+                got += more
+    except OSError:
+        return False
+    return got == WAIT_FRONT_HELLO
+
+
+def _ask_front(port: int, timeout: float = 5.0) -> str:
+    """127.0.0.1:``port`` as an ordinary client meets it. ``silent``: no first
+    line to a client that says nothing. ``dead``: the line comes, a TLS
+    handshake after it does not finish, so nothing answers behind the front.
+    ``ok``: the client is through."""
+    if not _speaks_first(port):
+        return 'silent'
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE         # the decoy's certificate, whatever it is
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout) as raw:
+            with ctx.wrap_socket(raw, server_hostname=WAIT_FRONT_SNI):
+                return 'ok'
+    except (OSError, ValueError):
+        return 'dead'
+
+
+def collect_wait_front(ask=_ask_front, sleep=time.sleep) -> Optional[dict]:
+    """The waiting front as an ordinary client meets it (§86):
+    ``{'installed': False}``, or ``installed`` with ``state`` (systemd's word),
+    ``silent`` (public ports whose front does not speak first), ``dead`` (it
+    speaks, the service behind it does not answer), ``unrouted`` (public ports
+    nothing sends to the front) and ``held`` (clients wait for the server).
+    None: systemctl or nft could not be asked."""
+    _rc, so, _se = _run(['systemctl', 'is-enabled', WAIT_FRONT_UNIT], 10)
+    if not so.strip():
+        return None                  # entry's systemd says "not-found" for a unit it has not
+    if so.strip() != 'enabled':
+        return {'installed': False}
+    _rc, so, se = _run(['systemctl', 'is-active', WAIT_FRONT_UNIT], 10)
+    state = so.strip() or se.strip()[:80] or 'unknown'
+    rc, rules, se = _run(['nft', 'list', 'table', 'inet', WAIT_FRONT_TABLE], 10)
+    if rc != 0:
+        if 'No such file' not in se:
+            return None
+        rules = ''
+    met = {public: ask(own) for public, own in WAIT_FRONT_PORTS}
+    if set(met.values()) != {'ok'}:
+        sleep(WAIT_FRONT_RETRY_S)
+        met = {public: ask(own) for public, own in WAIT_FRONT_PORTS}
+    return {
+        'installed': True, 'state': state,
+        'silent': [public for public, word in met.items() if word == 'silent'],
+        'dead': [public for public, word in met.items() if word == 'dead'],
+        'unrouted': [public for public, own in WAIT_FRONT_PORTS
+                     if not re.search(rf'tcp dport {public} .*redirect to :{own}(?!\d)', rules)],
+        'held': 'tcp window set 0' in rules,
+    }
 
 
 _RU_TARGET = re.compile(r'^([A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?):([0-9]{1,5})(/[A-Za-z0-9._~/-]*)?$')
@@ -2673,6 +2762,41 @@ def entry_front_verdict(b: dict) -> Tuple[List[dict], List[str]]:
     return [], []
 
 
+def wait_front_verdict(b: dict) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for the waiting front (``collect_wait_front``;
+    AGENTS.md §86).
+
+    ``entry_front:wait``, critical: the front is enabled and an ordinary client
+    would not get through it on 443 or 8443, so from Russia it does not
+    connect. Every fault is named. Nothing where it is not installed. Not
+    looked: kept as is."""
+    f = b.get('wait_front')
+    if not isinstance(f, dict) or not isinstance(f.get('installed'), bool):
+        return [], [WAIT_FRONT_KEY]
+    if not f['installed']:
+        return [], []
+    silent, dead, unrouted = f.get('silent'), f.get('dead'), f.get('unrouted')
+    if not all(isinstance(x, list) for x in (silent, dead, unrouted)):
+        return [], [WAIT_FRONT_KEY]
+    faults = []
+    if f.get('state') != 'active':
+        faults.append(f"служба {f.get('state')}")
+    if silent:
+        faults.append('сервер не говорит первым на ' + ', '.join(f':{p}' for p in silent))
+    if dead:
+        faults.append('за приёмом не отвечает служба ' + ', '.join(f':{p}' for p in dead))
+    if unrouted:
+        faults.append('мимо приёма идут ' + ', '.join(f':{p}' for p in unrouted))
+    if not f.get('held'):
+        faults.append('клиент не ждёт сервера (нет правила окна)')
+    if not faults:
+        return [], []
+    return [{'key': WAIT_FRONT_KEY, 'layer': 'b', 'severity': 'critical',
+             'title': ('entry: приём обычных клиентов на :443 и :8443 не работает — '
+                       + '; '.join(faults) + '. Из РФ они не подключаются (§86)'),
+             'next': WAIT_FRONT_NEXT}], []
+
+
 def ru_reach_verdict(b: dict, env: dict) -> Tuple[List[dict], List[str]]:
     """(findings, unjudged keys) for the look from Russia
     (``collect_ru_reach``; IMPROVEMENT_PLAN G6, §80). Nothing without
@@ -3008,6 +3132,7 @@ def unjudged_for(layers: dict, now: Optional[datetime] = None) -> List[str]:
     out: List[str] = []
     if b.get('ok'):
         out += entry_relay(b)[1] + entry_tunnels(b)[1] + entry_front_verdict(b)[1]
+        out += wait_front_verdict(b)[1]
         out += [f'entry_dnat:{tag}' for tag in ENTRY_DNAT_FOR
                 if tag not in off and entry_udp_gaps(tag, b) is None]
         out += entry_tls_verdict(b, now)[1] + entry_fresh_verdict(b, off)[1]
@@ -3095,6 +3220,7 @@ def findings_for(layers: dict, now: Optional[datetime] = None) -> List[dict]:
         out.extend(entry_relay(b)[0])
         out.extend(entry_tunnels(b)[0])
         out.extend(entry_front_verdict(b)[0])
+        out.extend(wait_front_verdict(b)[0])
         stls = (b.get('services') or {}).get('shadow-tls')
         if stls and stls != 'active':
             out.append({'key': 'unit:shadow-tls', 'severity': 'critical', 'layer': 'b',

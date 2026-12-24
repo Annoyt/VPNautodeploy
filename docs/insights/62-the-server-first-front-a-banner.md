@@ -28,7 +28,7 @@ Since about 00:00 UTC on 2026-11-19 users in Russia reach entry's address but no
   - The sing-box, links and xray forms never get twins. With the settings unset the profile is byte for byte what it was.
 - **The app** (client repo, `core/neko_server_first.go`, from 0.9.2-neko.5). At load time, after the gateway patch, the core removes the marker and sets `dialer-proxy: neko-server-first`: a local SOCKS5 helper on 127.0.0.1 and a port the system picks. The helper dials with mihomo's dialer (outside the tunnel, like every server connection), drops the banner line (at most 255 bytes, up to its line feed) and hands the connection over. It connects only to the servers the current profile marks, so another app on the phone cannot use it to leave the VPN.
 - **Limits.**
-  - Only NekoVPN on Android: there is no desktop NekoVPN build, and Hiddify, Karing and FlClash cannot wait for a server's line. They need a new address (plan G0).
+  - Only NekoVPN on Android: there is no desktop NekoVPN build, and Hiddify, Karing and FlClash cannot wait for a server's line. They need a new address (plan G0), or the waiting front of 2026-12-24, which makes them wait in TCP itself (§86).
   - hy2 (UDP) is not covered.
   - The filter may learn this too; then change the banner, the ports or the method (plan G3).
 - **Rollout** (each step on the owner's word):

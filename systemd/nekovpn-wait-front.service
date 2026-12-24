@@ -1,0 +1,57 @@
+# The waiting front on ENTRY (AGENTS.md §86): on 443 and 8443 the server speaks
+# first, so ordinary TLS clients (Clash Mi, FlClash, Karing) pass the filter in
+# front of entry. scripts/install_wait_front.sh installs it.
+#
+# The redirect lives as long as the front does: loaded once haproxy listens
+# (Type=notify), deleted whenever it stops, a crash included. Then the ports
+# are as they were without it.
+[Unit]
+Description=NekoVPN waiting front: the server speaks first on 443 and 8443
+After=network-online.target haproxy.service shadow-tls.service
+Wants=network-online.target
+# It carries users' connections: never stop restarting it.
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStartPre=/usr/sbin/haproxy -c -q -f /etc/nekovpn-wait-front/haproxy.cfg
+ExecStart=/usr/sbin/haproxy -Ws -f /etc/nekovpn-wait-front/haproxy.cfg
+ExecStartPost=+/usr/sbin/nft -f /etc/nekovpn-wait-front/redirect.nft
+ExecStopPost=-+/usr/sbin/nft delete table inet nekovpn_wait_front
+# A new config or new rules without dropping anybody: the old worker keeps its
+# connections until they end (hard-stop-after in haproxy.cfg).
+ExecReload=/usr/sbin/haproxy -c -q -f /etc/nekovpn-wait-front/haproxy.cfg
+ExecReload=+/usr/sbin/nft -f /etc/nekovpn-wait-front/redirect.nft
+ExecReload=/bin/kill -USR2 $MAINPID
+KillMode=mixed
+Restart=always
+RestartSec=2
+
+# Ports above 1024, TCP to loopback: no privilege. nft alone runs as root (+).
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+LimitNOFILE=32768
+MemoryMax=256M
+TasksMax=32
+
+[Install]
+WantedBy=multi-user.target

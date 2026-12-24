@@ -1014,7 +1014,8 @@ RESTORE_ORDER = """\
       `docker-compose.yml` из архива;
    3. том `vpn-bot_vpn-bot-data` при остановленном боте: `bot.db`, `secrets/`, `hop-tls/` с
       владельцем 1000:1000 (`tar --numeric-owner`); затем бот (`deploy_entry_bot.sh`,
-      всегда `--no-deps`);
+      всегда `--no-deps`) и приём обычных клиентов (`install_wait_front.sh`, §86: его файлы
+      только в репо);
    4. RU-зона (`etc/ru-exit` → `setup_ru_exit.sh`), ssh-relay (`etc/ssh-relay` →
       `setup_ssh_entry_relay.sh`), сайдкары проб (`opt/vpn-bot/probe-proxy*`), таймеры
       (`install_protocol_healthcheck.sh`, `install_service_backup.sh`);
