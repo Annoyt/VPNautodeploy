@@ -239,7 +239,7 @@ flowchart TD
 | B14 | «⚠️ Не удалось собрать ссылку — напишите в поддержку.». | `bot/handlers/callbacks/user.py` · `EmailKeyHandler.send_letter` |
 | B15 | Письмо уходит из отдельного потока; вариант выбирается по устройству пользователя. | `bot/services/email_service.py` · `EmailService.send_key`; `bot/services/email_service.py` · `_key_email` |
 | B16 | Для iPhone: ключ — ссылка с `?format=clash`, Clash Mi из App Store и шаги импорта. | `bot/services/email_service.py` · `_key_email` |
-| B17 | Для остальных: тот же ключ с `?format=clash`; Android — страница `/app/<token>` (NekoVPN добавит ключ сам), компьютер — FlClash, iPhone — Clash Mi. Письма новому демо-юзеру после «✅ Выдать» и после `/addmail` всегда такие и по-русски; свой ключ, пересланный «✅ Выдать» (C27), — на языке юзера и под его устройство. | `bot/services/email_service.py` · `_key_email` |
+| B17 | Для остальных: тот же ключ с `?format=clash`; Android и Windows — страница `/app/<token>` (NekoVPN добавит ключ сам, §84), macOS и Linux — FlClash, iPhone — Clash Mi. Письма новому демо-юзеру после «✅ Выдать» и после `/addmail` всегда такие и по-русски; свой ключ, пересланный «✅ Выдать» (C27), — на языке юзера и под его устройство. | `bot/services/email_service.py` · `_key_email` |
 | B18 | Почтовый релей: порт 465 — TLS, иначе STARTTLS, вход по `SMTP_USER`, таймаут 20 с. | `bot/services/email_service.py` · `EmailService._send` |
 | B19 | Релей принял письмо. | `bot/services/email_service.py` · `EmailService._send`; `bot/handlers/callbacks/user.py` · `EmailKeyHandler.send_letter` |
 | B20 | «✉️ Ключ отправлен на адрес. Если письма нет — загляни в «Спам».». | `bot/handlers/callbacks/user.py` · `EmailKeyHandler.send_letter` |
@@ -318,7 +318,7 @@ flowchart TD
 | B14 | — |
 | B15 | `tests/integration/test_ios_clash_mi.py::TestTheLetter`; `tests/unit/test_email_service.py::TestEmailKeyCallback::test_sends_and_confirms` |
 | B16 | `tests/integration/test_ios_clash_mi.py::TestTheLetter::test_the_iphone_letter` |
-| B17 | `tests/integration/test_ios_clash_mi.py::TestTheLetter::test_the_general_letter_gives_iphone_its_own_link`; `tests/unit/test_email_service.py::TestEmailServiceSend::test_letter_contains_url_both_langs` |
+| B17 | `tests/integration/test_ios_clash_mi.py::TestTheLetter::test_the_general_letter_gives_iphone_its_own_link`; `tests/unit/test_email_service.py::TestEmailServiceSend::test_letter_contains_url_both_langs`; `tests/unit/test_email_service.py::TestEmailServiceSend::test_the_letter_sends_windows_to_the_app_page` |
 | B18 | `tests/unit/test_email_service.py::TestEmailServiceSend::test_send_starttls_path`; `tests/unit/test_email_service.py::TestEmailServiceSend::test_send_implicit_tls_on_465` |
 | B19 | `tests/unit/test_email_service.py::TestEmailServiceSend::test_send_failure_returns_false` |
 | B20 | `tests/unit/test_email_service.py::TestEmailKeyCallback::test_sends_and_confirms` |

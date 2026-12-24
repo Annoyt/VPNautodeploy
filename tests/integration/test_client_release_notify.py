@@ -159,6 +159,24 @@ class TestMessage:
             '⬇️ Скачать NekoVPN (Android)', 'Другие версии и контрольные суммы']
         assert '32-битн' not in text
 
+    def test_with_the_windows_installer(self):
+        rel = release()
+        assert 'Windows' not in crn.build_message(rel, everyone=True)[0]
+        exe = APK.replace('android-arm64-v8a.apk', 'windows-x64-setup.exe')
+        rel['assets'].append({'name': 'NekoVPN-0.8.99-neko.2-windows-arm64-setup.exe',
+                              'browser_download_url': 'arm64'})
+        rel['assets'].append({'name': 'NekoVPN-0.8.99-neko.2-windows-x64-setup.exe',
+                              'browser_download_url': exe})
+        text, kb = crn.build_message(rel, everyone=True)
+        assert text.startswith('🐱 <b>NekoVPN 0.8.99-neko.2 для Android и Windows</b>')
+        assert '«Подробнее» → «Выполнить в любом случае»' in text
+        assert 'FlClash и другой VPN перед этим выключите' in text
+        assert 'Для iPhone, macOS и других приложений' in text
+        button = [{'text': '⬇️ Скачать NekoVPN (Windows)', 'url': exe}]
+        assert button in kb['inline_keyboard']
+        # a personal message keeps every download button
+        assert button in crn.personal_keyboard(kb, [])['inline_keyboard']
+
     def test_no_whats_new_no_message(self):
         with pytest.raises(ValueError, match='Что нового'):
             crn.build_message(release(body='no markers here'))

@@ -172,9 +172,10 @@ class TestOpenPage:
     def server(self, db):
         return WebAppServer(_config(), db, xui_service=Mock())
 
-    async def _get(self, server, token):
+    async def _get(self, server, token, ua='Mozilla/5.0 (Linux; Android 14; Pixel 8)'):
         req = Mock()
         req.match_info = {'token': token}
+        req.headers = {'User-Agent': ua}
         return await server.handle_open(req)
 
     @pytest.mark.asyncio
@@ -203,6 +204,20 @@ class TestOpenPage:
         assert resp.headers['Cache-Control'] == 'no-store'
         assert resp.headers['Referrer-Policy'] == 'no-referrer'
         assert resp.headers['X-Robots-Tag'] == 'noindex'
+
+    @pytest.mark.asyncio
+    async def test_on_a_computer_the_button_is_the_plain_link(self, server, db):
+        # Its browsers know no intent links; the app's own «Нужна подписка»
+        # leads here on Windows too (/start app).
+        _seed(db)
+        windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/143'
+        body = (await self._get(server, _token(), ua=windows)).text
+        href = re.search(r'class="btn" href="([^"]+)"', body).group(1)
+        assert href.replace('&amp;', '&') == nc.install_link(PROFILE)
+        assert 'intent://' not in body and 'Android' not in body
+        assert 'Браузер спросит, открыть ли NekoVPN' in body
+        assert f'href="https://dash.example.com/app/{_token()}"' in body
+        assert f'value="{PROFILE}"' in body and '«Вставить ссылку»' in body
 
     @pytest.mark.asyncio
     async def test_csp_allows_exactly_the_page_script(self, server, db):

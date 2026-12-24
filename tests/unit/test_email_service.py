@@ -86,6 +86,18 @@ class TestEmailServiceSend:
             assert "NekoVPN" in body and "FlClash" in body and "Clash Mi" in body
             assert "hiddify" not in body.lower()
 
+    def test_the_letter_sends_windows_to_the_app_page(self):
+        # §84: NekoVPN on Android and Windows, FlClash on macOS and Linux
+        for lang, both, warned, rest in (
+            ("ru", "Android и Windows: откройте страницу", "Выполнить в любом случае",
+             "macOS, Linux: FlClash"),
+            ("en", "Android and Windows: open this page", "Run anyway",
+             "macOS, Linux: FlClash"),
+        ):
+            _subject, body = _key_email("https://h.example/sub/tok", lang)
+            assert f"{both}\n     https://h.example/app/tok\n" in body
+            assert warned in body and rest in body
+
 
 class TestEmailKeyCallback:
     def _handler(self):

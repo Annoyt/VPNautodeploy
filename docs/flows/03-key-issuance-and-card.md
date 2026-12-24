@@ -38,7 +38,7 @@ flowchart TD
     B1["Карточка: шаги под устройство"] --> B2{"Устройство?"}
     B2 -->|Android| B3["NekoVPN"]
     B2 -->|iPhone| B4["Clash Mi"]
-    B2 -->|"всё остальное"| B5["FlClash"]
+    B2 -->|"компьютер"| B5["NekoVPN для Windows; macOS и Linux — FlClash"]
     B3 --> B6["Кнопка «📲 Подключить»"]
     B4 --> B6
     B5 --> B6
@@ -73,7 +73,7 @@ flowchart TD
 | A14 | Сообщение о конце оплаты с кнопкой «💳 Продлить подписку» | `bot/handlers/callbacks/user.py` · `GetKeyHandler._send_lapsed_notice` |
 | A16 | Отправка карточки | `bot/handlers/callbacks/user.py` · `GetKeyHandler._send_key_to_user` |
 | B1 | Одна карточка: шаги, ссылка для ручной вставки, условия демо | `bot/handlers/callbacks/user.py` · `build_key_delivery_message` |
-| B2–B5 | Шаги по устройству; у всех Clash-профиль `?format=clash` | `bot/handlers/callbacks/user.py` · `connect_steps`; `bot/handlers/callbacks/user.py` · `clash_mi_text` |
+| B2–B5 | Шаги по устройству; у всех Clash-профиль `?format=clash`. «💻 Компьютер» — одна кнопка на все системы, поэтому карточка ведёт с NekoVPN для Windows (§84) и называет FlClash для macOS и Linux; старые записи macos и linux получают шаги FlClash | `bot/handlers/callbacks/user.py` · `connect_steps`; `bot/handlers/callbacks/user.py` · `clash_mi_text` |
 | B6–B9 | Одна кнопка «📲 Подключить» | `bot/services/neko_client.py` · `connect_button_row`; `bot/services/neko_client.py` · `connect_url` |
 | B8 | Страница, открывающая NekoVPN; без приложения — скачивание | `bot/services/neko_client.py` · `open_page_url`; `bot/services/neko_client.py` · `render_open_page` |
 | B9 | Страница выбора приложения с кнопкой «Добавить подписку» | `bot/services/neko_client.py` · `render_download_page` |

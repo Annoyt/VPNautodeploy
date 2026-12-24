@@ -231,6 +231,7 @@ class WebAppServer:
         self.app.router.add_get('/app', self.handle_app)
         self.app.router.add_get('/app/{token}', self.handle_app)
         self.app.router.add_get('/apk', self.handle_apk)
+        self.app.router.add_get('/neko/windows', self.handle_windows)
         # The NekoVPN app's signed remote settings (client plan E14).
         self.app.router.add_get('/neko/settings', self.handle_neko_settings)
         # The NekoVPN app's SOS button (client plan E16/E23).
@@ -2142,7 +2143,8 @@ class WebAppServer:
     async def handle_open(self, request: web.Request) -> web.Response:
         """``GET /open/<token>`` — adds the subscription to the NekoVPN app
         in one tap (bot/services/neko_client.py): a page whose button opens
-        the app with the user's FlClash-format profile. The token, the 404
+        the app with the user's FlClash-format profile, by an Android
+        intent or, on a computer, by ``nekovpn://``. The token, the 404
         and the 410 are /sub's. Never cached, no referrer (the download
         link must not carry the token away), not indexed; the CSP allows
         the page's one script by hash and nothing else."""
@@ -2166,6 +2168,7 @@ class WebAppServer:
             text=neko_client.render_open_page(
                 url, getattr(user, 'lang', None),
                 download=neko_client.download_page_url(self.config, user),
+                platform=neko_client.platform_of(request.headers.get('User-Agent')),
             ),
             content_type='text/html',
             headers={
@@ -2195,8 +2198,9 @@ class WebAppServer:
     async def handle_app(self, request: web.Request) -> web.Response:
         """``GET /app`` and ``GET /app/<token>`` — the app chooser
         (bot/services/neko_client.py): Android (NekoVPN, FlClash), iPhone
-        (Clash Mi, §69) and computer (FlClash), the visitor's own platform
-        opened; Clash apps only (§72). With the /sub token every app also gets «Добавить
+        (Clash Mi, §69) and computer (NekoVPN for Windows, §84, and
+        FlClash), the visitor's own platform opened; Clash apps only
+        (§72). With the /sub token every app also gets «Добавить
         подписку» in the form it reads (its 404 and 410 are /sub's).
         Never cached, no referrer, not indexed, no script."""
         from bot.services import neko_client
@@ -2226,6 +2230,7 @@ class WebAppServer:
             lang=lang,
             release=release,
             apk_url=f'{base}/apk',
+            windows_url=f'{base}{neko_client.WINDOWS_PATH}',
             demo_gb=demo_gb,
             profile_url=neko_client.profile_url(self.config, user) if user else None,
             self_url=neko_client.download_page_url(self.config, user) if user else None,
@@ -2239,7 +2244,19 @@ class WebAppServer:
         cannot be asked."""
         from bot.services import neko_client
         release = await asyncio.to_thread(neko_client.ReleaseCache.get)
-        location = neko_client.apk_redirect(release, request.rel_url.query.get('abi'))
+        return self._download(
+            neko_client.apk_redirect(release, request.rel_url.query.get('abi')))
+
+    async def handle_windows(self, request: web.Request) -> web.Response:
+        """``GET /neko/windows`` — a stable link to the newest NekoVPN
+        installer for Windows (§84); the release page without one. Under
+        /neko/, which entry's nginx passes to the bot (§60)."""
+        from bot.services import neko_client
+        release = await asyncio.to_thread(neko_client.ReleaseCache.get)
+        return self._download(neko_client.windows_redirect(release))
+
+    @staticmethod
+    def _download(location: str) -> web.Response:
         return web.Response(status=302, headers={
             'Location': location, 'Cache-Control': 'no-store',
             'Referrer-Policy': 'no-referrer',
