@@ -106,7 +106,7 @@ flowchart TD
 
 ## Схема: часть 4
 
-Страницы, которые открывает кнопка карточки ключа: `/open`, `/app`, `/apk`.
+Страницы, которые открывает кнопка карточки ключа: `/open`, `/app`, `/apk`, `/neko/windows`.
 
 ```mermaid
 flowchart TD
@@ -117,7 +117,7 @@ flowchart TD
     D5 -->|нет| D6["410 Subscription inactive"]
     D5 -->|да| D7{"Публичный адрес бота известен?"}
     D7 -->|нет| D8["503 Not configured"]
-    D7 -->|да| D9["Страница: intent-ссылка и копирование"]
+    D7 -->|да| D9["Страница: кнопка для Android или компьютера и копирование"]
     D9 --> D10{"NekoVPN установлен?"}
     D10 -->|да| D11["NekoVPN: «Добавить профиль?»"]
     D10 -->|нет| D13["GET /app/токен или /app"]
@@ -130,8 +130,8 @@ flowchart TD
     D17 --> D19["GitHub: последний релиз, кэш"]
     D18 --> D19
     D19 --> D20["Страница выбора: раздел устройства открыт"]
-    D20 --> D21["Скачать: GET /apk, 302"]
-    D21 --> D22["GitHub: APK или страница релизов"]
+    D20 --> D21["Скачать: GET /apk или /neko/windows, 302"]
+    D21 --> D22["GitHub: APK, установщик Windows или страница релизов"]
     classDef ext fill:#eef3ff,stroke:#7a8cc0
     class D11,D19,D22 ext
 ```
@@ -197,7 +197,7 @@ flowchart TD
 | C24 | `subscription-userinfo`: upload=0, download — отправлено и получено по панели, total — users.quota_gb в байтах, expire — дата оплаты. Ошибка — заголовок пропускается. Clash и ссылки уходят как text/plain, sing-box и Xray — как JSON. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C25 | Сервер прямо на exit (§81) получает только NekoVPN версии `NEKO_SF_MIN_VERSION` и новее, если заданы `SF_EXIT_HOST`, `SF_EXIT_PORT`, `SF_EXIT_UNIT`, юнит по последнему отчёту агента работает и несёт этого пользователя: тот же список `unit_testers` (chat_id или слово `paid` — платящие до срока), что получает агент. Сбой чтения — профиль без этого сервера. | `bot/services/exit_direct.py` · `server_for`; `bot/services/units.py` · `carries`; `bot/services/units.py` · `running_public`; `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C26 | `<имя>-exit-sf`: VLESS + Reality юнита за фронтом «первым говорит сервер» на exit. В Cascade и Auto — сразу после близнецов `-sf`, в Calls — после hy2 (несёт UDP, а ShadowTLS нет), в VPN — «exit-sf → Cascade». Понижений и телеметрии у него нет. | `bot/services/subscription.py` · `SubscriptionService._with_exit_direct` |
-| D1 | Карточка ключа на Android: «📲 Подключить» ведёт на `/open/<token>`. Туда же ведут «📲 Открыть в NekoVPN» из `/start app` и сообщения о выпуске. | `bot/services/neko_client.py` · `connect_button_row`; `bot/services/neko_client.py` · `connect_url`; `bot/services/neko_client.py` · `open_page_url` |
+| D1 | Карточка ключа на Android: «📲 Подключить» ведёт на `/open/<token>`. Туда же, на любом устройстве, ведут «📲 Открыть в NekoVPN» из `/start app` и сообщения о выпуске. | `bot/services/neko_client.py` · `connect_button_row`; `bot/services/neko_client.py` · `connect_url`; `bot/services/neko_client.py` · `open_page_url` |
 | D2 | Страница одного нажатия для NekoVPN (§38). | `bot/core/web_server.py` · `WebAppServer.handle_open` |
 | D3 | Тот же поиск токена, что у /sub. | `bot/services/subscription.py` · `SubscriptionService.find_user_by_token` |
 | D4 | 404 «Not found». | `bot/core/web_server.py` · `WebAppServer.handle_open` |
@@ -205,7 +205,7 @@ flowchart TD
 | D6 | 410 «Subscription inactive». | `bot/core/web_server.py` · `WebAppServer.handle_open` |
 | D7 | Адрес Clash-профиля строится из публичного адреса бота (SUB_PUBLIC_URL, иначе WEBAPP_URL). | `bot/services/neko_client.py` · `profile_url`; `bot/utils/public_url.py` · `public_base_url` |
 | D8 | Адреса нет: 503 «Not configured». | `bot/core/web_server.py` · `WebAppServer.handle_open` |
-| D9 | Кнопка — Android intent на `nekovpn://install-config` с Clash-профилем `/sub/<token>?format=clash`, ниже ссылка «Скачать NekoVPN» на `/app/<token>` и поле для копирования. Сам в приложение не переходит. Заголовки: no-store, no-referrer, noindex, запрет фреймов, CSP с единственным скриптом по хешу. | `bot/services/neko_client.py` · `render_open_page`; `bot/services/neko_client.py` · `intent_link`; `bot/services/neko_client.py` · `OPEN_PAGE_SCRIPT` |
+| D9 | На компьютере (по User-Agent) кнопка — сама ссылка `nekovpn://install-config`: intent его браузеры не понимают, а сюда ведёт и «Нужна подписка» из приложения для Windows (§84). На телефоне кнопка — Android intent на `nekovpn://install-config` с Clash-профилем `/sub/<token>?format=clash`, ниже ссылка «Скачать NekoVPN» на `/app/<token>` и поле для копирования. Сам в приложение не переходит. Заголовки: no-store, no-referrer, noindex, запрет фреймов, CSP с единственным скриптом по хешу. | `bot/services/neko_client.py` · `render_open_page`; `bot/services/neko_client.py` · `intent_link`; `bot/services/neko_client.py` · `OPEN_PAGE_SCRIPT` |
 | D10 | Решает Android: приложение есть — открывается оно, нет — Chrome идёт по запасной ссылке intent на `/app/<token>`. | `bot/services/neko_client.py` · `intent_link`; `bot/services/neko_client.py` · `download_page_url` |
 | D11 | Приложение (пакет com.nekovpn.client, схема nekovpn) спрашивает «Добавить профиль?» и загружает `/sub/<token>?format=clash` (часть 1, A1). | `bot/services/neko_client.py` · `PACKAGE`; `bot/services/neko_client.py` · `SCHEME` |
 | D12 | Карточка ключа на iPhone и компьютере: «📲 Подключить» ведёт на `/app/<token>` (§72). Без токена `/app` открывают ссылки из демо-текстов. | `bot/services/neko_client.py` · `connect_url`; `bot/services/neko_client.py` · `download_page_url` |
@@ -213,12 +213,12 @@ flowchart TD
 | D14 | С токеном или без. | `bot/core/web_server.py` · `WebAppServer.handle_app` |
 | D15 | Тот же поиск токена и те же статусы, что у /sub. | `bot/services/subscription.py` · `SubscriptionService.find_user_by_token`; `bot/services/neko_client.py` · `KEY_STATUSES` |
 | D16 | 404 или 410, как у /sub. | `bot/core/web_server.py` · `WebAppServer.handle_app` |
-| D17 | Язык берётся у пользователя. На странице у каждого приложения будет «Добавить подписку» на его Clash-профиль: NekoVPN — intent с возвратом на эту же страницу, FlClash — `clash://install-config`, Clash Mi — `clashmi://install-config` с `overwrite=false`; ниже адрес профиля для копирования. Строка о демо-квотах — только для демо. | `bot/services/neko_client.py` · `profile_url`; `bot/services/neko_client.py` · `flclash_link`; `bot/services/neko_client.py` · `clash_mi_link`; `bot/services/demo_tiers.py` · `demo_traffic_gb` |
+| D17 | Язык берётся у пользователя. На странице у каждого приложения будет «Добавить подписку» на его Clash-профиль: NekoVPN — intent с возвратом на эту же страницу, на компьютере `nekovpn://install-config`, FlClash — `clash://install-config`, Clash Mi — `clashmi://install-config` с `overwrite=false`; ниже адрес профиля для копирования. Строка о демо-квотах — только для демо. | `bot/services/neko_client.py` · `profile_url`; `bot/services/neko_client.py` · `flclash_link`; `bot/services/neko_client.py` · `clash_mi_link`; `bot/services/demo_tiers.py` · `demo_traffic_gb` |
 | D18 | Без токена язык английский, если Accept-Language есть и не начинается с ru. Вместо ссылок — подсказка взять подписку в боте, плюс строка о демо-квотах. | `bot/core/web_server.py` · `WebAppServer.handle_app` |
-| D19 | Последний выпуск NekoVPN с GitHub (не черновик, тег v…-neko.N, есть APK arm64-v8a); ответ помнится 10 минут, ошибка — 1 минуту. | `bot/services/neko_client.py` · `ReleaseCache.get`; `bot/services/neko_client.py` · `pick_release` |
-| D20 | Разделы Android (NekoVPN, FlClash), iPhone (Clash Mi), компьютер (FlClash); раздел устройства из User-Agent открыт. Заголовки как у /open, но без скриптов. | `bot/services/neko_client.py` · `render_download_page`; `bot/services/neko_client.py` · `platform_of`; `bot/core/web_server.py` · `WebAppServer._PAGE_HEADERS` |
-| D21 | `GET /apk?abi=…` — постоянная ссылка на свежий APK: 302 без кэша. | `bot/core/web_server.py` · `WebAppServer.handle_apk`; `bot/services/neko_client.py` · `apk_redirect` |
-| D22 | APK нужной сборки (по умолчанию arm64-v8a) или, если GitHub не ответил, страница релизов. | `bot/services/neko_client.py` · `apk_redirect`; `bot/services/neko_client.py` · `RELEASES_URL` |
+| D19 | Последний выпуск NekoVPN с GitHub (не черновик, тег v…-neko.N, есть APK arm64-v8a) и отдельно последний установщик Windows: выпуск только для телефонов его не убирает. Ответ помнится 10 минут, ошибка — 1 минуту. | `bot/services/neko_client.py` · `ReleaseCache.get`; `bot/services/neko_client.py` · `pick_release` |
+| D20 | Разделы Android (NekoVPN, FlClash), iPhone (Clash Mi), компьютер (NekoVPN для Windows, FlClash для macOS и Linux; пока установщика ни в одном выпуске нет — только FlClash); раздел устройства из User-Agent открыт. Заголовки как у /open, но без скриптов. | `bot/services/neko_client.py` · `render_download_page`; `bot/services/neko_client.py` · `platform_of`; `bot/core/web_server.py` · `WebAppServer._PAGE_HEADERS` |
+| D21 | `GET /apk?abi=…` — постоянная ссылка на свежий APK, `GET /neko/windows` — на установщик для Windows: 302 без кэша. | `bot/core/web_server.py` · `WebAppServer.handle_apk`; `bot/services/neko_client.py` · `apk_redirect`; `bot/core/web_server.py` · `WebAppServer.handle_windows`; `bot/services/neko_client.py` · `windows_redirect` |
+| D22 | APK нужной сборки (по умолчанию arm64-v8a), установщик `…-windows-x64-setup.exe` или, если GitHub не ответил, страница релизов. | `bot/services/neko_client.py` · `apk_redirect`; `bot/services/neko_client.py` · `RELEASES_URL` |
 
 ## Как проверено
 
@@ -289,7 +289,7 @@ flowchart TD
 | D6 | `tests/integration/test_neko_client.py::TestOpenPage::test_inactive_user` |
 | D7 | `tests/integration/test_neko_client.py::TestOpenPage::test_page` |
 | D8 | — |
-| D9 | `tests/integration/test_neko_client.py::TestOpenPage::test_page`; `tests/integration/test_neko_client.py::TestOpenPage::test_csp_allows_exactly_the_page_script`; `tests/integration/test_neko_client.py::TestOpenPage::test_english_page`; `tests/integration/test_neko_client.py::TestLinks` |
+| D9 | `tests/integration/test_neko_client.py::TestOpenPage::test_page`; `tests/integration/test_neko_client.py::TestOpenPage::test_on_a_computer_the_button_is_the_plain_link`; `tests/integration/test_neko_client.py::TestOpenPage::test_csp_allows_exactly_the_page_script`; `tests/integration/test_neko_client.py::TestOpenPage::test_english_page`; `tests/integration/test_neko_client.py::TestLinks` |
 | D10 | `tests/integration/test_neko_client.py::TestLinks::test_intent_opens_the_app_with_the_profile`; `tests/integration/test_neko_download.py::TestPages::test_open_page_falls_back_to_the_download_page` |
 | D11 | — |
 | D12 | `tests/integration/test_neko_client.py::TestButton::test_elsewhere_the_app_page`; `tests/integration/test_ios_clash_mi.py::TestTheLinks::test_the_button_opens_the_app_page`; `tests/integration/test_neko_download.py::TestLinks::test_download_page_url` |
@@ -300,9 +300,9 @@ flowchart TD
 | D17 | `tests/integration/test_neko_download.py::TestPages::test_with_the_token_every_app_adds_the_subscription`; `tests/integration/test_neko_download.py::TestPages::test_a_payer_sees_no_demo_line`; `tests/integration/test_neko_download.py::TestPages::test_import_links` |
 | D18 | `tests/integration/test_neko_download.py::TestPages::test_iphone_and_computer_open_their_sections`; `tests/integration/test_neko_download.py::TestPages::test_android_opens_its_section_with_its_apps` |
 | D19 | `tests/integration/test_neko_download.py::TestReleaseCache`; `tests/integration/test_neko_download.py::TestPickRelease`; `tests/integration/test_neko_download.py::TestPages::test_no_release_points_at_github` |
-| D20 | `tests/integration/test_neko_download.py::TestPages::test_android_opens_its_section_with_its_apps`; `tests/integration/test_neko_download.py::TestPages::test_iphone_and_computer_open_their_sections`; `tests/integration/test_neko_download.py::TestLinks::test_platform`; `tests/integration/test_ios_clash_mi.py::TestNothingElseForApple::test_the_app_page_offers_clash_mi_alone_for_iphone` |
-| D21 | `tests/integration/test_neko_download.py::TestPages::test_apk_redirects_to_the_build` |
-| D22 | `tests/integration/test_neko_download.py::TestLinks::test_apk_redirect` |
+| D20 | `tests/integration/test_neko_download.py::TestPages::test_android_opens_its_section_with_its_apps`; `tests/integration/test_neko_download.py::TestPages::test_iphone_and_computer_open_their_sections`; `tests/integration/test_neko_download.py::TestPages::test_a_computer_gets_nekovpn_first`; `tests/integration/test_neko_download.py::TestPages::test_a_computer_without_a_windows_build`; `tests/integration/test_neko_download.py::TestLinks::test_platform`; `tests/integration/test_ios_clash_mi.py::TestNothingElseForApple::test_the_app_page_offers_clash_mi_alone_for_iphone` |
+| D21 | `tests/integration/test_neko_download.py::TestPages::test_apk_redirects_to_the_build`; `tests/integration/test_neko_download.py::TestPages::test_windows_redirects_to_the_installer`; `tests/integration/test_neko_download.py::TestPages::test_the_windows_link_passes_entrys_nginx` |
+| D22 | `tests/integration/test_neko_download.py::TestLinks::test_apk_redirect`; `tests/integration/test_neko_download.py::TestLinks::test_windows_redirect` |
 
 ## Пробелы в тестах
 

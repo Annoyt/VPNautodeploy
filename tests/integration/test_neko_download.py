@@ -1,10 +1,11 @@
 """The NekoVPN download page: ``GET /app``, ``GET /app/<token>`` and the
-stable APK link ``GET /apk`` (bot/services/neko_client.py, plan E35).
+stable links ``GET /apk`` and ``GET /neko/windows``
+(bot/services/neko_client.py, plan E35, AGENTS.md §84).
 
 Real sqlite for the users; GitHub's release list is faked. The page gives
-Android the newest APK and, with the /sub token, the button that adds the
-subscription after the install; iPhones get Clash Mi, computers
-FlClash instead.
+Android the newest APK, a computer the newest Windows installer, and, with
+the /sub token, the button that adds the subscription after the install;
+iPhones get Clash Mi, macOS and Linux FlClash.
 """
 
 import re
@@ -38,10 +39,15 @@ def _asset(tag, abi, size=59768832):
             'browser_download_url': f'https://github.example/{tag}/{abi}.apk'}
 
 
-def _release(tag, *, draft=False, abis=nc.ABIS):
+def _release(tag, *, draft=False, abis=nc.ABIS, windows=False):
+    version = tag.lstrip('v')
+    installer = [{'name': f'NekoVPN-{version}-windows-arm64-setup.exe', 'size': 52428800,
+                  'browser_download_url': f'https://github.example/{tag}/arm64.exe'},
+                 {'name': f'NekoVPN-{version}-windows-x64-setup.exe', 'size': 41943040,
+                  'browser_download_url': f'https://github.example/{tag}/setup.exe'}]
     return {'tag_name': tag, 'draft': draft, 'prerelease': True,
             'html_url': f'https://github.example/releases/{tag}',
-            'assets': [_asset(tag, abi) for abi in abis]
+            'assets': [_asset(tag, abi) for abi in abis] + (installer if windows else [])
             + [{'name': 'SHA256SUMS', 'browser_download_url': 'x'}]}
 
 
@@ -51,6 +57,7 @@ RELEASES = [
     _release('v0.9.2-neko.3'),
     _release('v0.9.2-neko.2'),
 ]
+WITH_WINDOWS = [_release('v0.9.5-neko.3', windows=True), *RELEASES]
 
 
 @pytest.fixture(autouse=True)
@@ -102,6 +109,28 @@ class TestPickRelease:
     def test_nothing_to_offer(self, releases):
         assert nc.pick_release(releases) is None
 
+    def test_the_windows_installer(self):
+        # The common computer's installer, not another one beside it.
+        assert nc.pick_release(WITH_WINDOWS)['windows'] == {
+            'tag': 'v0.9.5-neko.3', 'size': 41943040,
+            'url': 'https://github.example/v0.9.5-neko.3/setup.exe'}
+        assert nc.pick_release(RELEASES)['windows'] is None
+
+    def test_a_phone_only_release_keeps_the_older_installer(self):
+        release = nc.pick_release([_release('v0.9.5-neko.4'), *WITH_WINDOWS])
+        assert release['tag'] == 'v0.9.5-neko.4'
+        assert release['windows']['tag'] == 'v0.9.5-neko.3'
+
+    def test_a_windows_only_release_keeps_the_older_apk(self):
+        release = nc.pick_release([_release('v0.9.5-neko.4', abis=(), windows=True),
+                                   *WITH_WINDOWS])
+        assert release['tag'] == 'v0.9.5-neko.3'
+        assert release['windows']['tag'] == 'v0.9.5-neko.4'
+
+    def test_a_draft_is_not_offered(self):
+        releases = [_release('v0.9.5-neko.4', draft=True, windows=True), *RELEASES]
+        assert nc.pick_release(releases)['windows'] is None
+
 
 class TestReleaseCache:
 
@@ -140,6 +169,12 @@ class TestLinks:
         assert nc.apk_redirect(release, 'x86_64').endswith('/x86_64.apk')
         assert nc.apk_redirect(release, 'mips').endswith('/arm64-v8a.apk')
         assert nc.apk_redirect(None, None) == nc.RELEASES_URL
+
+    def test_windows_redirect(self):
+        assert nc.windows_redirect(nc.pick_release(WITH_WINDOWS)) == (
+            'https://github.example/v0.9.5-neko.3/setup.exe')
+        assert nc.windows_redirect(nc.pick_release(RELEASES)) == nc.RELEASES_URL
+        assert nc.windows_redirect(None) == nc.RELEASES_URL
 
     @pytest.mark.parametrize('ua, platform', [
         (ANDROID, 'android'), (IPHONE, 'ios'), ('Mozilla/5.0 (iPad; CPU OS 18)', 'ios'),
@@ -226,6 +261,59 @@ class TestPages:
         desktop = (await self._get(server, ua=WINDOWS, lang='en-US,en')).text
         assert '<details id="desktop" open>' in desktop and 'Pick an app' in desktop
 
+    def _section(self, body, key):
+        """The apps of one section: {name: its block}."""
+        block = re.search(rf'<details id="{key}"[^>]*>(.*?)</details>', body, re.S).group(1)
+        parts = re.split(r'<div class="app"><h3>', block)[1:]
+        return {re.match(r'[\w ]+', p).group(0).strip(): p.replace('&amp;', '&') for p in parts}
+
+    @pytest.mark.asyncio
+    async def test_a_computer_without_a_windows_build(self, server, db):
+        # Until a release carries the installer the section is what it was.
+        _seed(db)
+        apps = self._section((await self._get(server, _token(), ua=WINDOWS)).text, 'desktop')
+        assert list(apps) == ['FlClash']
+        assert 'рекомендуем' in apps['FlClash'] and 'Рекомендуем для компьютера' in apps['FlClash']
+
+    @pytest.fixture
+    def windows_server(self, db, monkeypatch):
+        monkeypatch.setattr(nc.ReleaseCache, 'get',
+                            classmethod(lambda cls: nc.pick_release(WITH_WINDOWS)))
+        return WebAppServer(_config(), db, xui_service=Mock())
+
+    @pytest.mark.asyncio
+    async def test_a_computer_gets_nekovpn_first(self, windows_server, db):
+        _seed(db)
+        body = (await self._get(windows_server, _token(), ua=WINDOWS)).text
+        assert '<details id="desktop" open>' in body
+        apps = self._section(body, 'desktop')
+        assert list(apps) == ['NekoVPN', 'FlClash']
+        neko, clash = apps['NekoVPN'], f'{BASE}/sub/{_token()}?format=clash'
+        assert f'href="{BASE}/neko/windows"' in neko and 'рекомендуем' in neko
+        # A browser on a computer opens the scheme itself, not an intent.
+        assert f'href="{nc.install_link(clash)}"' in neko and 'intent://' not in neko
+        assert 'Версия 0.9.5-neko.3 · 40 МБ' in neko
+        assert '«Подробнее» → «Выполнить в любом случае»' in neko
+        assert 'и FlClash тоже, выключите' in neko
+        assert 'вернитесь сюда и нажмите «Добавить подписку»' in neko
+        assert 'рекомендуем' not in apps['FlClash'] and 'macOS и Linux' in apps['FlClash']
+        assert nc.flclash_link(clash) in apps['FlClash']
+
+    @pytest.mark.asyncio
+    async def test_a_computer_without_the_token(self, windows_server):
+        neko = self._section((await self._get(windows_server, ua=WINDOWS, lang='en')).text,
+                             'desktop')['NekoVPN']
+        assert 'Download NekoVPN' in neko and '“More info” → “Run anyway”' in neko
+        assert 'Turn off any other VPN on the computer, FlClash too' in neko
+        # nothing to add: no button, and no step that names one
+        assert 'nekovpn://' not in neko and 'Add subscription' not in neko
+
+    @pytest.mark.asyncio
+    async def test_windows_redirects_to_the_installer(self, windows_server):
+        resp = await windows_server.handle_windows(Mock())
+        assert resp.status == 302 and resp.headers['Cache-Control'] == 'no-store'
+        assert resp.headers['Location'] == 'https://github.example/v0.9.5-neko.3/setup.exe'
+
     @pytest.mark.asyncio
     async def test_unknown_and_inactive_tokens(self, server, db):
         assert (await self._get(server, 'deadbeef')).status == 404
@@ -238,6 +326,11 @@ class TestPages:
         server = WebAppServer(_config(), db, xui_service=Mock())
         body = (await self._get(server)).text
         assert nc.RELEASES_URL in body and f'href="{BASE}/apk"' not in body
+        # The computer's NekoVPN too: the release page instead of our link.
+        apps = self._section(body, 'desktop')
+        assert list(apps) == ['NekoVPN', 'FlClash']
+        assert f'href="{nc.RELEASES_URL}"' in apps['NekoVPN']
+        assert '/neko/windows' not in body
 
     @pytest.mark.asyncio
     async def test_apk_redirects_to_the_build(self, server):
@@ -249,7 +342,12 @@ class TestPages:
 
     def test_routes(self, server):
         paths = {r.resource.canonical for r in server.app.router.routes()}
-        assert {'/app', '/app/{token}', '/apk'} <= paths
+        assert {'/app', '/app/{token}', '/apk', nc.WINDOWS_PATH} <= paths
+
+    def test_the_windows_link_passes_entrys_nginx(self):
+        # decoy.conf hands these to the bot (§60), the rest to the weather
+        # decoy: a stable link outside them would not work on `radar`.
+        assert re.match(r'^/(sub|lists|probe|open|app|neko|api/neko)(/|$)', nc.WINDOWS_PATH)
 
     def test_import_links(self):
         url = 'https://x/sub/t'

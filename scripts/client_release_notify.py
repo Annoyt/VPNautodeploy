@@ -80,6 +80,15 @@ def apk_url(release, abi='arm64-v8a'):
     return None
 
 
+def windows_url(release):
+    """Download link of the Windows installer (§84), or None: a release may
+    carry the phone's files only."""
+    for asset in release.get('assets') or []:
+        if (asset.get('name') or '').endswith('-windows-x64-setup.exe'):
+            return asset.get('browser_download_url')
+    return None
+
+
 def build_message(release, everyone=False):
     """(text, keyboard) of the announcement, HTML. Raises ValueError when
     the release has no «Что нового» or no arm64 APK: an announcement
@@ -93,9 +102,11 @@ def build_message(release, everyone=False):
     if not apk:
         raise ValueError(f'{tag}: no arm64-v8a APK among the release assets')
     apk32 = apk_url(release, 'armeabi-v7a')
+    windows = windows_url(release)
     version = tag[1:] if tag.startswith('v') else tag
     lines = [
-        f'🐱 <b>NekoVPN {html.escape(version)} для Android</b>',
+        f'🐱 <b>NekoVPN {html.escape(version)} для Android'
+        f'{" и Windows" if windows else ""}</b>',
         '',
         '<b>Что нового</b>',
         *(f'• {html.escape(item)}' for item in items),
@@ -109,9 +120,18 @@ def build_message(release, everyone=False):
             'многих недорогих, например Redmi A1, A2, A3): нажмите '
             '«⬇️ Для 32-битных телефонов».',
         ]
+    if windows:
+        lines += [
+            'На компьютере: «⬇️ Скачать NekoVPN (Windows)». Windows предупредит, '
+            'что издатель неизвестен: «Подробнее» → «Выполнить в любом случае». '
+            'FlClash и другой VPN перед этим выключите.',
+        ]
     if everyone:
         lines += [
             '',
+            'Ещё нет NekoVPN? Установите его и нажмите «📲 Открыть в NekoVPN»: '
+            'приложение добавит вашу подписку. Для iPhone, macOS и других '
+            'приложений — кнопка «Другие устройства».' if windows else
             'Ещё нет NekoVPN? Установите APK и нажмите «📲 Открыть в NekoVPN»: '
             'приложение добавит вашу подписку. Для компьютера и других '
             'приложений — кнопка «Другие устройства».',
@@ -119,6 +139,8 @@ def build_message(release, everyone=False):
     downloads = [[{'text': '⬇️ Скачать NekoVPN (Android)', 'url': apk}]]
     if apk32:
         downloads.append([{'text': '⬇️ Для 32-битных телефонов', 'url': apk32}])
+    if windows:
+        downloads.append([{'text': '⬇️ Скачать NekoVPN (Windows)', 'url': windows}])
     keyboard = {'inline_keyboard': [
         *downloads,
         [{'text': 'Другие версии и контрольные суммы',

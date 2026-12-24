@@ -319,16 +319,20 @@ class TestQuotaWarnings:
 class TestTexts:
 
     def test_the_demo_key_card(self, db):
-        # A computer: the other allowance leads, with where the bigger one is.
+        # macOS: FlClash's card, the other allowance leads, with where the
+        # bigger one is.
         from bot.handlers.callbacks.user import build_key_delivery_message
-        text, _kb = build_key_delivery_message(seed(db, 1, platform='windows'), config())
-        assert 'Демо: 5 ГБ в месяц.</b> С приложением NekoVPN на Android — 10 ГБ' in text
+        text, _kb = build_key_delivery_message(seed(db, 1, platform='macos'), config())
+        assert ('Демо: 5 ГБ в месяц.</b> С приложением NekoVPN на Android или '
+                'Windows — 10 ГБ') in text
         assert DOWNLOAD in text and FLCLASH_RU in text
 
-    def test_the_android_card_leads_with_the_app(self, db):
-        # Android: the card is NekoVPN's, so its allowance leads (§72).
+    @pytest.mark.parametrize('platform', ['android', 'windows'])
+    def test_the_apps_card_leads_with_the_app(self, db, platform):
+        # Android (§72) and Windows (§84): the card is NekoVPN's, so its
+        # allowance leads.
         from bot.handlers.callbacks.user import build_key_delivery_message
-        text, _kb = build_key_delivery_message(seed(db, 1, platform='android'), config())
+        text, _kb = build_key_delivery_message(seed(db, 1, platform=platform), config())
         assert 'Демо: 10 ГБ в месяц в NekoVPN</b>, в других приложениях — 5 ГБ' in text
         assert FLCLASH_RU in text
 

@@ -815,14 +815,20 @@ class TestShareAndRouting:
         for must in ('Раздать VPN соседям', 'Инструменты → Общие', '«Входящие»',
                      '«Разрешить LAN»', '<code>7890</code>', 'IP-адрес',
                      'Прокси: Вручную', 'Использовать прокси-сервер',
-                     'iPhone (только как клиент)', 'Настройка прокси → Вручную'):
+                     'iPhone (только как клиент)', 'Настройка прокси → Вручную',
+                     # NekoVPN: another port on a computer (§84), its own way on a phone
+                     'порт у него <code>17890</code>', '«Расширенный режим»', '«Шлюз для соседа»'):
             assert must in text, must
+        assert len(text) < 4096                      # one Telegram message
 
     def test_share_text_en_and_for_strangers(self, bot, db, config):
         add_user(db, lang='en')
         from bot.handlers.commands import CommandHandler
         CommandHandler(bot, db, config).handle_share({}, CID)
-        assert 'Allow LAN' in sent(bot, CID)[0]['text']
+        text = sent(bot, CID)[0]['text']
+        for must in ('Allow LAN', '<code>7890</code>', 'its port is <code>17890</code>',
+                     'Advanced mode', 'Gateway for a neighbour'):
+            assert must in text, must
         bot.send_message.reset_mock()
         CommandHandler(bot, db, config).handle_share({}, '424242')   # no user row
         assert 'Разрешить LAN' in sent(bot, '424242')[0]['text']

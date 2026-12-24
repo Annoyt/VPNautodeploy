@@ -93,6 +93,8 @@ MAIL_BODY_FETCH_BYTES = 65536   # the start of a letter is where the words are
 KIT_YAML_NAME = 'NekoVPN-emergency.yaml'
 KIT_JSON_NAME = 'NekoVPN-emergency.json'
 SHARE_PORT = 7890               # FlClash's default mixed (HTTP+SOCKS) port
+# NekoVPN on a computer lives beside FlClash (AGENTS.md §84).
+SHARE_PORT_NEKO_DESKTOP = 17890
 
 # ---- callbacks ----------------------------------------------------------------
 CALLBACK_PREFIX = 'sos:'
@@ -653,8 +655,13 @@ def kit_error_text(lang: str) -> str:
 
 def share_text(lang: str) -> str:
     """E29 — one hop over the LAN through FlClash's mixed port. Paths are
-    FlClash's own labels (Tools → General → Inbound: Port, Allow LAN)."""
+    FlClash's own labels (Tools → General → Inbound: Port, Allow LAN).
+
+    NekoVPN has the same two settings behind its advanced mode. On a computer
+    its port is another one (§84); on a phone the port asks for a password no
+    Wi-Fi proxy form has room for, and its own gateway does the sharing."""
     port = SHARE_PORT
+    neko_port = SHARE_PORT_NEKO_DESKTOP
     if lang == 'en':
         return (
             "📶 <b>Share your VPN with neighbours</b> (one hop)\n\n"
@@ -666,6 +673,11 @@ def share_text(lang: str) -> str:
             "1. FlClash: <b>Tools → General</b>, section «Inbound» → turn on "
             f"<b>Allow LAN</b>. «Port» is in the same section — <code>{port}</code> "
             "by default.\n"
+            "   NekoVPN on a computer: first <b>Settings → Advanced mode</b>, then "
+            f"<b>General</b> on the same page; its port is <code>{neko_port}</code>, use "
+            "that one below. NekoVPN on a phone: <b>Settings → Advanced mode → "
+            "Gateway for a neighbour</b>; the other phone needs NekoVPN too, and the "
+            "steps below are not needed.\n"
             "2. Find this device's IP in the network settings: Android — "
             "<b>Settings → Wi-Fi → (your network) → IP address</b>; Windows — "
             "<b>Settings → Network & internet → Wi-Fi → network properties → IPv4 "
@@ -690,6 +702,11 @@ def share_text(lang: str) -> str:
         "<b>На устройстве с рабочим VPN (FlClash: Android / Windows / macOS):</b>\n"
         "1. FlClash: <b>Инструменты → Общие</b>, раздел «Входящие» → включи "
         f"<b>«Разрешить LAN»</b>. Там же «Порт» — по умолчанию <code>{port}</code>.\n"
+        "   NekoVPN на компьютере: сначала <b>Настройки → «Расширенный режим»</b>, "
+        f"потом <b>«Общие»</b> на той же странице; порт у него <code>{neko_port}</code>, "
+        "его и указывай ниже. NekoVPN на телефоне: <b>Настройки → «Расширенный "
+        "режим» → «Шлюз для соседа»</b>; на втором телефоне тоже нужен NekoVPN, и "
+        "шаги ниже не понадобятся.\n"
         "2. Узнай IP этого устройства в настройках сети: Android — "
         "<b>Настройки → Wi-Fi → (твоя сеть) → IP-адрес</b>; Windows — "
         "<b>Параметры → Сеть и Интернет → Wi-Fi → свойства сети → IPv4-адрес</b>; "
