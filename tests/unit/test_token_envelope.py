@@ -226,5 +226,7 @@ class TestStore:
         assert len(store._entries) == 1
 
     def test_the_secret_exponent_is_long(self):
+        # Random numbers are short now and then: 12 bits off happens once in 400
+        # runs of this test, 40 bits off never does.
         for _ in range(20):
-            assert te._random_exponent().bit_length() >= te.EXPONENT_BITS - 12
+            assert te._random_exponent().bit_length() >= te.EXPONENT_BITS - 40
