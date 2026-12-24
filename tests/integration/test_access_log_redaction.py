@@ -43,8 +43,8 @@ ADMIN_API = '/api/admin/client_health'      # 200 for an admin on an empty db
 
 @pytest.fixture(autouse=True)
 def fresh_admin_rate_limit(monkeypatch):
-    """One admin limiter per process, 60 a minute per address: the suite's
-    other requests from 127.0.0.1 must not leave these a 429."""
+    """One admin limiter per process, 60 a minute per admin: the suite's
+    other requests as the same admin must not leave these a 429."""
     from bot.utils import rate_limit
     monkeypatch.setattr(rate_limit, '_admin_rate_limiter', rate_limit.RateLimiter())
 

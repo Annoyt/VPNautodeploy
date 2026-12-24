@@ -445,27 +445,27 @@ class WebAppServer:
 
         return None
 
-    def _check_admin_rate_limit(self, request: web.Request) -> bool:
-        """Check if admin request is within rate limit.
-
-        Uses IP address as rate limit key.
-        60 requests per minute per IP.
-
-        Args:
-            request: Incoming request
-
-        Returns:
-            True if within rate limit, False if exceeded
-        """
-        # Use remote IP as rate limit key
-        ip = request.remote or 'unknown'
-        return check_admin_rate_limit(ip)
-
     def _validate_admin_with_rate_limit(
         self,
         request: web.Request
     ) -> tuple[Optional[dict], Optional[web.Response]]:
-        """Validate admin auth AND rate limit in one call.
+        """Who is asking, then that admin's own rate limit: 60 requests a
+        minute.
+
+        The credentials are read first. A request without an admin's gets
+        401 and is counted nowhere; an admin's is counted under the id the
+        credentials proved, so each admin spends a budget of their own.
+
+        Until 2026-12-23 the count came first and its key was
+        ``request.remote``. Every dashboard request reaches the bot over
+        one hop (exit's Caddy, the tunnel's forward, entry's docker proxy:
+        §64), so that address was one for all of them: 60 requests a
+        minute without credentials, from anyone who knew the dashboard's
+        address, left every admin a 429, and the admins, their tabs and
+        Hermes's calls from entry spent one budget between them (§82).
+
+        The id as a string: initData carries a number and an admin token a
+        string, and both are one admin.
 
         Args:
             request: Incoming request
@@ -474,13 +474,16 @@ class WebAppServer:
             (tg_user_dict, error_response) - one will be None
             - If auth OK and rate limit OK: (user, None)
             - If auth failed: (None, 401 response)
-            - If rate limited: (None, 429 response)
+            - If this admin is over the limit: (None, 429 response)
         """
-        # Check rate limit first (cheaper)
-        if not self._check_admin_rate_limit(request):
-            ip = request.remote or 'unknown'
-            remaining = get_admin_rate_limit_remaining(ip)
-            logger.warning(f"Admin rate limit exceeded for {ip}")
+        tg_user = self._validate_admin(request)
+        if not tg_user:
+            return None, web.json_response({'error': 'Unauthorized'}, status=401)
+
+        admin_id = str(tg_user.get('id'))
+        if not check_admin_rate_limit(admin_id):
+            remaining = get_admin_rate_limit_remaining(admin_id)
+            logger.warning(f"Admin rate limit exceeded for admin {admin_id}")
             return None, web.json_response(
                 {
                     'error': 'Rate limit exceeded',
@@ -489,11 +492,6 @@ class WebAppServer:
                 },
                 status=429
             )
-
-        # Check auth
-        tg_user = self._validate_admin(request)
-        if not tg_user:
-            return None, web.json_response({'error': 'Unauthorized'}, status=401)
 
         return tg_user, None
 

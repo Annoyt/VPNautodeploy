@@ -140,17 +140,21 @@ class RateLimiter:
         return cleaned
 
 
-# Global rate limiter instance
+# The dashboard's limiter, one for the process. Its keys are admins' ids
+# (WebAppServer._validate_admin_with_rate_limit), so it holds a handful of
+# keys, and nobody but an admin can spend an admin's budget (AGENTS.md §82).
 _admin_rate_limiter = RateLimiter()
 
 
 def check_admin_rate_limit(identifier: str) -> bool:
-    """Check if admin request is allowed under rate limit.
+    """Count one request of an admin and say whether it may go ahead.
 
     Rate limits: 60 requests per minute per identifier.
 
     Args:
-        identifier: Unique identifier (IP, token, etc.)
+        identifier: The id of the admin whose credentials the request
+            carried. Never the caller's address: behind a reverse proxy
+            that is the proxy's, one address for everybody (§82).
 
     Returns:
         True if allowed, False if rate limited
@@ -166,7 +170,7 @@ def get_admin_rate_limit_remaining(identifier: str) -> int:
     """Get remaining admin requests before rate limit.
 
     Args:
-        identifier: Unique identifier (IP, token, etc.)
+        identifier: The admin's id, as in check_admin_rate_limit
 
     Returns:
         Number of requests remaining

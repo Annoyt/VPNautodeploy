@@ -70,8 +70,8 @@ def telegram():
 
 @pytest.fixture(autouse=True)
 def fresh_admin_rate_limit(monkeypatch):
-    """The admin limiter is one per process, 60 a minute per address, and
-    every request here comes from 127.0.0.1: without a fresh one the file's
+    """The admin limiter is one per process, 60 a minute per admin, and
+    every request here is the same admin's: without a fresh one the file's
     own requests add up and a late test gets 429."""
     from bot.utils import rate_limit
     monkeypatch.setattr(rate_limit, '_admin_rate_limiter', rate_limit.RateLimiter())
