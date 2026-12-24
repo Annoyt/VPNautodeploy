@@ -348,10 +348,11 @@ def clash_mi_text(url: str, lang: str, with_button: bool = True,
 def connect_steps(url: str, lang: str, platform: str, with_button: bool = True) -> str:
     """How to connect, for the user's device (AGENTS.md §72): Android —
     NekoVPN, which adds the subscription itself; iPhone — Clash Mi
-    (``clash_mi_text``); anything else is a computer — FlClash, until
-    NekoVPN has a computer build. Every device takes the one Clash profile
-    (``?format=clash``); the steps name the card's «📲 Подключить».
-    NekoVPN's own screens are not named: its simple view has no «Профили»."""
+    (``clash_mi_text``); anything else is a computer — NekoVPN for Windows
+    (§84), with FlClash named for macOS and Linux, since the device row has
+    one «💻 Компьютер». A row that still says macos or linux gets FlClash
+    alone. Every device takes the one Clash profile (``?format=clash``); the
+    steps name the card's «📲 Подключить»."""
     if platform == 'ios':
         return clash_mi_text(url, lang, with_button)
     from bot.config.constants import FLCLASH_DOWNLOAD_URL
@@ -375,6 +376,35 @@ def connect_steps(url: str, lang: str, platform: str, with_button: bool = True) 
                  f"2. Turn the VPN on.\n\n<code>{clash}</code>") if en else
                 ("1. Скопируй ссылку ниже и добавь её в NekoVPN как подписку.\n"
                  f"2. Включи VPN.\n\n<code>{clash}</code>"))
+    if platform not in ('macos', 'linux'):
+        paste = ('NekoVPN: «Paste the link»; FlClash: <b>Profiles → + → URL</b>' if en else
+                 'NekoVPN: «Вставить ссылку»; FlClash: <b>Профили → + → URL</b>')
+        if with_button:
+            return ((f"1. Tap «{button}» below and download NekoVPN for Windows on the "
+                     "page (for macOS and Linux it has FlClash).\n"
+                     "2. Install and start the app. Windows warns that the publisher is "
+                     "unknown: «More info» → «Run anyway».\n"
+                     "3. Go back to the page and press «Add subscription», then turn the "
+                     "VPN on in the app.\n\n"
+                     "By hand: copy the link and add it in the app as a subscription "
+                     f"({paste}):\n<code>{clash}</code>") if en else
+                    (f"1. Нажми «{button}» ниже и скачай на странице NekoVPN для Windows "
+                     "(для macOS и Linux там FlClash).\n"
+                     "2. Установи и запусти приложение. Windows предупредит, что издатель "
+                     "неизвестен: «Подробнее» → «Выполнить в любом случае».\n"
+                     "3. Вернись на страницу и нажми «Добавить подписку», потом включи VPN "
+                     "в приложении.\n\n"
+                     "Вручную: скопируй ссылку и добавь её в приложении как подписку "
+                     f"({paste}):\n<code>{clash}</code>"))
+        from bot.services.neko_client import RELEASES_URL
+        return ((f"1. Install NekoVPN for Windows: {RELEASES_URL}\n"
+                 f"For macOS and Linux, FlClash: {FLCLASH_DOWNLOAD_URL}\n"
+                 f"2. Copy the link below and add it in the app as a subscription ({paste}).\n"
+                 f"3. Turn the VPN on.\n\n<code>{clash}</code>") if en else
+                (f"1. Установи NekoVPN для Windows: {RELEASES_URL}\n"
+                 f"Для macOS и Linux — FlClash: {FLCLASH_DOWNLOAD_URL}\n"
+                 f"2. Скопируй ссылку ниже и добавь её в приложении как подписку ({paste}).\n"
+                 f"3. Включи VPN.\n\n<code>{clash}</code>"))
     paste = ('<b>Profiles → + → URL</b> → paste the link' if en else
              '<b>Профили → + → URL</b> → вставь ссылку')
     if with_button:
@@ -400,9 +430,9 @@ def build_key_delivery_message(user, config, db=None) -> tuple:
     """(text, keyboard) of the key card: one card for «🔑 Мой ключ», /mykey,
     /sub, the first issuance and a device switch (AGENTS.md §72).
 
-    The steps follow the device (``connect_steps``): NekoVPN on Android,
-    Clash Mi on iPhone (§69), FlClash on anything else, all on the Clash
-    profile. Buttons: «📲 Подключить» (``neko_client.connect_button_row``:
+    The steps follow the device (``connect_steps``): NekoVPN on Android and
+    Windows (§84), Clash Mi on iPhone (§69), FlClash on macOS and Linux, all
+    on the Clash profile. Buttons: «📲 Подключить» (``neko_client.connect_button_row``:
     NekoVPN's /open on Android, the app page elsewhere), «✉️ Ключ на почту
     · 📱 Другое устройство», and with ``db`` a payer's «🇷🇺 RU-зона» last.
     No «🆘 Не работает» (the owner, 2026-12-01): that report is the NekoVPN
@@ -427,7 +457,7 @@ def build_key_delivery_message(user, config, db=None) -> tuple:
     if (getattr(user, 'status', '') or '') == 'demo':
         from bot.services.demo_tiers import demo_terms
         text += "\n\n" + demo_terms(config, lang, ios=platform == 'ios',
-                                     android=platform == 'android')
+                                     neko=platform not in ('ios', 'macos', 'linux'))
 
     rows = [connect_row] if connect_row else []
     rows.append([
@@ -761,7 +791,8 @@ class SetPlatformHandler(BaseCallbackHandler):
 
     ``setplat`` asks for the device (the device row, AGENTS.md §72);
     ``setplat:<platform>`` stores it and re-renders the key card for that
-    device (iPhone → Clash Mi, Android → NekoVPN, anything else → FlClash).
+    device (iPhone → Clash Mi, Android and a computer → NekoVPN, with FlClash
+    for macOS and Linux).
     Unlike the onboarding PlatformSelectHandler this must NOT touch the
     state machine — a paid user re-picking a platform is not a demo
     transition.

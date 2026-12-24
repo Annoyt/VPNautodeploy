@@ -2,8 +2,8 @@
 
 The device row is the one place a user names their device: at /start, where
 pressing it is the demo request; after an approval that came without one; in
-«📱 Другое устройство» on the key card. A computer is 'windows': FlClash, the
-computer app, is the same on Windows, macOS and Linux.
+«📱 Другое устройство» on the key card. A computer is 'windows': its card
+leads with NekoVPN for Windows and names FlClash for macOS and Linux (§84).
 """
 
 # What the device row offers, in its order. Old buttons may still carry

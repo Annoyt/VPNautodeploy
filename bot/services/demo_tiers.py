@@ -136,28 +136,30 @@ def app_hint(config, lang: str) -> str:
     """For a demo key on the other allowance: where the bigger one is."""
     app_gb = demo_traffic_gb(config, in_app=True)
     if lang == 'en':
-        return f"With the NekoVPN app (Android): {app_gb} GB a month: {_download_url(config)}"
-    return f"С приложением NekoVPN (Android) — {app_gb} ГБ в месяц: {_download_url(config)}"
+        return (f"With the NekoVPN app (Android, Windows): {app_gb} GB a month: "
+                f"{_download_url(config)}")
+    return (f"С приложением NekoVPN (Android, Windows) — {app_gb} ГБ в месяц: "
+            f"{_download_url(config)}")
 
 
-def demo_terms(config, lang: str, ios: bool = False, android: bool = False) -> str:
-    """Both allowances and the counting rule, for the key card. On Android
-    the card is NekoVPN's (AGENTS.md §72), so the app's allowance leads;
-    elsewhere the other one, with where the bigger one is. The quota belongs
-    to the key, so an iPhone user with an Android phone gets the bigger one
-    too."""
+def demo_terms(config, lang: str, ios: bool = False, neko: bool = False) -> str:
+    """Both allowances and the counting rule, for the key card. ``neko``: the
+    card is NekoVPN's (Android, AGENTS.md §72; Windows, §84), so the app's
+    allowance leads; elsewhere the other one, with where the bigger one is.
+    The quota belongs to the key, so an iPhone user with an Android phone or
+    a Windows computer gets the bigger one too."""
     app_gb = demo_traffic_gb(config, in_app=True)
     other_gb = demo_traffic_gb(config, in_app=False)
     if lang == 'en':
         head = (f"🎁 <b>Demo: {app_gb} GB a month in NekoVPN</b>, {other_gb} GB in "
-                "other apps." if android else
+                "other apps." if neko else
                 f"🎁 <b>Demo: {other_gb} GB a month.</b> With the NekoVPN app on "
-                f"Android: {app_gb} GB: {_download_url(config)}")
+                f"Android or Windows: {app_gb} GB: {_download_url(config)}")
     else:
         head = (f"🎁 <b>Демо: {app_gb} ГБ в месяц в NekoVPN</b>, в других "
-                f"приложениях — {other_gb} ГБ." if android else
+                f"приложениях — {other_gb} ГБ." if neko else
                 f"🎁 <b>Демо: {other_gb} ГБ в месяц.</b> С приложением NekoVPN на "
-                f"Android — {app_gb} ГБ: {_download_url(config)}")
+                f"Android или Windows — {app_gb} ГБ: {_download_url(config)}")
     return f"{head}\n{vpn_only_note(lang, ios=ios)}"
 
 

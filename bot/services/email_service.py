@@ -115,8 +115,9 @@ def _key_email(sub_url: str, lang: str, platform: str = None) -> tuple[str, str]
         return subject, body
 
     # Android, computers and anything else: one key for every app we name,
-    # the Clash profile (AGENTS.md §72). On Android the app page adds it to
-    # NekoVPN by itself; it lives next to /sub, under the same token.
+    # the Clash profile (AGENTS.md §72). On Android and Windows (§84) the app
+    # page adds it to NekoVPN by itself; it lives next to /sub, under the
+    # same token.
     from bot.config.constants import FLCLASH_DOWNLOAD_URL
     from bot.services.neko_client import RELEASES_URL
     app_url = (sub_url.replace('/sub/', '/app/', 1) if '/sub/' in sub_url
@@ -132,11 +133,13 @@ def _key_email(sub_url: str, lang: str, platform: str = None) -> tuple[str, str]
             "\n"
             "=== SETUP (step by step) ===\n"
             "1. Install the free app and add the key:\n"
-            "   - Android: open this page\n"
+            "   - Android and Windows: open this page\n"
             f"     {app_url}\n"
-            "     Download NekoVPN there, then tap \"Add subscription\":\n"
-            "     the app adds the key by itself.\n"
-            "   - Windows, macOS, Linux: FlClash from its official site\n"
+            "     Download NekoVPN there, start it, then tap \"Add\n"
+            "     subscription\" on the page: the app adds the key by itself.\n"
+            "     Windows warns that the publisher is unknown: \"More info\",\n"
+            "     then \"Run anyway\".\n"
+            "   - macOS, Linux: FlClash from its official site\n"
             f"     {FLCLASH_DOWNLOAD_URL}\n"
             "     In FlClash: \"Profiles\" → \"+\" → \"URL\" → paste the key.\n"
             "   - iPhone/iPad: Clash Mi from the App Store\n"
@@ -169,11 +172,13 @@ def _key_email(sub_url: str, lang: str, platform: str = None) -> tuple[str, str]
             "\n"
             "=== НАСТРОЙКА (по шагам) ===\n"
             "1. Установите бесплатное приложение и добавьте ключ:\n"
-            "   - Android: откройте страницу\n"
+            "   - Android и Windows: откройте страницу\n"
             f"     {app_url}\n"
-            "     Скачайте там NekoVPN, затем нажмите \"Добавить подписку\" —\n"
-            "     приложение добавит ключ само.\n"
-            "   - Windows, macOS, Linux: FlClash с официального сайта\n"
+            "     Скачайте там NekoVPN, запустите его, затем нажмите на\n"
+            "     странице \"Добавить подписку\" — приложение добавит ключ\n"
+            "     само. Windows предупредит, что издатель неизвестен:\n"
+            "     \"Подробнее\", затем \"Выполнить в любом случае\".\n"
+            "   - macOS, Linux: FlClash с официального сайта\n"
             f"     {FLCLASH_DOWNLOAD_URL}\n"
             "     В FlClash: \"Профили\" → \"+\" → \"URL\" → вставьте ключ.\n"
             "   - iPhone/iPad: Clash Mi из App Store\n"

@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§82: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§84: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -196,6 +196,7 @@ fixed, the test counts its own times from the same moment, and one test puts tha
 | The bot's screens: the key card (`build_key_delivery_message`), the welcome and the device row (`bot/utils/keyboards.py`), the menu (`notify_main_menu`, `bot/services/user_status.py`), the old «🆘 Не работает» picker, the «/» menu (`Bot.USER_COMMANDS`) | `tests/integration/test_bot_flow.py`, `tests/integration/test_clash_profile.py`, `tests/integration/test_ios_clash_mi.py`; the ui-board `bot-flow` when a screen changes; §72 |
 | Where a message to the bot goes (`MessageHandler.handle` in `bot/handlers/messages.py`: any private message is a question for support since 2026-12-01), the ticket's first post (`notify_new_support_ticket`), the close (`ForumHandler.handle_close_ticket`), who can be banned (`STATE_TRANSITIONS`) | `TestSupportByMessage` in `tests/integration/test_bot_flow.py`, `tests/unit/test_forum_close_ticket.py`, `tests/unit/test_state_machine.py`; `docs/flows/08-support-tickets.md` and `01-status-lifecycle.md`; §72 |
 | `/start app` (`CommandHandler._send_app_open`), `neko_client.open_page_url` / `open_button_label` | `tests/integration/test_start_app.py`, `tests/integration/test_neko_client.py`; the app's «Нужна подписка» link is `t.me/<bot>?start=app` (§67) |
+| NekoVPN for Windows: `neko_client.pick_release` (`WINDOWS_SUFFIX`), `windows_redirect`, `WINDOWS_PATH`, `render_open_page`, `render_download_page`; the computer's steps in `connect_steps`; `windows_url` in `scripts/client_release_notify.py` | `tests/integration/test_neko_download.py`, `tests/integration/test_neko_client.py`, `tests/integration/test_clash_profile.py`, `tests/integration/test_client_release_notify.py`; the file's name comes from the client repo (`.github/workflows/neko-release.yaml`); a stable link stays under a path entry's nginx passes (§60); §84 |
 | `docs/data/preinstall_ru_apps.json` (a new yearly preinstall decree) | `bypass_apps` in `bot/neko/settings.source.json`, then `scripts/neko_settings.py sign` (`test_every_preinstall_app_stays_out_of_the_vpn` keeps every package in); §40 |
 | What an iPhone user reads: `clash_mi_text` in `bot/handlers/callbacks/user.py`, `neko_client.CLASH_MI_URL` / `clash_mi_link` / `clash_mi_button_label`, the key card's `connect_button_row` (§72), the iPhone branches of `bot/services/sos.py` and `bot/services/email_service.py` | `tests/integration/test_ios_clash_mi.py` (no other app for iPhone), `scripts/ios_clash_mi_notify.py` and `tests/integration/test_ios_clash_mi_notify.py`; §69 |
 | `bot/models/vpn_node.py` | All cluster tests using `VPNNode` |
@@ -359,3 +360,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §80. Entry's second address filtered from Russia; the tunnels to entry and the address change in the repo (2026-12-15 … 12-17) — [docs/insights/80-entry-s-second-address-filtered-the-tunnels-in-the-repo.md](docs/insights/80-entry-s-second-address-filtered-the-tunnels-in-the-repo.md)
 - §81. NekoVPN straight to exit, past entry; the bot's links on the mirror (2026-12-23) — [docs/insights/81-nekovpn-straight-to-exit-the-links-on-the-mirror.md](docs/insights/81-nekovpn-straight-to-exit-the-links-on-the-mirror.md)
 - §82. The dashboard's rate limit: each admin's own, counted after the credentials (2026-12-23) — [docs/insights/82-the-dashboard-rate-limit-is-each-admin-s-own.md](docs/insights/82-the-dashboard-rate-limit-is-each-admin-s-own.md)
+- §84. NekoVPN for Windows: what the bot does for it (2026-12-23) — [docs/insights/84-nekovpn-for-windows.md](docs/insights/84-nekovpn-for-windows.md)

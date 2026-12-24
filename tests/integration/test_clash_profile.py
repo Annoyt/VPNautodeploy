@@ -248,10 +248,30 @@ class TestClientChoice:
         assert _callbacks(kb)[-2:] == ['email_key', 'setplat']
         assert 'report_failure' not in _callbacks(kb)  # no «🆘 Не работает» in Telegram since 2026-12-01
 
-    @pytest.mark.parametrize('platform', ['windows', 'macos', 'linux', 'other', None])
-    def test_computer_card_is_flclash(self, platform):
+    @pytest.mark.parametrize('platform', ['windows', 'other', None])
+    @pytest.mark.parametrize('lang', ['ru', 'en'])
+    def test_computer_card_is_nekovpn_for_windows(self, platform, lang):
+        # §84; «💻 Компьютер» is any system, so FlClash is named for the rest.
+        text, kb = build_key_delivery_message(_card_user(platform=platform, lang=lang), _config())
+        steps = ('NekoVPN для Windows', 'для macOS и Linux там FlClash',
+                 '«Подробнее» → «Выполнить в любом случае»', '«Добавить подписку»',
+                 'NekoVPN: «Вставить ссылку»') if lang == 'ru' else (
+                 'NekoVPN for Windows', 'for macOS and Linux it has FlClash',
+                 '«More info» → «Run anyway»', '«Add subscription»',
+                 'NekoVPN: «Paste the link»')
+        for step in steps:
+            assert step in text
+        assert f'<code>{_sub_url()}?format=clash</code>' in text
+        assert 'Hiddify' not in text
+        first = kb['inline_keyboard'][0][0]
+        assert first['text'] == ('📲 Подключить' if lang == 'ru' else '📲 Connect')
+        assert '/app/' in first['url']
+
+    @pytest.mark.parametrize('platform', ['macos', 'linux'])
+    def test_an_old_mac_or_linux_row_is_flclash(self, platform):
         text, kb = build_key_delivery_message(_card_user(platform=platform), _config())
         assert 'FlClash' in text and FLCLASH_DOWNLOAD_URL in text
+        assert 'NekoVPN для Windows' not in text
         assert f'<code>{_sub_url()}?format=clash</code>' in text
         assert 'Hiddify' not in text
         first = kb['inline_keyboard'][0][0]

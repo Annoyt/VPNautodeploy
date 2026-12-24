@@ -172,14 +172,16 @@ class TestUsersGetThePublicAddress:
             'html_url': f'https://github.example/releases/{tag}',
             'assets': [{'name': f'NekoVPN-0.9.2-neko.3-android-{abi}.apk', 'size': 59768832,
                         'browser_download_url': f'https://github.example/{tag}/{abi}.apk'}
-                       for abi in neko_client.ABIS]}])
+                       for abi in neko_client.ABIS] + [
+                {'name': 'NekoVPN-0.9.2-neko.3-windows-x64-setup.exe', 'size': 41943040,
+                 'browser_download_url': f'https://github.example/{tag}/setup.exe'}]}])
         monkeypatch.setattr(neko_client.ReleaseCache, 'get', classmethod(lambda cls: release))
         srv, _db = _server(tmp_path, _config(SUB_PUBLIC_URL=PUB))
         req = Mock()
         req.match_info = {}
         req.headers = {'User-Agent': 'Mozilla/5.0 (Linux; Android 14)'}
         body = (await srv.handle_app(req)).text
-        assert f'{PUB}/apk' in body and DASH not in body
+        assert f'{PUB}/apk' in body and f'{PUB}/neko/windows' in body and DASH not in body
 
     def test_the_sub_command_shows_the_public_link(self, tmp_path):
         from bot.handlers.commands import CommandHandler

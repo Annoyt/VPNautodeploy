@@ -216,7 +216,7 @@ class TestNothingElseForApple:
     def test_the_app_page_offers_clash_mi_alone_for_iphone(self):
         page = nc.render_download_page(
             platform='ios', lang='ru', release=None, apk_url=f'{BASE}/apk',
-            demo_gb=None, profile_url=f'{plain()}?format=clash',
+            windows_url=f'{BASE}/neko/windows', demo_gb=None, profile_url=f'{plain()}?format=clash',
             self_url=f'{BASE}/app/{token()}')
         ios = page.split('<details id="ios" open>')[1].split('</details>')[0]
         assert ios.count('<div class="app">') == 1 and 'Clash Mi' in ios

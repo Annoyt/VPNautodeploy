@@ -12,11 +12,16 @@ release page. The page does not jump to the app on its own: an automatic
 navigation to an app link needs a user gesture in Chrome, and Telegram's
 own in-app browser may replace the page with an error, leaving no button.
 
-Who sees the button: every key holder on Android (the owner opened it
-to all on 2026-10-31, with the demo allowance that NekoVPN raises to
-10 GB), and on any other platform but iOS the testers,
+On Windows (NekoVPN since 0.9.5-neko.3, AGENTS.md §84) the app registers
+the same scheme when it first starts, and a browser there knows no intent
+links: ``/open`` on a computer carries the plain ``nekovpn://`` link. That
+page is also where the app's own «Нужна подписка» leads (``/start app``).
+
+Who sees the button: every key holder (AGENTS.md §72). A key card's button
+opens ``/open`` on Android and ``/app/<token>`` elsewhere, the section of
+the visitor's device: NekoVPN for Windows, FlClash for macOS and Linux.
 ``app_settings.client_testers``, the list ``scripts/client_release_notify.py``
-writes.
+writes, are the first to hear of a release.
 
 iPhone has no NekoVPN build. Its one app is Clash Mi (AGENTS.md §69): the
 same mihomo core, free on the RU App Store. Its button opens ``/app/<token>``,
@@ -44,6 +49,11 @@ KEY_STATUSES = ('demo', 'paid', 'support_topic')
 # The APK builds a release carries; the first is what nearly every phone
 # takes.
 ABIS = ('arm64-v8a', 'armeabi-v7a', 'x86_64')
+# The Windows installer of a release (client repo, neko-release.yaml).
+WINDOWS_SUFFIX = '-windows-x64-setup.exe'
+# Our stable link to it. Under /neko/, which entry's nginx already passes to
+# the bot (AGENTS.md §60); a new top-level path would land on the decoy.
+WINDOWS_PATH = '/neko/windows'
 # Clash Mi (SUPERNOVA NEBULA LLC, App Store id 6744321968): the iPhone app.
 CLASH_MI_URL = 'https://apps.apple.com/ru/app/clash-mi/id6744321968'
 FLCLASH_URL = 'https://chen08209.github.io/FlClash/#download'
@@ -85,7 +95,8 @@ def open_page_url(config, user) -> Optional[str]:
 
 
 def install_link(url: str) -> str:
-    """``nekovpn://install-config?url=…``, the link the app answers."""
+    """``nekovpn://install-config?url=…``, the link the app answers; what a
+    browser on a computer opens."""
     return f'{SCHEME}://install-config?url={quote(url, safe="")}'
 
 
@@ -120,9 +131,14 @@ _NEKO_TAG = re.compile(r'^v\d+\.\d+\.\d+-neko\.\d+$')
 
 def pick_release(releases) -> Optional[dict]:
     """The newest published NekoVPN release with an APK for the common
-    ABI: ``{'tag', 'page', 'apks': {abi: (url, size)}}``. GitHub lists
-    releases newest first; drafts and other tags are skipped, pre-releases
-    are taken (every NekoVPN build is one so far)."""
+    ABI: ``{'tag', 'page', 'apks': {abi: (url, size)}, 'windows'}``. GitHub
+    lists releases newest first; drafts and other tags are skipped,
+    pre-releases are taken (every NekoVPN build is one so far).
+
+    ``windows`` is the newest Windows installer, ``{'tag', 'url', 'size'}``,
+    or None. It carries its own tag: a release may hold only the phone's
+    files, and the computer's section must not lose NekoVPN over it."""
+    newest, windows = None, None
     for release in releases or []:
         if not isinstance(release, dict) or release.get('draft'):
             continue
@@ -131,14 +147,23 @@ def pick_release(releases) -> Optional[dict]:
             continue
         apks = {}
         for asset in release.get('assets') or []:
-            name = asset.get('name') or ''
+            name, url = asset.get('name') or '', asset.get('browser_download_url')
+            if not url:
+                continue
+            size = int(asset.get('size') or 0)
+            if windows is None and name.endswith(WINDOWS_SUFFIX):
+                windows = {'tag': tag, 'url': url, 'size': size}
             for abi in ABIS:
-                if name.endswith(f'-android-{abi}.apk') and asset.get('browser_download_url'):
-                    apks[abi] = (asset['browser_download_url'], int(asset.get('size') or 0))
-        if ABIS[0] in apks:
-            return {'tag': tag, 'page': release.get('html_url') or RELEASES_URL,
-                    'apks': apks}
-    return None
+                if name.endswith(f'-android-{abi}.apk'):
+                    apks[abi] = (url, size)
+        if newest is None and ABIS[0] in apks:
+            newest = {'tag': tag, 'page': release.get('html_url') or RELEASES_URL,
+                      'apks': apks}
+        if newest and windows:
+            break
+    if newest:
+        newest['windows'] = windows
+    return newest
 
 
 class ReleaseCache:
@@ -192,6 +217,13 @@ def apk_redirect(release: Optional[dict], abi: Optional[str]) -> str:
     return (apks.get(abi) or apks[ABIS[0]])[0]
 
 
+def windows_redirect(release: Optional[dict]) -> str:
+    """Where ``/neko/windows`` sends the browser: the newest installer, the
+    release page without one."""
+    windows = (release or {}).get('windows')
+    return windows['url'] if windows else RELEASES_URL
+
+
 def platform_of(user_agent: Optional[str]) -> str:
     """'android', 'ios' or 'desktop', from a browser's User-Agent."""
     ua = user_agent or ''
@@ -223,8 +255,8 @@ def connect_url(config, user) -> Optional[str]:
     NekoVPN adds the subscription itself and, without the app, the page
     offers the download; any other device — ``/app/<token>``, the section
     for the visitor's device with that app's own «Добавить подписку» link
-    (FlClash, Clash Mi). Telegram buttons take only http(s) links. None
-    while the bot knows no public address."""
+    (NekoVPN on Windows, FlClash, Clash Mi). Telegram buttons take only
+    http(s) links. None while the bot knows no public address."""
     if (getattr(user, 'platform', '') or '') == 'android':
         return open_page_url(config, user)
     page = download_page_url(config, user)
@@ -254,7 +286,9 @@ _TEXTS = {
         'button': 'Открыть в NekoVPN',
         'no_app': 'Нет приложения?',
         'download': 'Скачать NekoVPN для Android',
-        'manual': 'Не открывается? Скопируйте ссылку и добавьте её в NekoVPN: «Профили» → + → «URL».',
+        'download_pc': 'Скачать для компьютера',
+        'ask_pc': 'Браузер спросит, открыть ли NekoVPN, — разрешите.',
+        'manual': 'Не открывается? Скопируйте ссылку, затем в NekoVPN на главной нажмите «Вставить ссылку».',
         'copy': 'Скопировать',
         'copied': 'Скопировано',
     },
@@ -263,7 +297,9 @@ _TEXTS = {
         'button': 'Open in NekoVPN',
         'no_app': 'No app yet?',
         'download': 'Download NekoVPN for Android',
-        'manual': 'Nothing happens? Copy the link and add it in NekoVPN: Profiles → + → URL.',
+        'download_pc': 'Download for a computer',
+        'ask_pc': 'The browser asks whether to open NekoVPN: allow it.',
+        'manual': 'Nothing happens? Copy the link, then press “Paste the link” on NekoVPN’s home screen.',
         'copy': 'Copy',
         'copied': 'Copied',
     },
@@ -281,11 +317,18 @@ OPEN_PAGE_SCRIPT = (
 
 
 def render_open_page(url: str, lang: Optional[str],
-                     download: str = RELEASES_URL) -> str:
+                     download: str = RELEASES_URL,
+                     platform: str = 'android') -> str:
     """The ``/open/<token>`` page for this profile URL; without the app the
-    button and the link lead to ``download`` (our download page)."""
+    button and the link lead to ``download`` (our download page). On a
+    computer (``platform`` 'desktop') the button is the plain
+    ``nekovpn://`` link: its browsers do not read Android's intents."""
     t = _TEXTS['en' if lang == 'en' else 'ru']
     e = html.escape
+    desktop = platform == 'desktop'
+    button = install_link(url) if desktop else intent_link(url, download)
+    ask = f'\n<p class="small">{e(t["ask_pc"])}</p>' if desktop else ''
+    get_app = t['download_pc' if desktop else 'download']
     return f'''<!doctype html>
 <html lang="{'en' if lang == 'en' else 'ru'}">
 <head>
@@ -309,8 +352,8 @@ button{{padding:10px 14px;font-size:14px}}
 <main>
 <h1>🐱 NekoVPN</h1>
 <p>{e(t['lead'])}</p>
-<a class="btn" href="{e(intent_link(url, download))}">{e(t['button'])}</a>
-<p class="small">{e(t['no_app'])} <a href="{e(download)}">{e(t['download'])}</a></p>
+<a class="btn" href="{e(button)}">{e(t['button'])}</a>{ask}
+<p class="small">{e(t['no_app'])} <a href="{e(download)}">{e(get_app)}</a></p>
 <details>
 <summary>{e(t['manual'])}</summary>
 <input id="url" readonly value="{e(url)}">
@@ -358,8 +401,12 @@ _CHOOSER_TEXTS = {
         'flclash': 'Применяет наши правила полностью: звонки, YouTube через '
                    'VPN, российские сайты напрямую. С официального сайта, в '
                    'Google Play его нет.',
+        'neko_pc': 'Наше приложение для Windows 10 и 11: включается одной '
+                   'кнопкой, в демо 10 ГБ в месяц вместо 5.',
         'flclash_pc': 'Рекомендуем для компьютера: применяет наши правила '
                       'полностью.',
+        'flclash_mac': 'Для macOS и Linux: применяет наши правила полностью. '
+                       'Есть и для Windows.',
         'clash_mi': 'Для iPhone и iPad, бесплатно в App Store. Движок тот же, '
                     'что у NekoVPN: наши правила работают. NekoVPN для iPhone '
                     'пока нет.',
@@ -370,6 +417,12 @@ _CHOOSER_TEXTS = {
         'steps': 'Откройте скачанный файл. Android спросит, можно ли браузеру '
                  'устанавливать приложения, — разрешите. Установите и '
                  'вернитесь сюда.',
+        'steps_pc': 'Откройте скачанный файл. Windows предупредит, что издатель '
+                    'неизвестен: нажмите «Подробнее» → «Выполнить в любом '
+                    'случае». Установите и запустите NekoVPN. Другой VPN на '
+                    'компьютере, и FlClash тоже, выключите: прокси Windows у '
+                    'них общий.',
+        'then_add_pc': 'Потом вернитесь сюда и нажмите «Добавить подписку».',
         'other_abis': 'Не устанавливается? У телефона 32-битная система (так у Redmi A1–A3) — берите armeabi-v7a. Сборки:',
         'unavailable': 'Сборка сейчас недоступна, скачайте со страницы '
                        'релизов:',
@@ -391,7 +444,11 @@ _CHOOSER_TEXTS = {
         'flclash': 'Applies our rules in full: calls, YouTube through the VPN, '
                    'Russian sites directly. From the official site; it is not '
                    'on Google Play.',
+        'neko_pc': 'Our app for Windows 10 and 11: one button turns it on, 10 GB '
+                   'a month on demo instead of 5.',
         'flclash_pc': 'Recommended for a computer: applies our rules in full.',
+        'flclash_mac': 'For macOS and Linux: applies our rules in full. There is '
+                       'a Windows build too.',
         'clash_mi': 'For iPhone and iPad, free on the App Store. The same core '
                     'as NekoVPN, so our rules apply. NekoVPN has no iPhone build '
                     'yet.',
@@ -401,6 +458,11 @@ _CHOOSER_TEXTS = {
         'version': 'Version {version} · {size} MB',
         'steps': 'Open the downloaded file. Android asks whether the browser '
                  'may install apps: allow it. Install, then come back here.',
+        'steps_pc': 'Open the downloaded file. Windows warns that the publisher '
+                    'is unknown: press “More info” → “Run anyway”. Install and '
+                    'start NekoVPN. Turn off any other VPN on the computer, '
+                    'FlClash too: they share the Windows proxy.',
+        'then_add_pc': 'Then come back here and press “Add subscription”.',
         'other_abis': 'Does not install? The phone runs a 32-bit system (as Redmi A1–A3 do): take armeabi-v7a. Builds:',
         'unavailable': 'The build is unavailable right now; get it from the '
                        'release page:',
@@ -417,17 +479,20 @@ BOT_NAME = '@neko_vpnbot'
 
 def render_download_page(*, platform: str, lang: Optional[str],
                          release: Optional[dict], apk_url: str,
-                         demo_gb: Optional[tuple],
+                         windows_url: str, demo_gb: Optional[tuple],
                          profile_url: Optional[str] = None,
                          self_url: Optional[str] = None) -> str:
     """The app chooser: Android, iPhone and computer, the visitor's own
     platform opened: NekoVPN and FlClash on Android, Clash Mi on iPhone,
-    FlClash on a computer — Clash apps only (AGENTS.md §72). Every app has
-    its download and, with the user's subscription (``profile_url``, the
-    Clash form), an «Add subscription» link in the form that app reads. NekoVPN's intent falls back to
-    ``self_url`` (this page). ``apk_url`` is our ``/apk``, a stable link
-    that follows new releases. ``demo_gb`` (app, other) prints the demo
-    allowances; None for a payer."""
+    NekoVPN (Windows, §84) and FlClash on a computer — Clash apps only
+    (AGENTS.md §72). Every app has its download and, with the user's
+    subscription (``profile_url``, the Clash form), an «Add subscription»
+    link in the form that app reads. NekoVPN's intent on Android falls back
+    to ``self_url`` (this page). ``apk_url`` and ``windows_url`` are our
+    ``/apk`` and ``/neko/windows``, stable links that follow new releases;
+    while no release has a Windows installer the computer's section is
+    FlClash alone. ``demo_gb`` (app, other) prints the demo allowances; None
+    for a payer."""
     t = _CHOOSER_TEXTS['en' if lang == 'en' else 'ru']
     e = html.escape
 
@@ -468,10 +533,24 @@ def render_download_page(*, platform: str, lang: Optional[str],
     # iPhone: Clash Mi only (AGENTS.md §69).
     ios = [app('Clash Mi', t['clash_mi'], CLASH_MI_URL,
                clash_mi_link(profile_url) if profile_url else None, rec=True)]
-    desktop = [
-        app('FlClash', t['flclash_pc'], FLCLASH_URL,
-            flclash_link(profile_url) if profile_url else None, rec=True),
-    ]
+    # A computer: NekoVPN is for Windows, FlClash for the other systems.
+    windows = release.get('windows') if release else None
+    flclash_add = flclash_link(profile_url) if profile_url else None
+    if release and not windows:
+        desktop = [app('FlClash', t['flclash_pc'], FLCLASH_URL, flclash_add, rec=True)]
+    else:
+        if windows:
+            version = t['version'].format(version=windows['tag'].lstrip('v'),
+                                          size=round(windows['size'] / 1048576))
+            steps = t['steps_pc'] + (f" {t['then_add_pc']}" if profile_url else '')
+            neko_pc = app('NekoVPN', t['neko_pc'], windows_url,
+                          install_link(profile_url) if profile_url else None, rec=True,
+                          extra=f'<p class="small">{e(version)}</p>'
+                                f'<p class="small">{e(steps)}</p>')
+        else:
+            neko_pc = app('NekoVPN', t['neko_pc'], RELEASES_URL, rec=True,
+                          extra=f'<p class="small">{e(t["unavailable"])} GitHub</p>')
+        desktop = [neko_pc, app('FlClash', t['flclash_mac'], FLCLASH_URL, flclash_add)]
 
     def section(key, apps):
         opened = ' open' if platform == key else ''
