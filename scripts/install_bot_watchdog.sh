@@ -45,12 +45,12 @@ usage() {
     exit 2
 }
 
-mode=install enable=0 exit_url='' pin='' port=18448
+mode=install enable=0 exit_url='' pin='' port=18448 port_given=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --exit-url) [ $# -ge 2 ] || usage; exit_url="$2"; shift 2 ;;
         --pin) [ $# -ge 2 ] || usage; pin="$2"; shift 2 ;;
-        --tunnel-port) [ $# -ge 2 ] || usage; port="$2"; shift 2 ;;
+        --tunnel-port) [ $# -ge 2 ] || usage; port="$2"; port_given=1; shift 2 ;;
         --enable) enable=1; shift ;;
         --disable) mode=disable; shift ;;
         --fingerprint) mode=fingerprint; shift ;;
@@ -107,6 +107,10 @@ if [ -n "$exit_url" ] || [ -n "$pin" ]; then
     fi
     python3 -I -c 'import ssl, sys; ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).load_verify_locations(cafile=sys.argv[1])' \
         "$pin" 2>/dev/null || die "--pin does not load as a certificate"
+elif [ "$port_given" = 1 ]; then
+    # An update keeps the config as it is: a port given alone would be
+    # dropped without a word.
+    die "--tunnel-port goes with --exit-url and --pin: the three make the config"
 elif [ ! -f "$CONF_DIR/config.json" ]; then
     echo "the first install needs --exit-url and --pin" >&2
     usage

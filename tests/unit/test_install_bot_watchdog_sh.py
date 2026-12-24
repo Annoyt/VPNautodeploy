@@ -370,6 +370,15 @@ class TestUpdate:
         assert (box.etc / 'entry-hop.pem').read_bytes() == box.pin.read_bytes()
         assert box.systemctl()[-1] == ['enable', '--now', 'nekovpn-bot-watchdog.timer']
 
+    def test_a_port_alone_is_not_dropped_without_a_word(self, box):
+        box.install()
+        config = (box.etc / 'config.json').read_bytes()
+        n = len(box.calls())
+        r = box.run('--tunnel-port', '18449')
+        assert r.returncode == 1 and '--tunnel-port goes with --exit-url and --pin' in r.stderr
+        assert (box.etc / 'config.json').read_bytes() == config
+        assert [c for c in box.calls()[n:] if c[1:] != ['--version']] == []
+
     def test_a_config_the_new_script_would_refuse_stops_the_update(self, box):
         box.install()
         (box.etc / 'config.json').write_text(json.dumps({'paths': [], 'old_key': 1}))
