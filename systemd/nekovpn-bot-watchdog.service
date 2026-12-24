@@ -1,0 +1,53 @@
+# The bot's watchdog, on DE (IMPROVEMENT_PLAN G8 step 1; AGENTS.md §83;
+# docs/runbooks/bot_watchdog.md). Everything else that watches the service
+# runs on entry and speaks through the bot; this asks the bot's /health from
+# outside, by every path it has, and pages the owner through a separate bot
+# when the bot goes silent. scripts/install_bot_watchdog.sh installs it: a
+# root-owned copy of the script in /usr/local/lib/nekovpn-bot-watchdog. Re-run
+# the installer after the script changes.
+[Unit]
+Description=NekoVPN bot watchdog: the bot's /health by every path, a page through a separate bot (oneshot, timer-driven)
+Documentation=https://github.com/Annoyt/VPNautodeploy/blob/main/docs/runbooks/bot_watchdog.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/nekovpn-bot-watchdog/bot_watchdog.py run --config /etc/nekovpn-bot-watchdog/config.json
+# The script's own limits add up to less: every path within 20 s, two
+# settings requests of 5 s, the hello and the verdict at 8 s each.
+TimeoutStartSec=55
+# Both are root-only on disk and handed to this run alone: the key the bot
+# knows by its sha256, and root's manual settings (usually "{}"). The token
+# the bot hands out lives in the state directory, written by the script.
+LoadCredential=key:/etc/nekovpn-bot-watchdog/key
+LoadCredential=manual-settings:/etc/nekovpn-bot-watchdog/manual-settings.json
+StateDirectory=nekovpn-bot-watchdog
+StateDirectoryMode=0700
+
+# It needs no privilege: outbound TCP, the pin (0644) and its own state.
+# DE hosts other people's services; this unit can touch none of them.
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UMask=0077
+MemoryMax=64M
+TasksMax=32
+CPUQuota=30%

@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the NekoVPN bot watchdog every minute (AGENTS.md §83)
+
+[Timer]
+# Two minutes after boot: the tunnel to entry comes up first.
+OnBootSec=2min
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

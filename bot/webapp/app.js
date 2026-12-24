@@ -53,6 +53,7 @@
         setupPullToRefresh();
         setupPlansHandlers();
         setupBotTokenHandlers();
+        setupWatchdogHandlers();
         setupRemindersHandlers();
         setupDpiHeatmapHandlers();
         setupProtoStatsHandlers();
@@ -976,6 +977,7 @@
         fetchPlans().catch(e => console.error('plans fetch:', e));
         fetchReminders().catch(e => console.error('reminders fetch:', e));
         fetchBotToken().catch(e => console.error('bot token fetch:', e));
+        fetchWatchdog().catch(e => console.error('watchdog fetch:', e));
     }
 
     // ==================== Cascade order editor ====================
@@ -1622,6 +1624,172 @@
         if (apply) apply.addEventListener('click', applyBotToken);
         const reload = document.getElementById('bottoken-reload');
         if (reload) reload.addEventListener('click', fetchBotToken);
+    }
+
+    // ==================== The bot's watchdog ====================
+    // Settings → «Сторож бота» (bot/services/watchdog_link.py). The token of
+    // the watchdog's own bot is sealed like the main bot's (sealBotToken),
+    // checked by the bot and held in its memory until the watchdog on DE
+    // fetches it; the page then waits for that.
+    const WATCHDOG_FINGERPRINT_RE = /^[0-9a-f]{64}$/;
+    const WATCHDOG_WAIT_MS = 240000;
+    const WATCHDOG_SEEN_FRESH_S = 180;
+    let watchdogStatus = null;
+
+    function utcStamp(iso) {
+        return String(iso || '').replace('T', ' ').replace(/:\d\dZ$/, ' UTC');
+    }
+
+    function agoText(seconds) {
+        if (seconds < 90) return `${seconds} с`;
+        if (seconds < 5400) return `${Math.round(seconds / 60)} мин`;
+        return `${Math.round(seconds / 3600)} ч`;
+    }
+
+    async function fetchWatchdog() {
+        const box = document.getElementById('watchdog-status');
+        if (!box) return null;
+        let d;
+        try {
+            d = await apiFetch('/api/admin/watchdog');
+        } catch (e) {
+            box.innerHTML = `<div class="placeholder-text">⚠️ ${esc(e.message)}</div>`;
+            return null;
+        }
+        renderWatchdog(d);
+        return d;
+    }
+
+    function renderWatchdog(d) {
+        const box = document.getElementById('watchdog-status');
+        if (!box) return;
+        watchdogStatus = d;
+        const lines = [];
+        if (!d.configured) {
+            lines.push('<div class="bottoken-line warn">Сторож не подключён: если этот бот замолчит, сообщить об этом некому.</div>');
+        } else {
+            const who = d.username ? `@${esc(d.username)} (id ${esc(d.bot_id)})` : `id ${esc(d.bot_id ?? '—')}`;
+            const where = d.thread_id ? `топик ${esc(d.thread_id)}` : 'без топика';
+            lines.push(`<div class="bottoken-line">Бот-сторож: ${who}; пишет в группу ${esc(d.chat_id)}, ${where}</div>`);
+            if (d.token_state === 'picked') {
+                lines.push(`<div class="bottoken-line ok">✅ Сторож забрал токен ${esc(utcStamp(d.picked_at))}; у бота его больше нет</div>`);
+            } else if (d.token_state === 'waiting') {
+                lines.push(`<div class="bottoken-line warn">⏳ Токен ждёт сторожа: ещё ${esc(agoText(d.waits_s || 0))}, потом бот его забудет</div>`);
+            } else {
+                lines.push('<div class="bottoken-line err">⚠️ Сторож не забрал токен (не пришёл за 15 минут или бот перезапускался) — вставь токен ещё раз</div>');
+            }
+            lines.push(`<div class="bottoken-line">Ключ сторожа: отпечаток ${esc(d.fingerprint || '—')}…; задан ${esc(utcStamp(d.set_at))} (админ ${esc(d.set_by || '?')})</div>`);
+        }
+        if (d.seen_age_s == null) {
+            lines.push(`<div class="bottoken-line${d.configured ? ' warn' : ''}">Сторож ещё не приходил за настройками (с запуска бота)</div>`);
+        } else if (d.seen_age_s <= WATCHDOG_SEEN_FRESH_S) {
+            lines.push(`<div class="bottoken-line ok">✅ Сторож на связи: приходил ${esc(agoText(d.seen_age_s))} назад</div>`);
+        } else {
+            lines.push(`<div class="bottoken-line err">⚠️ Сторож не выходил на связь ${esc(agoText(d.seen_age_s))}: он приходит раз в минуту</div>`);
+        }
+        box.innerHTML = lines.join('');
+
+        const thread = document.getElementById('watchdog-thread');
+        if (thread && !thread.value) {
+            const known = d.thread_id ?? d.default_thread_id;
+            if (known != null) thread.value = String(known);
+        }
+        const fp = document.getElementById('watchdog-fingerprint');
+        if (fp) {
+            fp.placeholder = d.fingerprint
+                ? `отпечаток ключа сторожа (задан: ${d.fingerprint}…, пусто — оставить)`
+                : 'отпечаток ключа сторожа (64 знака)';
+        }
+    }
+
+    function setWatchdogResult(text, kind) {
+        const el = document.getElementById('watchdog-result');
+        if (!el) return;
+        el.textContent = text;
+        el.className = 'plans-status' + (kind ? ' ' + kind : '');
+    }
+
+    function applyWatchdog() {
+        const token = (document.getElementById('watchdog-token').value || '').trim();
+        const thread = (document.getElementById('watchdog-thread').value || '').trim();
+        const fp = (document.getElementById('watchdog-fingerprint').value || '').trim().toLowerCase();
+        const m = BOT_TOKEN_RE.exec(token);
+        if (!m) {
+            setWatchdogResult('⚠️ Это не токен бота: он выглядит как 123456789:AAE…', 'err');
+            return;
+        }
+        const main = watchdogStatus && watchdogStatus.main_bot_id;
+        if (main != null && String(main) === m[1]) {
+            setWatchdogResult('⚠️ Это токен основного бота. Сторожу нужен отдельный бот из @BotFather.', 'err');
+            return;
+        }
+        if (thread && !/^[0-9]{1,15}$/.test(thread)) {
+            setWatchdogResult('⚠️ Топик — это его номер (число) или пусто', 'err');
+            return;
+        }
+        if (fp ? !WATCHDOG_FINGERPRINT_RE.test(fp) : !(watchdogStatus && watchdogStatus.fingerprint)) {
+            setWatchdogResult('⚠️ Нужен отпечаток ключа сторожа: 64 знака 0–9 и a–f из вывода установщика на DE', 'err');
+            return;
+        }
+        showModal('Подключить сторожа?',
+            '<p>Бот проверит токен в Telegram и напишет им пробное сообщение в топик.</p>'
+            + '<p>Токен основного бота не меняется. Сторож заберёт свой токен сам; здесь он не хранится.</p>',
+            () => submitWatchdog(token, thread, fp));
+    }
+
+    async function submitWatchdog(token, thread, fp) {
+        const input = document.getElementById('watchdog-token');
+        const btn = document.getElementById('watchdog-apply');
+        btn.disabled = true;
+        try {
+            setWatchdogResult('шифрую…');
+            const challenge = await apiPost('/api/admin/watchdog/challenge', {});
+            const envelope = await sealBotToken(challenge, token);
+            setWatchdogResult('проверяю токен в Telegram и пишу пробное сообщение…');
+            const res = await fetch(`${API_BASE}/api/admin/watchdog/apply`, withAuth({
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(Object.assign({}, envelope, {
+                    thread_id: thread ? Number(thread) : null,
+                    fingerprint: fp || null,
+                })),
+            }));
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                setWatchdogResult('⚠️ ' + (data.message || data.error || `HTTP ${res.status}`), 'err');
+                return;
+            }
+            input.value = '';
+            document.getElementById('watchdog-fingerprint').value = '';
+            setWatchdogResult('✅ Токен принят, пробное сообщение в топике. Жду сторожа…', 'ok');
+            await waitForWatchdog(data.version);
+        } catch (e) {
+            setWatchdogResult('⚠️ ' + e.message, 'err');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    async function waitForWatchdog(version) {
+        const deadline = Date.now() + WATCHDOG_WAIT_MS;
+        while (Date.now() < deadline) {
+            const d = await fetchWatchdog();
+            if (d && d.version === version && d.token_state === 'picked') {
+                setWatchdogResult('✅ Сторож забрал токен и подключён', 'ok');
+                return;
+            }
+            if (d && d.version === version && d.token_state === 'lost') break;
+            await new Promise(r => setTimeout(r, 3000));
+        }
+        setWatchdogResult('⚠️ Сторож пока не забрал токен. Он приходит раз в минуту по туннелю DE: '
+            + 'проверь строку «на связи» выше и отпечаток ключа. Токен ждёт 15 минут.', 'err');
+    }
+
+    function setupWatchdogHandlers() {
+        const apply = document.getElementById('watchdog-apply');
+        if (apply) apply.addEventListener('click', applyWatchdog);
+        const reload = document.getElementById('watchdog-reload');
+        if (reload) reload.addEventListener('click', fetchWatchdog);
     }
 
     // ==================== Reminders (settings + manual send) ====================

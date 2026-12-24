@@ -21,11 +21,15 @@ from bot.config import Settings
 from bot.config.constants import UserState
 from bot.core.database import Database
 from bot.core.state_machine import StateMachine
+from bot.core.telegram_client import ok_age_s as telegram_ok_age_s
 from bot.services.user_lifecycle import revoke_user_key
 from bot.services.xui_service import XUIService
 from bot.services.system_stats import SystemStatsService
 from bot.services.subscription import SubscriptionService
 from bot.services.bot_token import BotTokenChanger
+from bot.services.watchdog_link import AUTH_SCHEME as WATCHDOG_AUTH_SCHEME
+from bot.services.watchdog_link import PROXY_HEADERS as WATCHDOG_PROXY_HEADERS
+from bot.services.watchdog_link import WatchdogLink
 from bot.utils.access_log import RedactingAccessLogger
 from bot.utils.admin_token import verify_admin_token
 from bot.utils.rate_limit import check_admin_rate_limit, get_admin_rate_limit_remaining
@@ -150,6 +154,9 @@ class WebAppServer:
         self.subscription = SubscriptionService(config)
         # Settings → «Токен бота»: status, the one-time shares, the change.
         self.bot_token = BotTokenChanger(config, db)
+        # Settings → «Сторож бота»: the watchdog bot's token on its way to
+        # DE, and what the watchdog is handed when it asks (§83).
+        self.watchdog_link = WatchdogLink(config, db)
         # Connected admin WebSocket clients. handle_user_action /
         # broadcast / other writes publish a dict here so every
         # client repaints instantly instead of waiting for the next
@@ -218,6 +225,10 @@ class WebAppServer:
         # unit carries and reports back. The exit's token.
         self.app.router.add_get('/api/units/users', self.handle_units_users)
         self.app.router.add_post('/api/units/report', self.handle_units_report)
+        # The bot's watchdog on DE asks for its settings (the watchdog bot's
+        # token, the chat, the topic). Its own key in the Authorization
+        # header; never through a proxy (bot/services/watchdog_link.py).
+        self.app.router.add_get('/api/watchdog/settings', self.handle_watchdog_settings)
         # Sing-box subscription endpoint. Public — the path token is
         # the auth (HMAC of the user's UUID with the pinned subscription
         # secret as key, SubscriptionService.derive_token).
@@ -308,6 +319,14 @@ class WebAppServer:
         )
         self.app.router.add_post(
             '/api/admin/bot_token/apply', self.handle_admin_bot_token_apply,
+        )
+        # Settings → «Сторож бота»
+        self.app.router.add_get('/api/admin/watchdog', self.handle_admin_watchdog_get)
+        self.app.router.add_post(
+            '/api/admin/watchdog/challenge', self.handle_admin_watchdog_challenge,
+        )
+        self.app.router.add_post(
+            '/api/admin/watchdog/apply', self.handle_admin_watchdog_apply,
         )
         # Failure-report / ASN-heatmap endpoints — back the new Signals
         # dashboard tab where the operator triages user complaints and
@@ -548,12 +567,19 @@ class WebAppServer:
         try:
             await asyncio.to_thread(self.db.get_stats)
 
-            return web.json_response({
+            body = {
                 'status': 'healthy',
                 'service': 'vpn-bot',
                 'database': 'connected',
                 'version': _deployed_version(),
-            }, status=200)
+            }
+            # How long ago Telegram last answered this bot: the watchdog on
+            # DE pages «alive but mute» by it (§83). Absent in a process
+            # that never called Telegram.
+            age = telegram_ok_age_s()
+            if age is not None:
+                body['telegram'] = {'ok_age_s': int(age)}
+            return web.json_response(body, status=200)
         except Exception as e:
             logger.error(f"Health check failed: {e}")
             return web.json_response({
@@ -3845,6 +3871,69 @@ class WebAppServer:
             return web.json_response({'ok': False, 'error': 'invalid json'}, status=400)
         status, payload = await asyncio.to_thread(
             self.bot_token.apply, str(tg_user.get('id')), body)
+        return web.json_response(payload, status=status, headers=self._NO_STORE)
+
+    # ---- Settings → «Сторож бота» (bot/services/watchdog_link.py) ----
+
+    async def handle_admin_watchdog_get(self, request: web.Request) -> web.Response:
+        """GET /api/admin/watchdog — which bot watches, where it writes,
+        whether the watchdog took the token, when it last asked. Never the
+        token, never the key."""
+        tg_user = self._validate_admin(request)
+        if not tg_user:
+            return web.json_response({'error': 'Unauthorized'}, status=401)
+        data = await asyncio.to_thread(self.watchdog_link.status)
+        return web.json_response(data, headers=self._NO_STORE)
+
+    async def handle_admin_watchdog_challenge(self, request: web.Request) -> web.Response:
+        """POST /api/admin/watchdog/challenge — a one-time share to seal the
+        watchdog bot's token against (bot/utils/token_envelope.py)."""
+        tg_user, error = self._validate_admin_with_rate_limit(request)
+        if error is not None:
+            return error
+        return web.json_response(self.watchdog_link.challenge(), headers=self._NO_STORE)
+
+    async def handle_admin_watchdog_apply(self, request: web.Request) -> web.Response:
+        """POST /api/admin/watchdog/apply ``{id, A, ct, tag, thread_id,
+        fingerprint}`` — the sealed token of the watchdog bot. Checks it,
+        posts a test line with it and holds it for the watchdog."""
+        tg_user, error = self._validate_admin_with_rate_limit(request)
+        if error is not None:
+            return error
+        if (request.content_length or 0) > self.BOT_TOKEN_MAX_BODY:
+            return web.json_response({'ok': False, 'error': 'too_large'}, status=413)
+        raw = await request.read()
+        if len(raw) > self.BOT_TOKEN_MAX_BODY:
+            return web.json_response({'ok': False, 'error': 'too_large'}, status=413)
+        try:
+            body = json.loads(raw.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            return web.json_response({'ok': False, 'error': 'invalid json'}, status=400)
+        status, payload = await asyncio.to_thread(
+            self.watchdog_link.apply, str(tg_user.get('id')), body)
+        return web.json_response(payload, status=status, headers=self._NO_STORE)
+
+    async def handle_watchdog_settings(self, request: web.Request) -> web.Response:
+        """GET /api/watchdog/settings?have=<version> — the watchdog on DE
+        asks for its settings with ``Authorization: NekoWatchdog <key>``.
+
+        404 with aiohttp's own words until a fingerprint was given in the
+        dashboard: as if the route were not there. A request that came
+        through a proxy is refused whatever it carries: the watchdog asks
+        through DE's tunnel, and through exit's Caddy or Cloudflare the
+        token in the answer would be read on the way."""
+        scheme, _, key = request.headers.get('Authorization', '').strip().partition(' ')
+        if scheme.lower() != WATCHDOG_AUTH_SCHEME:
+            key = ''
+        try:
+            have = int(request.query.get('have', '0'))
+        except ValueError:
+            have = 0
+        proxied = any(name in request.headers for name in WATCHDOG_PROXY_HEADERS)
+        status, payload = await asyncio.to_thread(
+            self.watchdog_link.handout, key.strip(), have, proxied=proxied)
+        if status == 404:
+            return web.Response(status=404, text='404: Not Found')
         return web.json_response(payload, status=status, headers=self._NO_STORE)
 
     async def handle_admin_plans_get(self, request: web.Request) -> web.Response:

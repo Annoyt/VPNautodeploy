@@ -30,6 +30,25 @@ TG_API_OUTAGE: Dict[str, Any] = {
 }
 
 
+# When the Bot API last answered this process, for /health: the bot's
+# watchdog on DE reads it and pages «the bot is alive but mute» (AGENTS.md
+# §83). ``first_try`` is the first request any client here made, ``last_ok``
+# the last 2xx answer. A process that never talks to Telegram (a stand, the
+# e2e stack) has neither and says nothing.
+TG_API_SEEN: Dict[str, Any] = {'first_try': None, 'last_ok': None}
+
+
+def ok_age_s(now: Optional[float] = None) -> Optional[float]:
+    """Seconds since the Bot API last gave this process a 2xx answer; since
+    its first request while none has come; None before any request. The
+    long poll returns every TIMEOUT_API_LONG_POLL seconds with or without
+    updates, so on a bot that hears Telegram this stays under a minute."""
+    ref = TG_API_SEEN['last_ok'] or TG_API_SEEN['first_try']
+    if ref is None:
+        return None
+    return max(0.0, (time.time() if now is None else now) - ref)
+
+
 class TelegramClient:
     """Low-level Telegram Bot API client with retry logic."""
     
@@ -108,6 +127,7 @@ class TelegramClient:
     # ----- outage tracking -----
     
     def _note_success(self, proxy_entry: Optional[str]) -> None:
+        TG_API_SEEN['last_ok'] = time.time()
         if self._conn_fail_streak == 0 and not TG_API_OUTAGE['since']:
             return
         self._conn_fail_streak = 0
@@ -174,6 +194,8 @@ class TelegramClient:
             requests.RequestException: If all retries failed
         """
         url = self.API_URL.format(token=self.token, method=method)
+        if TG_API_SEEN['first_try'] is None:
+            TG_API_SEEN['first_try'] = time.time()
         
         # Use appropriate timeout: explicit > method-specific > default
         if _read_timeout is None:

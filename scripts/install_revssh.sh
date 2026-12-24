@@ -12,6 +12,9 @@
 # trusted on first use. The units are restarted and must stay up:
 #   exit: nekovpn-revssh (users' traffic) and nekovpn-revssh-ctl (control);
 #   DE:   nekovpn-revssh-de.
+# A unit's -L forward needs its local port: when something else on the host
+# holds it, nothing is installed (ExitOnForwardFailure would keep the tunnel
+# down, and with it everything it carries).
 # A restart drops the tunnel's connections for a few seconds; users reconnect.
 #
 # The tunnels dial through a root-owned COPY of scripts/sf_proxycommand.py
@@ -22,6 +25,7 @@ LIB_DIR="${REVSSH_LIB_DIR:-/usr/local/lib/nekovpn-revssh}"
 CONF_DIR="${REVSSH_CONF_DIR:-/etc/nekovpn-revssh}"
 UNIT_DIR="${REVSSH_UNIT_DIR:-/etc/systemd/system}"
 SYSTEMCTL="${SYSTEMCTL:-systemctl}"
+SS="${SS:-ss}"
 WAIT_S="${REVSSH_WAIT_S:-2}"     # tests: 0
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ALIAS=entry-node
@@ -80,6 +84,20 @@ done
 # A copy that does not even compile would take the tunnel down for good.
 python3 -I -c 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")' \
     "$SRC/scripts/sf_proxycommand.py" || die "scripts/sf_proxycommand.py does not compile"
+# A -L the unit installed here already carries is the tunnel's own listener.
+# A new one must find its port free: ssh would exit on the failed forward,
+# come back every few seconds and never carry anything.
+for u in "${units[@]}"; do
+    while read -r lport; do
+        [ -n "$lport" ] || continue
+        if grep -qs -- "-L 127.0.0.1:$lport:" "$UNIT_DIR/$u"; then
+            continue
+        fi
+        if command -v "$SS" >/dev/null 2>&1 && "$SS" -Hltn "sport = :$lport" 2>/dev/null | grep -q .; then
+            die "port $lport on this host is taken, and $u needs it for its -L forward"
+        fi
+    done < <(grep -oE -- '-L 127\.0\.0\.1:[0-9]+:' "$SRC/systemd/$u" | grep -oE '[0-9]+:$' | tr -d ':')
+done
 
 install -d -m 0755 -o root -g root "$LIB_DIR" "$CONF_DIR"
 install -m 0644 -o root -g root "$SRC/scripts/sf_proxycommand.py" "$LIB_DIR/sf.py.new"

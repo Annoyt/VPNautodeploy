@@ -1,5 +1,5 @@
 [Unit]
-Description=NekoVPN reverse SSH tunnel DE -> entry: the bot's Telegram proxy (8888), the DE panel (2026), DE Reality (443) and the stls backup (18444) for entry, which cannot reach DE's address (AGENTS.md §70, §71)
+Description=NekoVPN reverse SSH tunnel DE -> entry: the bot's Telegram proxy (8888), the DE panel (2026), DE Reality (443) and the stls backup (18444) for entry, which cannot reach DE's address; the bot's HTTPS listener for the watchdog here (AGENTS.md §70, §71, §83)
 Documentation=file:///opt/vpn-bot/docs/runbooks/entry_new_address.md
 After=network-online.target
 Wants=network-online.target
@@ -7,8 +7,13 @@ Wants=network-online.target
 [Service]
 # Entry's address, the account nekovpn-de, the key and the pinned host key are
 # in /etc/nekovpn-revssh/ssh_config (scripts/install_revssh.sh --role de). On
-# entry that account may listen on exactly these four 172.17.0.1 ports (§70).
-ExecStart=/usr/bin/ssh -F /etc/nekovpn-revssh/ssh_config -N -R 172.17.0.1:19988:127.0.0.1:8888 -R 172.17.0.1:19526:127.0.0.1:2026 -R 172.17.0.1:19541:127.0.0.1:443 -R 172.17.0.1:19544:127.0.0.1:18444 entry-node
+# entry that account may listen on exactly these four 172.17.0.1 ports (§70)
+# and open exactly 127.0.0.1:8448, the bot's HTTPS listener (PermitOpen, §83).
+# The -L is the bot watchdog's own path to the bot (scripts/bot_watchdog.py):
+# 127.0.0.1:18448 here, the hop's pinned certificate inside (§53). The
+# installer refuses to take that port from anything else on this host:
+# with ExitOnForwardFailure a taken port would keep the whole tunnel down.
+ExecStart=/usr/bin/ssh -F /etc/nekovpn-revssh/ssh_config -N -R 172.17.0.1:19988:127.0.0.1:8888 -R 172.17.0.1:19526:127.0.0.1:2026 -R 172.17.0.1:19541:127.0.0.1:443 -R 172.17.0.1:19544:127.0.0.1:18444 -L 127.0.0.1:18448:127.0.0.1:8448 entry-node
 Restart=always
 RestartSec=5
 MemoryMax=64M

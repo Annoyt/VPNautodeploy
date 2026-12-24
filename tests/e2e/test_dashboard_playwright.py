@@ -891,6 +891,170 @@ class TestBotTokenSettings:
         page.close()
 
 
+# ---------------------------------------------------------------------------
+# Settings → «Сторож бота»: the page seals the token of the watchdog's own
+# bot, the bot checks it and holds it until the watchdog on DE fetches it
+# (bot/services/watchdog_link.py ↔ app.js submitWatchdog; AGENTS.md §83).
+# ---------------------------------------------------------------------------
+
+WD_TOKEN = '7098765432:AAE' + 'w' * 32
+WD_KEY = 'ab' * 32
+WD_CHAT, WD_TOPIC = -1001234567890, 77
+
+
+class WatchdogStack:
+    """Its own server: a well-formed main token, a forum group with a
+    topic, faked getMe and test message; and the watchdog's own question,
+    asked over HTTP with its key."""
+
+    def __init__(self, tmp_path):
+        import hashlib
+        from unittest.mock import Mock
+
+        from bot.core.database import Database
+        from bot.core.web_server import WebAppServer
+        from bot.services import watchdog_link as wl
+        from bot.services.bot_token import TokenCheck
+        from .conftest import E2E_ADMIN_ID, serve_in_thread
+
+        self.TokenCheck = TokenCheck
+        self.admin = E2E_ADMIN_ID
+        self.fingerprint = hashlib.sha256(WD_KEY.encode()).hexdigest()
+        self.db = Database(str(tmp_path / 'bot.db'))
+        config = Mock()
+        config.BOT_TOKEN = TB_OLD
+        config.FORUM_GROUP_ID = str(WD_CHAT)
+        config.TOPIC_AI = WD_TOPIC
+        config.PAID_TRAFFIC_GB = 100
+        config.is_admin = lambda uid: str(uid) == E2E_ADMIN_ID
+        self.checked, self.posted = [], []
+        self.post_answer = TokenCheck('ok')
+        self.server = WebAppServer(config, self.db, xui_service=Mock())
+        self.server.notification_service = Mock()
+        self.link = wl.WatchdogLink(config, self.db, check=self._check, post=self._post)
+        self.server.watchdog_link = self.link
+        self.base = serve_in_thread(self.server, name='e2e-watchdog')
+
+    def _check(self, token, **kw):
+        self.checked.append(token)
+        return self.TokenCheck('ok', {'id': int(token.split(':')[0]),
+                                      'username': 'nekowatch_bot'})
+
+    def _post(self, token, chat_id, thread_id, *args, **kw):
+        self.posted.append((token, chat_id, thread_id))
+        return self.post_answer
+
+    def url(self):
+        from bot.utils.admin_token import make_admin_token
+        return f'{self.base}/?admin_token={make_admin_token(TB_OLD, self.admin)}'
+
+    def watchdog_asks(self, have):
+        """scripts/bot_watchdog.py's question, as it asks it."""
+        import urllib.request
+        req = urllib.request.Request(
+            f'{self.base}/api/watchdog/settings?have={have}',
+            headers={'Authorization': f'NekoWatchdog {WD_KEY}'})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read())
+
+
+@pytest.fixture
+def watchdog_stack(tmp_path):
+    return WatchdogStack(tmp_path)
+
+
+def _open_watchdog_section(page_factory, stack):
+    page = page_factory(users_tab=False, url=stack.url())
+    page.click('[data-tab="settings"]')
+    page.wait_for_selector('#watchdog-status .bottoken-line')
+    return page
+
+
+def _watchdog_result(page, *words):
+    """The result line once it says one of ``words`` or an error (⚠): the
+    steps on the way («шифрую…», «проверяю…») are not an answer, and a
+    failure quotes what the page said."""
+    page.wait_for_function(
+        """words => {
+            const t = document.getElementById('watchdog-result').textContent;
+            return t.startsWith('⚠') || words.some(w => t.includes(w));
+        }""", arg=list(words), timeout=20000)
+    return page.locator('#watchdog-result').text_content()
+
+
+class TestWatchdogSettings:
+
+    def test_the_browser_seals_and_the_watchdog_fetches(self, page_factory, watchdog_stack):
+        stack = watchdog_stack
+        page = _open_watchdog_section(page_factory, stack)
+        status = page.inner_text('#watchdog-status')
+        assert 'Сторож не подключён' in status and 'ещё не приходил' in status
+        # the topic the bot's alerts go to is offered
+        assert page.input_value('#watchdog-thread') == str(WD_TOPIC)
+        page.fill('#watchdog-token', WD_TOKEN)
+        page.fill('#watchdog-fingerprint', stack.fingerprint.upper())
+        page.click('#watchdog-apply')
+        page.click('#modal-confirm')
+        assert 'Жду сторожа' in _watchdog_result(page, 'Жду сторожа', 'подключён')
+        # the bot opened what Chromium sealed, asked Telegram and posted the test line
+        assert stack.checked == [WD_TOKEN]
+        assert stack.posted == [(WD_TOKEN, WD_CHAT, WD_TOPIC)]
+        assert page.input_value('#watchdog-token') == ''
+        page.wait_for_function(
+            "() => document.getElementById('watchdog-status').textContent.includes('Токен ждёт сторожа')")
+        status = page.inner_text('#watchdog-status')
+        assert '@nekowatch_bot' in status and f'топик {WD_TOPIC}' in status
+        assert f'отпечаток {stack.fingerprint[:8]}…' in status
+        # the watchdog on DE asks, is handed the token, and names the version back
+        assert stack.watchdog_asks(0) == {'version': 1, 'chat_id': WD_CHAT,
+                                          'thread_id': WD_TOPIC, 'token': WD_TOKEN}
+        assert stack.watchdog_asks(1) == {'version': 1}
+        assert 'забрал токен и подключён' in _watchdog_result(page, 'подключён')
+        status = page.inner_text('#watchdog-status')
+        assert 'Сторож забрал токен' in status and 'Сторож на связи' in status
+        # the token is nowhere on the page, and no longer in the bot
+        assert WD_TOKEN not in page.content() and stack.link._pending is None
+        page.close()
+
+    def test_the_main_bots_token_never_leaves_the_page(self, page_factory, watchdog_stack):
+        page = _open_watchdog_section(page_factory, watchdog_stack)
+        page.fill('#watchdog-token', f'{TB_ID}:AAE' + 'x' * 32)
+        page.fill('#watchdog-fingerprint', watchdog_stack.fingerprint)
+        page.click('#watchdog-apply')
+        assert 'основного бота' in page.inner_text('#watchdog-result')
+        assert page.is_hidden('#modal-overlay')
+        assert watchdog_stack.checked == [] and watchdog_stack.posted == []
+        page.close()
+
+    def test_without_a_fingerprint_nothing_is_sent(self, page_factory, watchdog_stack):
+        page = _open_watchdog_section(page_factory, watchdog_stack)
+        page.fill('#watchdog-token', WD_TOKEN)
+        page.click('#watchdog-apply')
+        assert 'отпечаток ключа сторожа' in page.inner_text('#watchdog-result')
+        page.fill('#watchdog-fingerprint', 'not-a-fingerprint')
+        page.click('#watchdog-apply')
+        assert 'отпечаток ключа сторожа' in page.inner_text('#watchdog-result')
+        assert page.is_hidden('#modal-overlay') and watchdog_stack.checked == []
+        page.close()
+
+    def test_a_bot_that_cannot_write_to_the_topic_is_shown_why(self, page_factory, watchdog_stack):
+        stack = watchdog_stack
+        stack.post_answer = stack.TokenCheck(
+            'rejected', detail='Forbidden: bot is not a member of the supergroup chat')
+        page = _open_watchdog_section(page_factory, stack)
+        page.fill('#watchdog-token', WD_TOKEN)
+        page.fill('#watchdog-thread', '5')
+        page.fill('#watchdog-fingerprint', stack.fingerprint)
+        page.click('#watchdog-apply')
+        page.click('#modal-confirm')
+        said = _watchdog_result(page, 'Жду сторожа')
+        assert 'не смог написать в топик 5' in said and 'not a member' in said
+        assert stack.posted == [(WD_TOKEN, WD_CHAT, 5)]
+        assert page.input_value('#watchdog-token') == WD_TOKEN     # left to try again
+        assert stack.link.status()['configured'] is False
+        page.close()
+
+
 # ------------------------------------------------- users added by email ----
 
 EMAIL_USER_MAIL = 'ivan@example.com'
