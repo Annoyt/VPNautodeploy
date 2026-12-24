@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The server-first front on ENTRY (IMPROVEMENT_PLAN G4, AGENTS.md §62).
+"""The server-first front on ENTRY (IMPROVEMENT_PLAN G4, AGENTS.md §62) and on
+EXIT, in front of a unit (§81).
 
 Since 2026-11-19 a filter in front of entry drops every connection from Russia
 in which the client sends first: the TCP handshake completes, and the
@@ -22,6 +23,7 @@ Stdlib only. The config is a file of ``key = value`` lines, read as data:
     route = 0.0.0.0:2443 127.0.0.1:12443 proxy-v2
     route = 0.0.0.0:2444 127.0.0.1:443
     max_conns = 4096
+    max_per_ip = 1365
 
     server_first_front.py --config FILE           run
     server_first_front.py --config FILE --check   validate, print the routes
@@ -32,11 +34,24 @@ HALF_CLOSE_IDLE_S, both sides are closed: a client's FIN usually means it
 has gone, and neither shadow-tls nor haproxy (no ``timeout client-fin``)
 closes its own side soon after one.
 
+The ports are open to the whole internet, and the slots are few on exit (512:
+the unit behind it has 96 MB). What keeps a stranger from holding them all:
+
+* one address has at most ``max_per_ip`` of them, a third of ``max_conns``
+  by default. All the users of entry's front together held 126 at most in
+  six days (sampled every five minutes, December 2026), usually about 7;
+* a connection the target has not answered within ANSWER_S is closed. The
+  app starts its handshake the moment it has the banner and gives up on it
+  after about as long; a stranger who says nothing held a slot for 70 s (the
+  Reality destination hangs up after 10, then the half-close wait below).
+
 Nothing is logged per user: a summary line every five minutes (accepted,
-active, refused, failed, stale, bytes per route) goes to the journal.
+active, refused for want of a slot, capped by address, failed, silent, stale,
+bytes per route) goes to the journal.
 """
 import argparse
 import asyncio
+import collections
 import ipaddress
 import socket
 import struct
@@ -51,7 +66,25 @@ MAX_CONNS_LIMIT = 100000
 # The client reads at most 255 bytes up to the line feed (the app's limit).
 BANNER_MAX = 253
 CONNECT_TIMEOUT_S = 5.0
-CHUNK = 65536
+# Of max_conns, what one address may hold when the config does not say.
+PER_IP_SHARE = 3
+# How long the target may stay without a word after the banner. Under 10 s:
+# www.google.com, the unit's Reality destination, hangs up on a silent
+# connection after 10.2 s, and the half-close wait would start then.
+ANSWER_S = 5.0
+# What one connection may hold in this process when its client does not read:
+# asyncio's own defaults (64 KB of stream, 256 KB a read) made 210 MB of 512
+# such connections, with 128 MB allowed on exit; these make about 90.
+CHUNK = 16384
+READ_MAX = 32768
+# And what it may hold in the kernel, where the socket buffers of all
+# connections share one limit (78 MB on exit). A client slower than the target
+# used to fill megabytes on both sockets here, and past two thirds of the limit
+# the kernel squeezes everybody: on a copy of exit, one user's 8 downloads cut
+# another user's from 47 to 4 Mbit/s (§81). These bound the bytes waiting here
+# for a slow client; the bytes on their way to it stay up to the kernel, so a
+# far client's speed does not depend on them.
+WAITING_MAX = 131072
 STATS_EVERY_S = 300
 # A dead peer of a long-lived tunnel is found in about seven minutes.
 KEEPALIVE = (300, 30, 4)
@@ -75,7 +108,9 @@ class Route:
         self.accepted = 0
         self.active = 0
         self.refused = 0
+        self.capped = 0  # refused: the address had its share
         self.failed = 0
+        self.silent = 0  # closed by the front: the target never answered
         self.stale = 0   # closed by the front: half-closed, then idle
         self.up = 0
         self.down = 0
@@ -85,10 +120,11 @@ class Route:
 
 
 class Config:
-    def __init__(self, banner: bytes, routes, max_conns: int):
+    def __init__(self, banner: bytes, routes, max_conns: int, max_per_ip=None):
         self.banner = banner
         self.routes = routes
         self.max_conns = max_conns
+        self.max_per_ip = max_per_ip or max(1, max_conns // PER_IP_SHARE)
 
 
 def hostport(addr) -> str:
@@ -128,6 +164,7 @@ def check_banner(value: str) -> str:
 def parse_config(text: str) -> Config:
     banner = DEFAULT_BANNER
     max_conns = DEFAULT_MAX_CONNS
+    max_per_ip = None
     routes = []
     listens = set()
     for n, raw in enumerate(text.splitlines(), 1):
@@ -140,10 +177,13 @@ def parse_config(text: str) -> Config:
         key, value = key.strip().lower(), value.strip()
         if key == 'banner':
             banner = check_banner(value)
-        elif key == 'max_conns':
+        elif key in ('max_conns', 'max_per_ip'):
             if not value.isdigit() or not 1 <= int(value) <= MAX_CONNS_LIMIT:
-                raise ConfigError(f'line {n}: max_conns must be 1-{MAX_CONNS_LIMIT}')
-            max_conns = int(value)
+                raise ConfigError(f'line {n}: {key} must be 1-{MAX_CONNS_LIMIT}')
+            if key == 'max_conns':
+                max_conns = int(value)
+            else:
+                max_per_ip = int(value)
         elif key == 'route':
             parts = value.split()
             if len(parts) not in (2, 3) or (len(parts) == 3 and parts[2] != 'proxy-v2'):
@@ -157,7 +197,7 @@ def parse_config(text: str) -> Config:
             raise ConfigError(f'line {n}: unknown key {key!r}')
     if not routes:
         raise ConfigError('no route')
-    return Config(banner.encode('ascii') + b'\r\n', routes, max_conns)
+    return Config(banner.encode('ascii') + b'\r\n', routes, max_conns, max_per_ip)
 
 
 def _plain(address):
@@ -180,11 +220,18 @@ def proxy_v2_header(src, dst) -> bytes:
     return PROXY_V2_SIG + b'\x21' + family + struct.pack('!H', len(body)) + body
 
 
-def _tune(writer) -> None:
+def _tune(writer, target=False) -> None:
+    """``target``: the socket towards the route's target, not the client's.
+    A download waits in its receive buffer and in the client's send queue, an
+    upload in its send queue."""
     sock = writer.get_extra_info('socket')
     if sock is None:
         return
     try:
+        if target:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, WAITING_MAX)
+        if hasattr(socket, 'TCP_NOTSENT_LOWAT'):
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NOTSENT_LOWAT, WAITING_MAX)
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
         if hasattr(socket, 'TCP_KEEPIDLE'):
@@ -217,31 +264,48 @@ class Front:
         # while the target's answer was still on its way: "Task was destroyed
         # but it is pending!", about 5000 a day on entry (2026-11-23, §62).
         self._tasks = set()
+        self._held = collections.Counter()   # connections open per address
 
     async def handle(self, route: Route, reader, writer) -> None:
+        peer = writer.get_extra_info('peername')
+        # A client that hung up before this ran has no name left.
+        address = peer[0] if peer else None
         if self.active >= self.config.max_conns:
             route.refused += 1
+            _abort(writer)
+            return
+        if self._held[address] >= self.config.max_per_ip:
+            route.capped += 1
             _abort(writer)
             return
         task = asyncio.current_task()
         self._tasks.add(task)
         self.active += 1
+        self._held[address] += 1
         route.accepted += 1
         route.active += 1
         upstream = None
         try:
-            peer = writer.get_extra_info('peername')
+            if peer is None:
+                route.failed += 1
+                return
             local = writer.get_extra_info('sockname')
             _tune(writer)
             try:
                 up_reader, upstream = await asyncio.wait_for(
-                    asyncio.open_connection(*route.target), CONNECT_TIMEOUT_S)
+                    asyncio.open_connection(*route.target, limit=CHUNK), CONNECT_TIMEOUT_S)
             except (OSError, asyncio.TimeoutError):
                 # No banner for a dead target: the app moves on to its next
                 # server at once instead of starting a handshake into nothing.
                 route.failed += 1
                 return
-            _tune(upstream)
+            _tune(upstream, target=True)
+            for transport in (upstream.transport, writer.transport):
+                # asyncio's selector transport reads this much at once; it is
+                # no part of its public interface, and without it a stuck
+                # connection only costs more memory.
+                if hasattr(transport, 'max_size'):
+                    transport.max_size = READ_MAX
             if route.proxy_v2:
                 upstream.write(proxy_v2_header(peer[:2], local[:2]))
             writer.write(self.config.banner)
@@ -249,6 +313,9 @@ class Front:
         finally:
             self.active -= 1
             route.active -= 1
+            self._held[address] -= 1
+            if not self._held[address]:
+                del self._held[address]
             self._tasks.discard(task)
             for w in (writer, upstream):
                 if w is not None:
@@ -258,36 +325,44 @@ class Front:
                         pass
 
     async def _relay(self, route: Route, reader, writer, up_reader, upstream) -> None:
-        """Both directions. While both are open there is no limit (keepalive
-        finds a dead peer). Once one has ended, the other goes on while it
-        moves data; when it has been idle for HALF_CLOSE_IDLE_S, both sides
-        are aborted, so a buffer stuck on a peer that does not read is
-        dropped too."""
-        moved = [0]   # bytes either way, for the idle check
+        """Both directions. Until the target has said something, ANSWER_S at
+        a time, whoever hung up meanwhile. Then, while both are open, there
+        is no limit (keepalive finds a dead peer). Once one has ended, the
+        other goes on while it moves data; when it has been idle for
+        HALF_CLOSE_IDLE_S, both sides are aborted, so a buffer stuck on a
+        peer that does not read is dropped too."""
+        moved = {'up': 0, 'down': 0}   # bytes of this connection
         pipes = (
             asyncio.create_task(self._pipe(reader, upstream, route, 'up', writer, moved)),
             asyncio.create_task(self._pipe(up_reader, writer, route, 'down', upstream, moved)),
         )
         try:
-            rest, timeout = set(pipes), None
+            rest = set(pipes)
             while rest:
-                seen = moved[0]
+                seen = sum(moved.values())
+                timeout = (ANSWER_S if not moved['down'] else
+                           None if len(rest) == len(pipes) else HALF_CLOSE_IDLE_S)
                 done, rest = await asyncio.wait(rest, timeout=timeout,
                                                 return_when=asyncio.FIRST_COMPLETED)
                 for pipe in done:
                     pipe.result()   # an error no pipe expects is not lost
-                if not done and moved[0] == seen:
+                if done:
+                    continue
+                if not moved['down']:
+                    route.silent += 1
+                elif sum(moved.values()) == seen:
                     route.stale += 1
-                    _abort(writer)
-                    _abort(upstream)
-                    return
-                timeout = HALF_CLOSE_IDLE_S
+                else:
+                    continue        # it still moves
+                _abort(writer)
+                _abort(upstream)
+                return
         finally:
             for pipe in pipes:
                 pipe.cancel()
 
     @staticmethod
-    async def _pipe(src, dst, route: Route, counter: str, other, moved) -> None:
+    async def _pipe(src, dst, route: Route, way: str, other, moved) -> None:
         """One direction. A clean end is passed on as a half-close, so the
         other direction finishes its answer; a broken one aborts both."""
         try:
@@ -295,8 +370,8 @@ class Front:
                 data = await src.read(CHUNK)
                 if not data:
                     break
-                setattr(route, counter, getattr(route, counter) + len(data))
-                moved[0] += len(data)
+                setattr(route, way, getattr(route, way) + len(data))
+                moved[way] += len(data)
                 dst.write(data)
                 await dst.drain()
             if dst.can_write_eof():
@@ -320,7 +395,8 @@ async def start(config: Config):
     for route in config.routes:
         server = await asyncio.start_server(
             lambda r, w, route=route: front.handle(route, r, w),
-            route.listen[0], route.listen[1], reuse_address=True, backlog=1024)
+            route.listen[0], route.listen[1], reuse_address=True, backlog=1024,
+            limit=CHUNK)
         servers.append(server)
     return front, servers
 
@@ -333,7 +409,8 @@ async def run(config: Config) -> None:
         await asyncio.sleep(STATS_EVERY_S)
         log('active', front.active, '|', ' | '.join(
             f'{r.label()}: accepted={r.accepted} active={r.active} refused={r.refused}'
-            f' failed={r.failed} stale={r.stale} up={r.up}B down={r.down}B' for r in config.routes))
+            f' capped={r.capped} failed={r.failed} silent={r.silent} stale={r.stale}'
+            f' up={r.up}B down={r.down}B' for r in config.routes))
 
 
 def main(argv=None) -> int:

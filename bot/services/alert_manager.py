@@ -67,6 +67,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Callable, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -139,8 +140,10 @@ HEALTHCHECK_PREFIX = 'healthcheck:'
 # A new connection from entry to exit, every minute (§61,
 # bot/services/exit_reach.py).
 REACH_PREFIX = 'reach:'
+# The unit the NekoVPN app reaches straight on exit (§81).
+UNIT_PREFIX = 'unit:'
 # Families whose recovery is announced where the alert went (B2/B3).
-RECOVERY_PREFIXES = PROTOCOL_FAMILY_PREFIXES + (HEALTHCHECK_PREFIX, REACH_PREFIX)
+RECOVERY_PREFIXES = PROTOCOL_FAMILY_PREFIXES + (HEALTHCHECK_PREFIX, REACH_PREFIX, UNIT_PREFIX)
 # Keys of that family that are about our own reporting, not a protocol: no
 # agent turn (a 300-s Hermes turn every 2 h while a reporter is down).
 AGENT_SKIP_KEYS = ('inbound_drop:no_reports', 'inbound_drop:empty_reports')
@@ -1085,6 +1088,12 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
     the tests can plug in fakes.
     """
     checks: List[Callable[[], Optional[Alert]]] = []
+
+    def _bot_db():
+        """bot.db as the services take it: something with ``_connect``."""
+        import sqlite3
+        db_path = getattr(config, 'DB_PATH', None) or '/var/lib/vpn-bot/bot.db'
+        return SimpleNamespace(_connect=lambda: sqlite3.connect(db_path, timeout=10))
 
     def check_telegram_api() -> Optional[Alert]:
         """Telegram Bot API reachability (via the proxy pool).
@@ -2234,6 +2243,22 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
         empty = (int(n_window or 0) >= INBOUND_DROP_MIN_REPORTS * INBOUND_DROP_BLOCKS
                  and int(rows_window or 0) == 0)
 
+        def past_entry() -> str:
+            """How many users the unit on exit saw in those hours (§81), for
+            the text only: what left for it is missing here. The app checks
+            every server it holds, so this is who could move, not who did;
+            the severity stays."""
+            from bot.services import exit_direct, units
+            if exit_direct.configured(config) is None:
+                return ''
+            try:
+                n = len(units.seen_since(_bot_db(), now_ts - window_s))
+            except Exception as e:
+                logger.warning(f"inbound-drop: units not read: {e}")
+                return ''
+            return (f" Сервер прямо на exit (§81) за эти часы видел {n} чел.: "
+                    f"часть подключений могла уйти туда." if n else '')
+
         alerts = []
         judged = {'inbound_drop:no_reports', 'inbound_drop:empty_reports'}
         quiet: Dict[str, str] = {}     # key -> what its close says ('' = nothing)
@@ -2302,7 +2327,7 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
                     f"Сравни с /protocols и с подключениями других инбаундов."
                 )
             alerts.append(Alert(key=key, severity='critical', min_cycles=1,
-                                title=title, detail=detail))
+                                title=title, detail=detail + past_entry()))
 
         newest = max((t for t in (newest_beat, newest_snap) if t), default=None)
         # No report ever = the reporter is not installed: nothing to say.
@@ -2586,12 +2611,65 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
             for v in _er.verdict(targets, results, _exit_report_age_min())
         ])
 
+    def check_exit_unit():
+        """§81: the unit behind the server straight on exit, when one is set
+        (``SF_EXIT_*``). Until 2026-12-24 nothing read ``unit_status``: the
+        front stays active with a dead unit behind it, so the payers' second
+        way and their calls could go without a word.
+
+        ``unit:<name>:silent`` (critical, once an incident): the agent has
+        not named the unit for ten minutes, or never. That is also what a
+        jammed exit → entry tunnel or a dead exit looks like, so the text
+        names all three; whether the unit runs is then unknown, so an open
+        alert about its state stays open. ``unit:<name>:down`` (critical):
+        the agent does report, and the container is not up.
+        ``unit:<name>:state`` (warn): it is up, and one round failed or a
+        new spec did not come up and the previous one runs. Two keys, or the
+        warn's cooldown would hold the critical back for two hours. Three
+        minutes in a row each. A failed read judges nothing."""
+        from bot.services import exit_direct, units
+        where = exit_direct.configured(config)
+        if where is None:
+            return (UNIT_PREFIX, [])
+        unit = where[2]
+        try:
+            trouble = units.health(_bot_db(), exit_direct.NODE, unit)
+        except Exception as e:
+            logger.warning(f"unit alert read failed: {e}")
+            return (UNIT_PREFIX, [], frozenset())
+        if trouble is None:
+            return (UNIT_PREFIX, [])
+        what, value = trouble
+        look = (f"На exit: systemctl status nekovpn-unit-agent.timer; "
+                f"journalctl -u nekovpn-unit-agent -n 20; docker ps -a --filter name={unit}")
+        lost = ("Через него NekoVPN ходит мимо entry, и там же звонки, "
+                "когда hy2 не проходит (§81).")
+        if what == 'silent':
+            title = (f'Юнит {unit} на exit: агент ни разу о нём не сообщил' if value is None else
+                     f'Юнит {unit} на exit: агент молчит {_humanize_minutes(value / 60)}')
+            return (UNIT_PREFIX, [Alert(
+                key=f'{UNIT_PREFIX}{unit}:silent', severity='critical', repeat=False,
+                title=title,
+                detail=(f"{lost} Работает ли юнит, неизвестно: так выглядит и остановленный "
+                        f"таймер агента, и затор туннеля exit → entry, и лежащий exit. {look}"),
+            )], lambda k: k not in (f'{UNIT_PREFIX}{unit}:state', f'{UNIT_PREFIX}{unit}:down'))
+        up = value in units.RUNNING_STATES
+        says = {'error': 'агент не может закончить проход',
+                'spec-failed': 'новая настройка не поднялась, работает прежняя',
+                'stopped': 'не работает'}.get(value, f'состояние «{value}»')
+        return (UNIT_PREFIX, [Alert(
+            key=f"{UNIT_PREFIX}{unit}:{'state' if up else 'down'}",
+            severity='warn' if up else 'critical',
+            title=f'Юнит {unit} на exit: {says}',
+            detail=f"{lost} {look}",
+        )])
+
     checks.extend([
         check_cpu, check_ram, check_disk,
         check_opencode, check_xray_reload_sidecar, check_xui_inbounds,
         check_protocol_probe_down, check_inbound_drop, check_healthcheck,
         check_dpi_short_sessions, check_dpi_handshake_spike, check_dpi_handshake_users,
         check_dpi_rst_spike,
-        check_lockdown_active, check_backup, check_exit_reach,
+        check_lockdown_active, check_backup, check_exit_reach, check_exit_unit,
     ])
     return checks

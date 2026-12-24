@@ -35,7 +35,7 @@ from bot.utils.admin_token import verify_admin_token
 from bot.utils.rate_limit import check_admin_rate_limit, get_admin_rate_limit_remaining
 from bot.utils.prometheus import metrics, set_gauge_users, set_system_gauge
 from bot.utils.user_label import user_label
-from bot.services import netstat
+from bot.services import netstat, units
 from bot.utils.request_body import read_body
 from bot.utils.unlogged import install as install_unlogged, unlogged
 
@@ -654,7 +654,8 @@ class WebAppServer:
             )
             
         traffic = await self.xui.get_client_traffic(user.email) or {}
-        
+        traffic = await asyncio.to_thread(units.counted, self.db, chat_id, traffic)
+
         return web.json_response({
             'is_admin': False,
             'status': user.status,
@@ -1193,7 +1194,6 @@ class WebAppServer:
         report's token."""
         if not self._dpi_token_ok(request):
             return web.json_response({'ok': False}, status=403)
-        from bot.services import units
         names = units.unit_names(request.query.getall('unit', []))
         if names is None:
             return web.json_response(
@@ -1218,7 +1218,6 @@ class WebAppServer:
         token."""
         if not self._dpi_token_ok(request):
             return web.json_response({'ok': False}, status=403)
-        from bot.services import units
         raw = await read_body(request, units.MAX_REPORT_BYTES)
         if raw is None:
             return web.json_response({'ok': False}, status=413)
@@ -1984,9 +1983,10 @@ class WebAppServer:
                              else tuple(p for p in cascade if p != 'xhr'))
             server_first = self.subscription.server_first_for(app_version)
             exit_server = None
-            if server_first:
+            if self.subscription.waits_for_server(app_version):
                 # §81: past entry, straight to a unit on exit, for the users
-                # that unit carries. Two sqlite reads, on a worker thread.
+                # that unit carries, whatever entry's front serves. Two
+                # sqlite reads, on a worker thread.
                 from bot.services import exit_direct
                 exit_server = await asyncio.to_thread(
                     exit_direct.server_for, self.db, self.config, user)
@@ -2040,11 +2040,17 @@ class WebAppServer:
             headers['nekovpn-plan'] = plan_header(user, self.config)
         try:
             quota_bytes = int((user.quota_gb or 0) * BYTES_PER_GB)
-            traffic = await self.xui.get_client_traffic(user.email) or {}
-            used = int(
-                (traffic.get('upload', 0) or 0)
-                + (traffic.get('download', 0) or 0)
-            )
+            panel = await self.xui.get_client_traffic(user.email) or {}
+            # What went through a unit (§81) is the user's traffic too; the
+            # panel does not see it and does not cut anyone for it.
+            traffic = await asyncio.to_thread(
+                units.counted, self.db, user.chat_id, panel)
+            own, used = (int((t.get('upload', 0) or 0) + (t.get('download', 0) or 0))
+                         for t in (panel, traffic))
+            if own < quota_bytes <= used:
+                # At 100 % the app says the month's traffic is over, and a
+                # Clash client may stop: only the panel's own count ends it.
+                used = quota_bytes - 1
             parts = [f'upload=0', f'download={used}', f'total={quota_bytes}']
             if user.subscription_expiry:
                 from datetime import datetime as _dt

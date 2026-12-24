@@ -108,6 +108,7 @@ def inspect(name):
     out = subprocess.run(['docker', 'inspect', agent.container_name(name)],
                          capture_output=True, text=True).stdout
     c = json.loads(out)[0]
+    assert c['HostConfig']['Sysctls'] == dict(v.split('=') for v in agent.SYSCTLS)
     return c['State']['StartedAt'], c['HostConfig']['PortBindings'], c['Config']['User']
 
 

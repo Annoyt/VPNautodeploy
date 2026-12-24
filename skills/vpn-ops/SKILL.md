@@ -209,7 +209,8 @@ day to that ASN's users who were using the protocol ("перестал рабо�
 
 # Traffic & quotas
 
-- On exit, the x-ui `client_traffics(email, up, down, total)` table is the source of truth for per-client usage.
+- On exit, the x-ui `client_traffics(email, up, down, total)` table is the source of truth for per-client usage, and it alone cuts a user off.
+- What the user sees (the app's quota card, the bot's screens, the 80 % warning) is that plus this month's bytes through a unit (`unit_traffic` in bot.db, §81). The panel and the admins' screens show the panel's part only, so for a payer on the direct server the two differ. That is no counting bug.
 - The bot's quota check reads `up + down` and compares to `user.quota_gb * 1024**3`.
 - Reset one client's counter via the panel (Inbound → Edit client → "Reset traffic"), not by poking SQLite.
 

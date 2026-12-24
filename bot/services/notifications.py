@@ -128,14 +128,14 @@ class NotificationService:
         2026-12-01): the failure report is the NekoVPN app's SOS button
         (§41) and /sos; any message to the bot reaches support, and the
         menu's last line says so."""
-        from bot.services import user_status
+        from bot.services import units, user_status
         if user is None:
             user = self.db.get_user(chat_id)
         en = lang == 'en'
         lines = ['👋 <b>NekoVPN</b>']
         if user is not None:
-            traffic = user_status.read_traffic(
-                user_status.bot_xui(self.bot), getattr(user, 'email', None))
+            traffic = units.counted(self.db, chat_id, user_status.read_traffic(
+                user_status.bot_xui(self.bot), getattr(user, 'email', None)))
             lines += user_status.menu_status_lines(user, traffic, lang)
         lines += ['', "💬 A question? Just write here." if en else
                   "💬 Вопрос — просто напиши сюда."]
@@ -1428,11 +1428,26 @@ class NotificationService:
             logger.warning(f"traffic_botdb_sync failed: {e}")
             return
 
-        self._send_quota_threshold_alerts(traffic, users_by_email)
+        self._send_quota_threshold_alerts(traffic, users_by_email,
+                                          through_units=self._month_through_units())
 
-    def _send_quota_threshold_alerts(self, traffic: dict,
-                                     users_by_email: dict, now=None) -> None:
-        """Warn each active user once per month at 80% and at 100%."""
+    def _month_through_units(self) -> dict:
+        """{chat_id: bytes this month through the units (§81)}, which the
+        panel does not count; nothing when it cannot be read."""
+        from bot.services import units
+        try:
+            return {cid: up + down for cid, (up, down) in units.month_traffic(self.db).items()}
+        except Exception as e:
+            logger.warning(f"quota alerts: units' traffic not read: {e}")
+            return {}
+
+    def _send_quota_threshold_alerts(self, traffic: dict, users_by_email: dict,
+                                     now=None, through_units: dict = None) -> None:
+        """Warn each active user once per month at 80% and at 100%.
+
+        The 80 % one counts what went ``through_units`` too, like the app's
+        quota card. «Исчерпан, доступ приостановлен» needs the panel's own
+        counter: only that one switches a key off."""
         from datetime import datetime
         from bot.services import demo_tiers
 
@@ -1451,9 +1466,10 @@ class NotificationService:
             total = int(t.get('total') or 0)
             if total <= 0:
                 continue   # unlimited — nothing to warn about
-            used = int(t.get('upload') or 0) + int(t.get('download') or 0)
+            by_panel = int(t.get('upload') or 0) + int(t.get('download') or 0)
+            used = by_panel + int((through_units or {}).get(str(chat_id), 0))
             pct = used / total
-            if pct >= 1.0:
+            if by_panel >= total:
                 kind = f'quota100:{month}'
                 text = (
                     "🚫 Месячный трафик исчерпан — доступ приостановлен "

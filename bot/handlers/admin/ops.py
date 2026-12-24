@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +25,7 @@ from typing import Optional
 from bot.config.constants import BYTES_PER_GB
 from .base import AdminHandlerBase
 from bot.utils.user_label import user_label
-from bot.services import probe_rules
+from bot.services import exit_direct, probe_rules, units
 
 logger = logging.getLogger(__name__)
 
@@ -1593,10 +1594,29 @@ class AdminOpsMixin(AdminHandlerBase):
         'xhr': 'XHTTP-R',
     }
 
+    def _unit_ages(self, window_s: float) -> dict:
+        """email → seconds since a unit on exit (§81) last saw the user, for
+        those seen within ``window_s``. The panel knows nothing of a unit:
+        neither its /onlines nor lastOnline has these users. ``{}`` on any
+        read error."""
+        try:
+            now = time.time()
+            seen = units.seen_since(self.db, now - window_s)
+            if not seen:
+                return {}
+            with self.db._connect() as conn:
+                rows = conn.execute("SELECT chat_id, email FROM users "
+                                    "WHERE email IS NOT NULL AND email != ''").fetchall()
+            return {email: max(0.0, now - seen[str(cid)])
+                    for cid, email in rows if str(cid) in seen}
+        except Exception as e:
+            logger.warning(f"/onlines: units lookup failed: {e}")
+            return {}
+
     def _protocol_by_email(self) -> dict:
         """email → protocol label, for the /onlines protocol column.
 
-        Two feeds, because no single source knows every transport:
+        Three feeds, because no single source knows every transport:
 
         - ``user_presence`` — the xray inbounds (Reality / WS /
           ShadowTLS / XHTTP). Only the EXIT node's access.log carries
@@ -1609,6 +1629,9 @@ class AdminOpsMixin(AdminHandlerBase):
           recent row means "came up on hy2". It does NOT repeat during
           a long quiet session, so an old row ages out and the user
           reads as unknown protocol rather than as offline.
+        - ``unit_presence`` — the server straight on exit (§81). The app
+          checks every server it holds, so its row only fills a gap: a user
+          the other two name keeps their protocol.
 
         Returns ``{}`` on any DB error — the caller renders '—' and the
         rest of /onlines still works.
@@ -1645,15 +1668,18 @@ class AdminOpsMixin(AdminHandlerBase):
         except Exception as e:
             logger.warning(f"/onlines: presence lookup failed: {e}")
             return {}
+        for email in self._unit_ages(self.PRESENCE_WINDOW_MIN * 60):
+            out.setdefault(email, exit_direct.LABEL)
         return out
 
     def show_onlines(self, chat_id: str, args: list) -> None:
         """Live snapshot of who's connected right now.
 
-        Aggregates three sources: access.log (xray_log.summarize_activity)
+        Aggregates four sources: access.log (xray_log.summarize_activity)
         for emails + per-IP counts, 3x-ui's /onlines API for the panel
-        signal, and the xray-reload sidecar's /tcp-stats for per-IP
-        RTTs from `ss -tin` on the entry node. Output mirrors what the
+        signal, the units on exit (§81) for those who go past the panel,
+        and the xray-reload sidecar's /tcp-stats for per-IP RTTs from
+        `ss -tin` on the entry node. Output mirrors what the
         dashboard shows so the admin doesn't have to leave the chat to
         check who's live.
         """
@@ -1736,6 +1762,10 @@ class AdminOpsMixin(AdminHandlerBase):
                 source_status['xui_api'] = '✓'
         except Exception as e:
             logger.warning(f"/onlines: lastOnline fetch failed: {e}")
+        for em, age_s in self._unit_ages(units.ONLINE_WINDOW_S).items():
+            age = int(age_s / 60)
+            if em not in last_online_min or age < last_online_min[em]:
+                last_online_min[em] = age
 
         # Try TCP stats
         try:

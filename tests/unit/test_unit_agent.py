@@ -22,7 +22,9 @@ containers, users and counters the way xray's API does, and a fake bot):
 import importlib.util
 import json
 import os
+import re
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -71,6 +73,7 @@ class FakeDocker(agent.Docker):
         self.calls = []
         self.taken_ports = set()
         self.fail_test = False
+        self.mute = False                  # the daemon does not answer
         self.clock = 0
 
     def started(self, name):
@@ -80,12 +83,15 @@ class FakeDocker(agent.Docker):
         args = list(args)
         self.calls.append(args)
         cmd = args[0]
+        if self.mute:
+            return 1, '', 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.'
         if cmd == 'inspect':
             c = self.containers.get(args[-1])
             if c is None:
                 return 1, '', f'Error: No such container: {args[-1]}'
-            return 0, json.dumps([{'Id': c['id'], 'State': {'Running': c['running'],
-                                                         'StartedAt': c['started']},
+            return 0, json.dumps([{'Id': c['id'], 'State': {
+                                       'Running': c['running'], 'StartedAt': c['started'],
+                                       'Restarting': c.get('restarting', False)},
                                    'RestartCount': c['restarts'],
                                    'Config': {'Labels': c['labels'], 'Image': c['image']}}]), ''
         if cmd == 'rm':
@@ -133,6 +139,9 @@ class FakeDocker(agent.Docker):
         c = self.containers.get(name)
         if not c or not c['running']:
             return 1, '', f'Error response from daemon: container {name} is not running'
+        if c.get('restarting'):
+            return 1, '', (f'Error response from daemon: Container {c["id"]} is restarting, '
+                           'wait until the container is running')
         if cmd == 'statsquery':
             stats = [{'name': f'user>>>{l}>>>traffic>>>{d}', 'value': str(v[i]) if i else v[i]}
                      for l, v in sorted(c['counters'].items())
@@ -203,6 +212,11 @@ def lab(tmp_path):
     lab.spool = lambda: json.load(open(tmp_path / 'state' / 'spool.json'))
     lab.c = lambda unit='rt1': lab.docker.containers['unit-' + unit]
     return lab
+
+
+def sysctls(run):
+    """What a ``docker run`` sets in the container's own network namespace."""
+    return [run[i + 1] for i, a in enumerate(run) if a == '--sysctl']
 
 
 def disk_users(cfg):
@@ -280,6 +294,23 @@ class TestRender:
                        {'server_names': ['www.bing.com']}, {'proxy_protocol': False}):
             assert agent.static_hash(agent.check_spec(spec(**change))) != h, change
 
+    def test_new_sysctls_recreate_the_container_too(self, monkeypatch):
+        """Their first change (the buffers, 2026-12-24) has to reach a unit
+        that already runs."""
+        s = agent.check_spec(spec())
+        h = agent.static_hash(s)
+        monkeypatch.setattr(agent, 'SYSCTLS', (agent.IPV6_OFF,))
+        assert agent.static_hash(s) != h
+
+    def test_a_users_connection_holds_half_a_megabyte_at_most(self):
+        """Left to the kernel it is 4-6 MB, and one payer's downloads fill
+        exit's TCP memory for everybody."""
+        limits = dict(v.split('=') for v in agent.SYSCTLS)
+        for name in ('net.ipv4.tcp_rmem', 'net.ipv4.tcp_wmem'):
+            low, start, most = map(int, limits[name].split())
+            assert low <= start <= most == 512 * 1024
+        assert limits['net.ipv6.conf.all.disable_ipv6'] == '1'
+
     def test_the_label_is_the_bots(self):
         assert agent.label_for(U1) == ssh_exit.username_for(U1)
 
@@ -343,6 +374,7 @@ class TestSync:
         run = next(a for a in lab.docker.calls if a[:2] == ['run', '-d'])
         assert '127.0.0.1:19461:19461/tcp' in run and '--read-only' in run
         assert run[run.index('--user') + 1] == '65532:65532'
+        assert sysctls(run) == list(agent.SYSCTLS)
         assert disk_users(lab.cfg()) == {L1: U1, L2: U2}
         status = lab.bot.reports[-1]['units'][0]
         assert (status['name'], status['state'], status['users']) == ('rt1', 'running', 2)
@@ -436,6 +468,28 @@ class TestSync:
         assert lab.c()['port'] == 19470 and lab.c()['users'] == {L1: U1, L2: U2}
         assert 'rt1' not in lab.spool()['failed']
 
+    @pytest.mark.parametrize('before, back_with', [
+        ({'sysctls': ['net.ipv6.conf.all.disable_ipv6=0']}, ['net.ipv6.conf.all.disable_ipv6=0']),
+        ({}, [agent.IPV6_OFF]),              # started before 2026-12-24: nothing written down
+    ])
+    def test_a_rollback_starts_it_with_what_it_had(self, lab, before, back_with):
+        """A docker that refuses the new sysctls must not refuse the old
+        container as well: it comes back with its own."""
+        lab.specs(spec())
+        lab.bot.lists = {'rt1': [U1]}
+        a = lab.agent()
+        a.sync()
+        path = Path(lab.env['UNIT_STATE_DIR']) / 'rt1.run.json'
+        params = json.loads(path.read_text())
+        assert params.pop('sysctls') == list(agent.SYSCTLS)
+        path.write_text(json.dumps({**params, **before}))
+        lab.docker.taken_ports.add(19470)
+        lab.specs(spec(port=19470))
+        assert a.sync() == 1
+        new, back = [c for c in lab.docker.calls if c[:2] == ['run', '-d']][-2:]
+        assert sysctls(new) == list(agent.SYSCTLS) and sysctls(back) == back_with
+        assert lab.c()['port'] == 19461
+
     def test_a_fixed_spec_goes_in_at_once(self, lab):
         lab.specs(spec())
         lab.bot.lists = {'rt1': [U1]}
@@ -457,6 +511,62 @@ class TestSync:
         lab.c()['running'] = False
         assert a.sync() == 0
         assert lab.c()['running'] and lab.c()['users'] == {L1: U1}
+
+    def test_a_unit_in_a_crash_loop_is_started_again(self, lab):
+        """docker says Running of a container that waits for its next
+        restart. The agent took it for a running one and failed at its API on
+        every sync, before the recreate, a corrected spec included."""
+        lab.specs(spec())
+        lab.bot.lists = {'rt1': [U1]}
+        a = lab.agent()
+        a.sync()
+        lab.c().update(restarting=True, restarts=9)
+        lab.specs(spec(port=19471))
+        assert a.sync() == 0
+        assert lab.c()['port'] == 19471 and not lab.c().get('restarting')
+        assert lab.bot.reports[-1]['units'][0]['state'] == 'running'
+
+
+class TestTheStateItReports:
+    """``error`` keeps the server in the users' profiles, ``stopped`` takes it
+    out and pages (AGENTS.md §81)."""
+
+    def _said(self, lab):
+        return lab.bot.reports[-1]['units'][0]['state']
+
+    def test_nothing_that_could_be_started_is_stopped(self, lab):
+        lab.specs(spec())
+        lab.bot.lists = {'rt1': [U1]}
+        a = lab.agent()
+        a.sync()
+        lab.docker.taken_ports.update((19461, 19470))
+        lab.specs(spec(port=19470))
+        assert a.sync() == 1 and not lab.docker.containers
+        assert self._said(lab) == 'stopped'
+        lab.now[0] += 60
+        assert a.sync() == 1
+        assert self._said(lab) == 'stopped'
+
+    def test_one_failed_round_of_a_unit_that_serves_is_an_error(self, lab, monkeypatch):
+        lab.specs(spec())
+        lab.bot.lists = {'rt1': [U1]}
+        a = lab.agent()
+        a.sync()
+        api = lab.docker._api
+        monkeypatch.setattr(lab.docker, '_api', lambda name, cmd, rest:
+                            (1, '', 'rpc error: deadline') if cmd == 'statsquery'
+                            else api(name, cmd, rest))
+        assert a.sync() == 1
+        assert self._said(lab) == 'error' and lab.c()['running']
+
+    def test_a_docker_that_does_not_answer_is_an_error(self, lab):
+        lab.specs(spec())
+        lab.bot.lists = {'rt1': [U1]}
+        a = lab.agent()
+        a.sync()
+        lab.docker.mute = True
+        assert a.sync() == 1
+        assert self._said(lab) == 'error'
 
 
 class TestTheBotsWord:
@@ -588,12 +698,31 @@ class TestByHand:
         class Args:
             name, port, dest, sni = 'rt1', 19461, 'www.google.com:443', 'www.google.com'
             short_ids, image, memory, no_proxy_protocol = 2, None, '96m', False
+            publish = '127.0.0.1'
         assert lab.agent().new_unit(Args) == 0
         (s,) = agent.load_specs(lab.env['UNIT_SPEC'])
         assert (s['private_key'], s['public_key']) == (PRIV, PUB)
         assert len(s['short_ids']) == 2 and len(set(s['short_ids'])) == 2
         with pytest.raises(agent.SpecError, match='exists'):
             lab.agent().new_unit(Args)
+
+    def test_new_unit_on_dockers_bridge(self, lab, monkeypatch, capsys):
+        """The front on exit reaches a unit on 172.17.0.1 (§81): the spec
+        takes the address from the command line, loopback without it."""
+        monkeypatch.setattr(agent, 'Docker', lambda _path: lab.docker)
+        new = ['new-unit', '--port', '19461', '--dest', 'www.google.com:443', '--sni', 'www.google.com']
+        assert agent.main([*new, '--name', 'rt1', '--publish', '172.17.0.1'], env=lab.env) == 0
+        new[2] = '19462'
+        assert agent.main([*new, '--name', 'rt2'], env=lab.env) == 0
+        new[2] = '19463'
+        assert agent.main([*new, '--name', 'rt3', '--publish', 'docker0'], env=lab.env) == 2
+        assert [(s['name'], s['publish']) for s in agent.load_specs(lab.env['UNIT_SPEC'])] == [
+            ('rt1', '172.17.0.1'), ('rt2', '127.0.0.1')]
+        assert PRIV not in capsys.readouterr().out
+        lab.bot.lists = {'rt1': [U1], 'rt2': [U1]}
+        assert lab.agent().sync() == 0
+        published = [a[a.index('-p') + 1] for a in lab.docker.calls if a[:2] == ['run', '-d']]
+        assert published == ['172.17.0.1:19461:19461/tcp', '127.0.0.1:19462:19462/tcp']
 
     def test_remove_unit_reads_the_counters_and_cleans_up(self, lab):
         lab.specs(spec())
@@ -700,3 +829,56 @@ def test_the_lock_is_free_after_a_run_even_if_its_frame_is_kept(lab, monkeypatch
     assert kept
     with open(lab.env['UNIT_LOCK'], 'w') as again:
         fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+class TestTheRunbooksMove:
+    """docs/runbooks/unit_agent.md, «A unit from before 2026-12-24»: its blocks
+    run as written, on files of the test's own."""
+
+    def blocks(self):
+        text = (REPO / 'docs' / 'runbooks' / 'unit_agent.md').read_text(encoding='utf-8')
+        part = text.split('## A unit from before 2026-12-24', 1)[1].split('\n## ', 1)[0]
+        return re.findall(r'^```bash\n(.*?)^```', part, re.S | re.M)
+
+    def run(self, block, tmp_path):
+        fakebin = tmp_path / 'bin'
+        fakebin.mkdir(exist_ok=True)
+        for name in ('systemctl', 'ss', 'docker', 'reboot'):
+            (fakebin / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {tmp_path}/calls\n')
+            (fakebin / name).chmod(0o755)
+        for real, mine in (('/etc/nekovpn-units/', 'units/'), ('/root/', 'home/'),
+                           ('/etc/nekovpn-sf-front.conf', 'front.conf')):
+            block = block.replace(real, f'{tmp_path}/{mine}')
+        assert '/etc/' not in block and '/root/' not in block
+        r = subprocess.run(['bash', '-euo', 'pipefail', '-c', block], capture_output=True, text=True,
+                           timeout=30, env={'PATH': f'{fakebin}:/usr/bin:/bin'})
+        assert r.returncode == 0, r.stderr
+        return r
+
+    def test_the_unit_and_the_front_move_to_the_bridge(self, tmp_path):
+        units, home, conf = tmp_path / 'units', tmp_path / 'home', tmp_path / 'front.conf'
+        units.mkdir()
+        home.mkdir()
+        route = ('banner = SSH-2.0-x\nroute = 0.0.0.0:10022 {}:19461 proxy-v2\n'
+                 'route = 0.0.0.0:10023 127.0.0.1:19462 proxy-v2\n')
+        conf.write_text(route.format('127.0.0.1'))
+        path = units / 'units.json'
+        before = [agent.check_spec(spec()),
+                  agent.check_spec(spec(name='rt2', port=19462, publish='127.0.0.2'))]
+        agent.save_specs(str(path), before)
+        [block] = self.blocks()
+        self.run(block, tmp_path)
+        assert [(s['name'], s['publish']) for s in agent.load_specs(str(path))] == [
+            ('rt1', '172.17.0.1'), ('rt2', '127.0.0.2')]
+        assert agent.load_specs(str(path))[0] == dict(before[0], publish='172.17.0.1')
+        assert path.stat().st_mode & 0o777 == 0o600                 # the keys are in it
+        assert [f.name for f in units.iterdir()] == ['units.json']
+        assert conf.read_text() == route.format('172.17.0.1')
+        # the way back: both files as they were
+        front_copy, units_copy = sorted(home.iterdir())
+        assert agent.load_specs(str(units_copy)) == before
+        assert front_copy.read_text() == route.format('127.0.0.1')
+        # the unit is in its new place before the front looks for it there
+        calls = (tmp_path / 'calls').read_text().splitlines()
+        assert calls[:2] == ['systemctl start nekovpn-unit-agent.service',
+                             'systemctl restart server-first-front.service']

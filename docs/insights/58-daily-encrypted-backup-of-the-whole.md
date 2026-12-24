@@ -7,7 +7,7 @@ Until now entry's live `bot.db` (67 MB) had no automated backup, only the copies
 - The first archive went out at 04:58 UTC: 58.4 MB, in two parts. It opened with the owner's key, and every file's sha256 and every database's `integrity_check` matched.
 - **Size:** ~58 MB a day after zstd, so it always comes in two parts. Most of it is Hermes' `state.db` (183 MB raw) and `bot.db` (64 MB); it grows with `state.db`. A run takes ~2 min and 25 s of CPU. The work directory peaks at ~0.5 GB, and seven kept archives take ~410 MB at today's size, so keep about 1 GB free on entry.
 - **Absent, and that is normal:**
-  - entry has no `/etc/shadow-tls*`: its settings are in the unit's ExecStart, which is in the archive and in the facts;
+  - entry has no `/etc/shadow-tls*`: the unit is in the archive, and it reads the password from `/root/.shadowtls_pass.env`, packed since 2026-12-24;
   - exit has no `/etc/iptables`: its live `iptables-save` is in the facts;
   - exit has no `/etc/hy2-auth-relay.env`: the file is optional (§56);
   - the GeoIP city database (127 MB) is over the 20-MB cap, so it is only listed. The bot downloads a missing one itself. The ASN and country databases (18 MB) are packed.
@@ -22,7 +22,7 @@ Until now entry's live `bot.db` (67 MB) had no automated backup, only the copies
   - `entry/entry.tar` and `exit/exit.tar`: each node's files at their own paths (relative to /, owners and modes kept), plus `nekovpn-facts/` (live `iptables-save`, `docker ps` / `inspect` of our containers, `systemctl cat`, package and tool versions, `crontab -l`). `nekovpn-manifest.json` closes each part; a part without it was cut short and is left out.
 - **What goes in** (the item tables in the script; a test keeps `HERMES_SKILLS` equal to the repo's `skills/`):
   - entry: the bot's volume, the local panel's `x-ui.db`, `/opt/vpn-bot/.env` and compose, the sidecars' configs, haproxy, shadow-tls, `/etc/ru-exit`, `/etc/ssh-relay`, iptables and ufw, `/etc/systemd/system`, our root copies, the age public key, Hermes (below), `/opt/site-vpn-kzstomsk`;
-  - exit: `x-ui.db`, compose and `.env`, the panel's certs, `/etc/hysteria`, the units and the entry-hop drop-in, Caddy (`/etc/caddy` and its certificates), `/etc/nekovpn-hop`, `/etc/xhr-exit*`, `/etc/ssh-exit*`, `/etc/exit-dpi.env`, the hy2 relay, tinyproxy, acme.sh (with its Cloudflare token) and `/etc/ssl/{sub,cdn}`;
+  - exit: `x-ui.db`, compose and `.env`, the panel's certs, `/etc/hysteria`, the units and the entry-hop drop-in, Caddy (`/etc/caddy` and its certificates), `/etc/nekovpn*`, `/etc/xhr-exit*`, `/etc/ssh-exit*`, `/etc/exit-dpi.env`, the hy2 relay, tinyproxy, acme.sh (with its Cloudflare token) and `/etc/ssl/{sub,cdn}`;
   - both: `/root/.ssh`, sshd config and host keys (the same fingerprint after a move), crontabs, sysctl, `gai.conf`, docker's `daemon.json`, logrotate, the journald cap, text files in `/usr/local/{bin,sbin}`.
   - Hermes: settings and state only, each path named: `config.yaml`, `.env`, `auth.json`, `SOUL.md`, `memories/`, `cron/`, our skills, consistent copies of `state.db`, `response_store.db` and `kanban.db`, and `/root/hermes-work/AGENTS.md`.
     - Its runtime stays out: v0.23.1 keeps about 1.5 GB in `tools/` (its own Python, node, ffmpeg), plus caches, `logs/`, `sandboxes/`, 44 stock skills, `*.lock` and `*.pid`.
@@ -48,6 +48,10 @@ Until now entry's live `bot.db` (67 MB) had no automated backup, only the copies
   - The installer accepts only an `age1…` public key; a secret key is refused and never echoed. Replacing an installed key needs `--force`. The script refuses to run while the recipients file holds a secret key.
 - **Restore**: `docs/runbooks/backup_restore.md`. Its check block (decrypt, unpack, sha256 of every file against the manifest, `PRAGMA integrity_check` of both databases) runs as written in the tests. Restoring a database means removing the old `-wal`/`-shm` first, or sqlite applies the old journal to the restored file.
 - **Exit's old local timer** (`vpn-bot-backup.timer`, §17) is unchanged: a second, local copy.
+- **What was missing until 2026-12-24.** The item tables named the directories of November, and the services added since kept their settings elsewhere. None of these was in the archive:
+  - exit: `/etc/nekovpn-units` (a unit's Reality key pair: without it every profile that names the unit is dead after a restore), `/etc/nekovpn-transit.env`, `/etc/nekovpn-de-backup`, the front's config, `/etc/hy2-collector*.env`, `/etc/xray-reload.env`, `/etc/ssl/hy2`;
+  - entry: `/etc/nginx`, `/etc/ssl/decoy` and `/etc/ssl/sub-mirror`, `/root/.shadowtls_pass.env`, `/etc/xray-reload.env`, the front's config.
+  - Now both nodes take `/etc/nekovpn*` whole. A test walks every unit file in `systemd/` and fails when a setting it reads is in no item.
 - **Tests**:
   - `tests/unit/test_service_backup.py`: the collector in-process; whole runs of the script as a file with fake ssh / docker / zstd / age and tripwires first in PATH; the restore stand with real `age-keygen` / `age` / `zstd`;
   - `tests/integration/test_backup_send.py`: the sender, the topic, the state and the CLI, on a real sqlite;

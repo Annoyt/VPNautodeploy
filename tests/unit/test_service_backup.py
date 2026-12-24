@@ -18,10 +18,12 @@ block of docs/runbooks/backup_restore.md run as written (skipped without the
 tools, failed with BACKUP_REQUIRE_AGE=1, which CI sets).
 """
 
+import fnmatch
 import importlib.util
 import io
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -1092,6 +1094,74 @@ class TestCollector:
     def test_the_hermes_skills_are_the_repo_ones(self):
         ours = sorted(p.name for p in (REPO / 'skills').iterdir() if p.is_dir())
         assert list(sb.HERMES_SKILLS) == ours
+
+    # What the repo's units and installers read on each node, and what stands
+    # behind the units that are not in the repo (looked up there, 2026-12-24).
+    # Lost with the disk, any of these is a key or a password to make again.
+    NEEDED = {
+        'entry': ('/etc/nekovpn-sf-front.conf', '/etc/nginx/sites-available/decoy.conf',
+                  '/root/.shadowtls_pass.env', '/etc/haproxy/haproxy.cfg', '/etc/ssl/decoy/key.pem',
+                  '/etc/ssl/sub-mirror/key.pem',
+                  '/etc/nekovpn-backup/recipients.txt', '/etc/xray-reload.env'),
+        'exit': ('/etc/nekovpn-units/units.json', '/etc/nekovpn-units.env',
+                 '/etc/nekovpn-sf-front.conf', '/etc/nekovpn-hop/entry-hop.pem',
+                 '/etc/nekovpn-de-backup/known_hosts', '/etc/exit-dpi.env',
+                 '/etc/hy2-auth-relay.env', '/etc/hy2-collector.env',
+                 '/etc/hy2-collector-turbo.env', '/etc/ssl/hy2/key.pem', '/etc/ssl/sub/key.pem'),
+    }
+
+    @staticmethod
+    def packed(items, path):
+        """Is ``path`` one of the items, or under one?"""
+        parents = [str(p) for p in (Path(path), *Path(path).parents)]
+        return any(fnmatch.fnmatchcase(p, i.path) for i in items for p in parents
+                   if p.count('/') == i.path.count('/'))
+
+    @pytest.mark.parametrize('node', ['entry', 'exit'])
+    def test_what_the_services_need_is_packed(self, node):
+        items = {'entry': sb.ENTRY_ITEMS, 'exit': sb.EXIT_ITEMS}[node]
+        assert [p for p in self.NEEDED[node] if not self.packed(items, p)] == []
+
+    @pytest.mark.parametrize('node', ['entry', 'exit'])
+    @pytest.mark.parametrize('where', ['runbook', 'archive'])
+    def test_the_restore_steps_name_it(self, node, where):
+        """Packed is half of it. The steps named neither the front every live
+        user comes through nor the units: both would have stayed down after a
+        restore that followed each step."""
+        text = {'runbook': RUNBOOK.read_text(encoding='utf-8').split('### Узел целиком', 1)[1],
+                'archive': sb.RESTORE_ORDER}[where]
+        after = {'exit': r'\*\*entry(?::\*\*|\*\* \()', 'entry': r'\*\*Новый адрес\*\*'}[node]
+        part = re.split(after, re.split(rf'\*\*{node}(?::\*\*|\*\* \()', text, maxsplit=1)[1])[0]
+        named = [n.rstrip('/') for n in re.findall(r'`((?:etc|root)/[^`\s]+)`', part)]
+        assert len(named) > 5
+        assert [p for p in self.NEEDED[node]
+                if not any(fnmatch.fnmatchcase(p[1:], pattern) for n in named
+                           for pattern in (n, n + '/*'))] == []
+
+    def test_every_setting_a_unit_of_ours_reads_is_packed(self):
+        """A new unit's env or config file does not wait for somebody to
+        remember this list: until 2026-12-24 the units' Reality keys on exit and
+        the fronts' configs were in no archive."""
+        paths = set()
+        for unit in (REPO / 'systemd').glob('*.service'):
+            paths |= {m for m in re.findall(r'(?:EnvironmentFile=-?|--config[ =]|\s-c )(/etc/\S+)',
+                                            unit.read_text())}
+        assert {'/etc/nekovpn-sf-front.conf', '/etc/exit-dpi.env'} <= paths
+        both = sb.ENTRY_ITEMS + sb.EXIT_ITEMS
+        assert sorted(p for p in paths if not self.packed(both, p)) == []
+
+    def test_old_copies_of_a_certificate_stay_out(self, tmp_path, profile):
+        root = tmp_path / 'root'
+        (root / 'etc/ssl/decoy').mkdir(parents=True)
+        (root / 'etc/ssl/decoy/key.pem').write_text('KEY')
+        (root / 'etc/ssl/decoy/key.pem.bak-20261204-140124').write_text('OLD')
+        (root / 'etc/nekovpn-units').mkdir()
+        (root / 'etc/nekovpn-units/units.json').write_text('{}')
+        profile([i for i in sb.ENTRY_ITEMS + sb.EXIT_ITEMS
+                 if i.path in ('/etc/ssl/decoy', '/etc/nekovpn*')][:2])
+        _manifest, tar, _ = run_collect(root)
+        assert 'etc/ssl/decoy/key.pem' in tar and 'etc/nekovpn-units/units.json' in tar
+        assert not [n for n in tar if '.bak-' in n]
 
 
 # ========================================================== the pieces =====

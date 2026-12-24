@@ -20,6 +20,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from bot.services import exit_direct
+
 _PATH = os.path.abspath(os.path.join(
     os.path.dirname(__file__), '..', '..', 'scripts', 'protocol_healthcheck.py',
 ))
@@ -646,8 +648,8 @@ class TestEnv:
         monkeypatch.setattr(hc, 'BOT_ENV', str(env))
         got = hc.collect_env()
         assert got == {'ok': True, 'hy2_sni': 'radar.example.org',
-                       'sub_url': 'https://radar.example.org:8443', 'exit_front': False,
-                       'ru_reach': []}
+                       'sub_url': 'https://radar.example.org:8443', 'exit_front': None,
+                       'exit_mirror': None, 'ru_reach': []}
         assert 'SECRET' not in json.dumps(got)
 
     RADAR_URL, MIRROR = 'https://radar.example.org:8443', 'https://sub.example.org:2096'
@@ -671,6 +673,22 @@ class TestEnv:
         assert hc.entry_sub_url({'SUB_PUBLIC_URL': public, 'SUB_MIRROR_URLS': mirrors,
                                  'ENTRY_PUBLIC_HOST': own}) == looked_at
 
+    @pytest.mark.parametrize('public, mirrors, own, looked_at', [
+        # since 2026-12-23 every link leads to the mirror; before, it was the spare
+        (MIRROR, f'{RADAR_URL},{MIRROR}', 'radar.example.org', ('sub.example.org', 2096)),
+        (RADAR_URL, f'{RADAR_URL}, {MIRROR} ', 'RADAR.example.org', ('sub.example.org', 2096)),
+        ('https://sub.example.org/', '', 'radar.example.org', ('sub.example.org', 443)),
+        # only entry's own, not https, or nothing to tell entry's by
+        (RADAR_URL, RADAR_URL, 'radar.example.org', None),
+        (RADAR_URL, 'http://sub.example.org:2096', 'radar.example.org', None),
+        (MIRROR, RADAR_URL, '', None),
+        (None, None, 'radar.example.org', None),
+    ])
+    def test_the_address_cloudflare_brings_to_exit(self, public, mirrors, own, looked_at):
+        got = hc.exit_mirror_from({'SUB_PUBLIC_URL': public, 'SUB_MIRROR_URLS': mirrors,
+                                   'ENTRY_PUBLIC_HOST': own})
+        assert (got and (got['host'], got['port'])) == looked_at
+
     def test_no_address_of_entrys_is_nothing_to_say(self):
         tls = hc.collect_entry_tls(None)
         assert hc.entry_tls_verdict({'tls_sub': tls}, NOW) == ([], [])
@@ -692,28 +710,73 @@ class TestEnv:
 
 
 class TestExitFront:
-    """The server-first front on exit (§81), watched once the bot sends the app there."""
+    """The server-first front on exit (§81), watched once the bot sends the app
+    there: the service, and what the app meets behind it
+    (tests/integration/test_exit_front_look.py goes that way for real)."""
 
-    ON = {'ok': True, 'exit_front': True}
+    ON = {'ok': True, 'exit_front': {'port': 10022, 'unit': 'rt1'}}
+
+    @staticmethod
+    def c(state, look=None):
+        out = {'services': {hc.FRONT_UNIT: state}}
+        if look is not None:
+            out['front_look'] = look
+        return out
 
     def test_only_where_the_bot_sends_the_app(self):
-        for state in ('inactive', 'failed', None):
-            assert hc.exit_front_verdict({'services': {hc.FRONT_UNIT: state}}, {'ok': True}) == ([], [])
+        for state in ('inactive', 'failed', None, 'active'):
+            assert hc.exit_front_verdict(self.c(state), {'ok': True, 'exit_front': None}) == ([], [])
 
-    def test_up_says_nothing(self):
-        assert hc.exit_front_verdict({'services': {hc.FRONT_UNIT: 'active'}}, self.ON) == ([], [])
+    @pytest.mark.parametrize('host, port, unit, want', [
+        ('exit.example.org', '10022', 'rt1', {'port': 10022, 'unit': 'rt1'}),
+        (' 192.0.2.1 ', ' 10022 ', ' rt1 ', {'port': 10022, 'unit': 'rt1'}),
+        # any of the three missing or unusable: the bot offers no direct server
+        ('', '10022', 'rt1', None), ('h', '', 'rt1', None), ('h', '10022', '', None),
+        ('h', '0', 'rt1', None), ('h', '65536', 'rt1', None), ('h', 'x', 'rt1', None),
+        ('h', '10022', 'rt1"; reboot #', None), ('h', '10022', 'RT1', None),
+        (None, None, None, None),
+    ])
+    def test_the_settings_are_read_as_the_bot_reads_them(self, host, port, unit, want):
+        vals = {'SF_EXIT_HOST': host, 'SF_EXIT_PORT': port, 'SF_EXIT_UNIT': unit}
+        assert hc.exit_front_from(vals) == want
+        config = type('C', (), {k: v or '' for k, v in vals.items()})
+        assert (exit_direct.configured(config) is not None) == (want is not None)
+
+    def test_the_way_is_open(self):
+        assert hc.exit_front_verdict(self.c('active', {'state': 'ok'}), self.ON) == ([], [])
+
+    @pytest.mark.parametrize('at, says', [
+        ('connect', 'порт 10022 не открывается'), ('banner', 'не здоровается'),
+        ('tls', 'TLS через контейнер rt1 не завершается'), ('unit', 'контейнера rt1 на exit нет'),
+        ('else', 'не пропускает'),
+    ])
+    def test_a_running_front_that_lets_nobody_through(self, at, says):
+        """Until 2026-12-24 "active" was all it asked: a front out of slots, or
+        with a dead unit behind it, read as fine."""
+        look = {'state': 'fail', 'at': at, 'error': 'timeout: timed out'}
+        [f], unjudged = hc.exit_front_verdict(self.c('active', look), self.ON)
+        assert unjudged == []
+        assert (f['key'], f['severity'], f['layer']) == ('exit_front', 'critical', 'c')
+        assert says in f['title'] and '(timeout: timed out)' in f['title'] and '§81' in f['title']
+        assert 'nekovpn-unit-agent status' in f['next']
 
     @pytest.mark.parametrize('state', ['inactive', 'failed', 'activating', 'unknown'])
-    def test_down_is_a_warning_cascade_moves_on(self, state):
-        found, unjudged = hc.exit_front_verdict({'services': {hc.FRONT_UNIT: state}}, self.ON)
-        assert unjudged == [] and len(found) == 1
-        f = found[0]
-        assert (f['key'], f['severity'], f['layer']) == ('exit_front', 'warn', 'c')
-        assert state in f['title'] and '§81' in f['title']
+    def test_down_pages(self, state):
+        """A warn never leaves the dashboard, and the payers' calls go with it.
+        Whatever the look says of a service that does not run."""
+        for look in (None, {'state': 'ok'}, {'state': 'fail', 'at': 'connect', 'error': ''}):
+            found, unjudged = hc.exit_front_verdict(self.c(state, look), self.ON)
+            assert unjudged == [] and len(found) == 1
+            f = found[0]
+            assert (f['key'], f['severity'], f['layer']) == ('exit_front', 'critical', 'c')
+            assert state in f['title'] and '§81' in f['title']
 
     def test_not_read_keeps_the_key(self):
-        for c in ({}, {'services': {}}, {'services': {hc.FRONT_UNIT: 'Connection refused'}}):
-            assert hc.exit_front_verdict(c, self.ON) == ([], ['exit_front'])
+        for c in ({}, {'services': {}}, self.c('Connection refused'),
+                  # running, and nobody went the app's way
+                  self.c('active'), self.c('active', {}), self.c('active', {'state': 'error'}),
+                  self.c('active', 'junk')):
+            assert hc.exit_front_verdict(c, self.ON) == ([], ['exit_front']), c
 
     def test_the_report_carries_it(self):
         layers = {'env': self.ON, 'a': {'ok': False}, 'b': {'ok': False},
@@ -722,3 +785,72 @@ class TestExitFront:
         layers['c']['services'] = {}
         assert 'exit_front' in hc.unjudged_for(layers)
         assert hc.FRONT_UNIT in hc.REMOTE_C
+
+
+class TestTheMirrorOnExit:
+    """The users' address Cloudflare brings to exit's Caddy. Every link of the
+    bot leads there since 2026-12-23 (§81), and its certificate, renewed by
+    acme.sh every 60 days, was looked at by nothing."""
+
+    HOST = 'sub.example.org'
+    ON = {'ok': True, 'exit_mirror': {'host': HOST, 'port': 2096}}
+
+    def c(self, state='active', **tls):
+        return {'services': {hc.MIRROR_UNIT: state},
+                'tls_mirror': {'host': self.HOST, 'port': 2096, **tls}}
+
+    def served(self, names, days, **more):
+        return self.c(**{'verified': True, **facts(names, days), **more})
+
+    def one(self, c):
+        [f], unjudged = hc.mirror_tls_verdict(c, self.ON, NOW)
+        assert unjudged == [] and (f['key'], f['layer']) == ('exit_tls:sub', 'c')
+        assert f"{self.HOST}:2096 на exit" in f['title']
+        return f
+
+    def test_a_good_one_is_quiet(self):
+        assert hc.mirror_tls_verdict(self.served([self.HOST], 60), self.ON, NOW) == ([], [])
+        assert hc.mirror_tls_verdict(self.served(['*.example.org'], 60), self.ON, NOW) == ([], [])
+
+    @pytest.mark.parametrize('days, severity', [(hc.CERT_WARN_DAYS - 1, 'warn'),
+                                                (hc.CERT_CRIT_DAYS - 1, 'critical')])
+    def test_a_renewal_that_does_not_come(self, days, severity):
+        f = self.one(self.served([self.HOST], days))
+        assert f['severity'] == severity and f'истекает через {days} дн.' in f['title']
+
+    def test_expired_or_for_another_name(self):
+        for served, says in ((self.served([self.HOST], -1, verified=False), 'истёк'),
+                             (self.served([DUCK], 60, verified=False), DUCK)):
+            f = self.one(served)
+            assert f['severity'] == 'critical' and says in f['title']
+            assert 'через Cloudflare не открываются' in f['title']
+
+    def test_a_stopped_caddy_is_named(self):
+        f = self.one(self.c('failed', error='[Errno 111] Connection refused'))
+        assert f['severity'] == 'critical' and '(caddy: failed)' in f['title']
+        assert 'не отвечает по TLS' in f['title'] and 'systemctl status caddy' in f['next']
+
+    def test_only_where_a_mirror_is_set(self):
+        for env in ({}, None, {'ok': True, 'exit_mirror': None}):
+            assert hc.mirror_tls_verdict(self.c(error='refused'), env, NOW) == ([], [])
+
+    def test_refused_and_not_decoded_still_pages(self):
+        f = self.one(self.c(verified=False, verify_error='bad chain', decode_error='no decoder'))
+        assert f['severity'] == 'critical' and 'bad chain' in f['title']
+
+    def test_not_looked_keeps_the_key(self):
+        for c in ({}, {'tls_mirror': {}}, {'tls_mirror': 'junk'}, self.c()):
+            assert hc.mirror_tls_verdict(c, self.ON, NOW) == ([], ['exit_tls:sub']), c
+
+    def test_the_report_carries_it(self):
+        layers = {'env': self.ON, 'a': {'ok': False}, 'b': {'ok': False},
+                  'c': {'ok': True, **self.c('inactive', error='refused')}}
+        assert 'exit_tls:sub' in [f['key'] for f in hc.findings_for(layers, now=NOW)]
+        assert f'зеркало на exit {self.HOST}:2096: TLS не отвечает (refused)' in hc.cert_lines(layers, NOW)
+        layers['c'] = {'ok': True, **self.served([self.HOST], 60)}
+        assert 'exit_tls:sub' not in [f['key'] for f in hc.findings_for(layers, now=NOW)]
+        assert any(line.startswith(f'зеркало на exit {self.HOST}:2096: {self.HOST} до 2027-02-02')
+                   for line in hc.cert_lines(layers, NOW))
+        layers['c'] = {'ok': True}
+        assert 'exit_tls:sub' in hc.unjudged_for(layers)
+        assert '"caddy"' in hc.REMOTE_C

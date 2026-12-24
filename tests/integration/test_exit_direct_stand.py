@@ -186,15 +186,18 @@ def chain(tmp_path):
         os.chmod(tmp_path, 0o755)
         (unit_dir / 'config.json').write_text(json.dumps(cfg))
         os.chmod(unit_dir / 'config.json', 0o644)
-        r = docker('run', '-d', '--name', names[0], '-p', f"127.0.0.1:{spec['port']}:{spec['port']}/tcp",
+        # on docker's bridge and with the buffers of a real unit, as on exit
+        r = docker('run', '-d', '--name', names[0], '-p', f"{gateway}:{spec['port']}:{spec['port']}/tcp",
+                   *(a for v in agent.SYSCTLS for a in ('--sysctl', v)),
                    '-v', f'{unit_dir}:/etc/xray:ro', agent.DEFAULT_IMAGE, 'run', '-c', '/etc/xray/config.json')
         assert r.returncode == 0, r.stderr
 
         front_port = free_port()
         conf = tmp_path / 'front.conf'
-        conf.write_text((REPO / 'systemd' / 'nekovpn-sf-front-exit.conf.example').read_text()
-                        .replace('0.0.0.0:10022', f'127.0.0.1:{front_port}')
-                        .replace('127.0.0.1:19461', f"127.0.0.1:{spec['port']}"))
+        example = (REPO / 'systemd' / 'nekovpn-sf-front-exit.conf.example').read_text()
+        assert 'route = 0.0.0.0:10022 172.17.0.1:19461 proxy-v2\n' in example
+        conf.write_text(example.replace('0.0.0.0:10022', f'127.0.0.1:{front_port}')
+                        .replace('172.17.0.1:19461', f"{gateway}:{spec['port']}"))
         front = subprocess.Popen([sys.executable, '-I', str(REPO / 'scripts' / 'server_first_front.py'),
                                   '--config', str(conf)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         wait_port(front_port)

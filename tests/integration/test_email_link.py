@@ -15,7 +15,7 @@ import pytest
 
 from bot.core.database import Database
 from bot.models.user import User
-from bot.services import email_link
+from bot.services import email_link, units
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore:Database\\..*is deprecated:DeprecationWarning"
@@ -194,6 +194,21 @@ class TestLink:
             assert conn.execute(
                 "SELECT admin_id, action, target_id, details FROM admin_actions"
             ).fetchall() == [('self', 'email_link_merge', '555', 'from ext_aa')]
+
+    def test_what_a_unit_counted_for_the_key_comes_along(self, db):
+        """§81: the month's traffic through a unit is the key's. Left on the
+        mail row, the app and the bot showed 10 GB of 40 right after the link."""
+        tatiana(db)
+        units.store_report(db, {'node': 'exit', 'units': [], 'online': [], 'traffic': []})
+        with sqlite3.connect(db.db_path) as conn:
+            conn.execute("INSERT INTO unit_traffic (day, node, unit, label, chat_id, up, down) "
+                         "VALUES (?, 'exit', 'rt1', 'n1', 'ext_aa', 1, 30)",
+                         (time.strftime('%Y-%m-%d', time.gmtime()),))
+            conn.execute("INSERT INTO unit_presence (node, unit, label, chat_id, last_seen) "
+                         "VALUES ('exit', 'rt1', 'n1', 'ext_aa', 1700000000)")
+        assert email_link.link(db, '555', 'tat@gmail.com').outcome == 'merged'
+        assert units.month_traffic(db) == {'555': (1, 30)}
+        assert units.seen_since(db, 0) == {'555': 1700000000.0}
 
     def test_a_demo_key_gives_way_to_the_paid_one(self, db):
         tatiana(db)

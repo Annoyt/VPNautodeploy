@@ -16,7 +16,7 @@ from bot.services.lockdown import (
     apply_lockdown_order, front_evidence_enabled, fronted_passes, is_lockdown_active,
     load_lockdown_order,
 )
-from bot.services import probe_rules as _probe_rules
+from bot.services import exit_direct, probe_rules as _probe_rules, units
 from bot.services.notifications import NotificationService
 from bot.services.vpn import VPNService
 from bot.services.account_verification import AccountVerificationService
@@ -1432,6 +1432,8 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
         - ``xray`` — ``(label, seen_at, conns)``: the exit inbound this
           email was last seen on and its accepts in that 5-min report
           (user_presence, fed by exit_dpi_reporter).
+        - ``unit`` — when a unit on exit last saw them (§81): the server
+          past entry, which neither the panel nor exit's report knows.
         - ``hy2`` — ``(last_ts, last_decision, allows_last_hour)``:
           connects, not traffic. Dozens an hour is a reconnect storm —
           the network lets the QUIC handshake through, then drops the
@@ -1448,7 +1450,7 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
                 return None
 
         facts = {'sub_fetch': None, 'panel': ('no_email', None),
-                 'xray': None, 'hy2': None}
+                 'xray': None, 'unit': None, 'hy2': None}
         row = _row("SELECT max(ts) FROM sub_fetches WHERE chat_id = ?", cid)
         facts['sub_fetch'] = _parse_utc(row[0]) if row else None
         if email:
@@ -1457,6 +1459,12 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
             if row and _parse_utc(row[1]):
                 facts['xray'] = (self._PRESENCE_LABEL.get(row[0], row[0]),
                                  _parse_utc(row[1]), int(row[2] or 0))
+        try:
+            seen = units.seen_since(self.db, 0).get(cid)
+            if seen:
+                facts['unit'] = datetime.fromtimestamp(seen, timezone.utc).replace(tzinfo=None)
+        except Exception as e:
+            logger.warning(f"report_failure: units not read: {e}")
         row = _row("SELECT ts, decision FROM hy2_auth_log WHERE chat_id = ? "
                    "ORDER BY ts DESC, id DESC LIMIT 1", cid)
         if row and _parse_utc(row[0]):
@@ -1567,6 +1575,8 @@ class MyKeyAnswerHandler(BaseCallbackHandler):
             label, at, conns = facts['xray']
             seen.append(f"{html.escape(str(label))} {_ago(at, now)} "
                         f"(соединений за 5 мин: {conns})")
+        if facts.get('unit'):
+            seen.append(f"{exit_direct.LABEL} {_ago(facts['unit'], now)}")
         if facts['hy2']:
             at, decision, allows = facts['hy2']
             part = (f"Hy2 {_ago(at, now)}" if decision == 'allow'
@@ -1961,7 +1971,7 @@ class StatsRequestHandler(BaseCallbackHandler):
         if xui is None:
             from bot.services.xui_service import XUIService
             xui = XUIService(self.config)
-        traffic = user_status.read_traffic(xui, user.email)
+        traffic = units.counted(self.db, chat_id, user_status.read_traffic(xui, user.email))
         if traffic:
             text = user_status.stats_text(user, traffic, self.config, lang)
         else:

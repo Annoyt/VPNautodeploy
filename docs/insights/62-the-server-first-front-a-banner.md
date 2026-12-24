@@ -7,11 +7,17 @@ Since about 00:00 UTC on 2026-11-19 users in Russia reach entry's address but no
   - A client that sends first does not. `ssh -v -p 22022` (OpenSSH sends its version at once) times out in `kex_exchange_identification`, although the relay answers from entry in 148 ms.
   - TLS after a server's line passes. A temporary front sent an SSH-like banner, then piped to haproxy :8443. A .NET TLS client read the banner, then did TLS 1.2 to the decoy and fetched 50 332 bytes in 168 ms. The same client straight to :8443 timed out.
 - **The front** (`scripts/server_first_front.py`, stdlib asyncio, config `/etc/nekovpn-sf-front.conf` read as data):
-  - `route = LISTEN TARGET [proxy-v2]`, `banner`, `max_conns`; anything else is refused.
+  - `route = LISTEN TARGET [proxy-v2]`, `banner`, `max_conns`, `max_per_ip`; anything else is refused.
   - Per connection it opens the target (5 s), sends a PROXY v2 header with the user's address on a `proxy-v2` route, writes the banner line, then pipes byte for byte. A clean end is passed on as a half-close.
   - After a half-close the other direction goes on while it moves data. Once it has been idle for `HALF_CLOSE_IDLE_S` (60 s, at most twice that), the front closes both sides and counts the connection as `stale`. While both directions are open there is no limit: keepalive finds a dead peer.
   - A dead target or a full front gives the client no banner, so the app moves on at once.
-  - Nothing is logged per user: a summary line every five minutes (`accepted`, `active`, `refused`, `failed`, `stale`, bytes per route).
+  - Nothing is logged per user: a summary line every five minutes (`accepted`, `active`, `refused`, `capped`, `failed`, `silent`, `stale`, bytes per route).
+- **What one stranger can take (2026-12-24).** The ports are open to the internet. Until then one address could hold every slot: a connection that says nothing stayed for 70 s, and on a copy of exit (512 slots) 520 of them, opened again and again, left 1 of 37 requests of a payer alive.
+  - A connection the target has not answered within `ANSWER_S` (5 s) is closed and counted as `silent`. The app starts its handshake at once after the banner. Under the same attack 37 of 39 requests passed, at the speed of a quiet day.
+  - One address holds a third of `max_conns` at most (170 on exit), or what `max_per_ip` says, against one that does start a handshake. `max_per_ip` has to stay well above what people behind one address need: every site is a connection of its own here, and all of entry's users together held 126 at most in six days.
+  - For entry it is 400 (`systemd/nekovpn-sf-front.conf.example`). A third would be 1365, and about 430 downloads that nobody reads fill the 256 MB the unit may take: the kernel then kills the front with everybody on it. The installer never overwrites `/etc/nekovpn-sf-front.conf`, so on a node that has one the line goes in by hand.
+  - Not covered: many addresses at once.
+- **What a slow client may hold (2026-12-24).** The front read ahead of a client that does not keep up: 256 KB in the process and megabytes in the kernel's buffers. Now 32 KB and 128 KB a side (`READ_MAX`, `WAITING_MAX`). A client that reads nothing makes the front take 0.3 MB from its target instead of 2.7; an upload the target does not take, the same. Over a link of 100 ms the speed stayed: 261 Mbit/s against 268 for one stream. Why it matters on exit: §81.
 - **Half-closed connections and the garbage collector (2026-11-23).** From the start the journal showed «Task was destroyed but it is pending!» for `Front.handle()`: 19 406 times from 11-19 to 11-23, about 5000 a day. That was close to half of the front's 43 000 connections, nearly all of them on :2444.
   - Cause: asyncio's server holds a connection's task only through the client socket's protocol, and the loop holds the protocol only while it polls the socket. After the client's FIN the loop stops reading that socket. The target's protocol holds its reader only by a weak reference. So a connection waiting for the target's answer was held by nothing, and the garbage collector destroyed its task, both pipes and both streams.
   - Effect: the coroutine's `finally` still ran (GeneratorExit from the collector), so the counters went back down and both sockets were closed: 46 fds for about 19 connections, `active` back to 0 at quiet hours. But a client that half-closed lost the rest of its answer.
@@ -28,7 +34,7 @@ Since about 00:00 UTC on 2026-11-19 users in Russia reach entry's address but no
   - The sing-box, links and xray forms never get twins. With the settings unset the profile is byte for byte what it was.
 - **The app** (client repo, `core/neko_server_first.go`, from 0.9.2-neko.5). At load time, after the gateway patch, the core removes the marker and sets `dialer-proxy: neko-server-first`: a local SOCKS5 helper on 127.0.0.1 and a port the system picks. The helper dials with mihomo's dialer (outside the tunnel, like every server connection), drops the banner line (at most 255 bytes, up to its line feed) and hands the connection over. It connects only to the servers the current profile marks, so another app on the phone cannot use it to leave the VPN.
 - **Limits.**
-  - Only NekoVPN on Android: there is no desktop NekoVPN build, and Hiddify, Karing and FlClash cannot wait for a server's line. They need a new address (plan G0).
+  - Only NekoVPN, on Android and since 2026-12-24 on Windows (§84). Hiddify, Karing and FlClash cannot wait for a server's line. They need a new address (plan G0).
   - hy2 (UDP) is not covered.
   - The filter may learn this too; then change the banner, the ports or the method (plan G3).
 - **Rollout** (each step on the owner's word):

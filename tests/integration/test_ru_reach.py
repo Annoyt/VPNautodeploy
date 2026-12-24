@@ -113,26 +113,41 @@ class TestSummary:
     def test_answered_blocked_and_neither(self):
         hc = _hc()
         got = hc.summarize_ru_reach(measurement(OK, TLS_TIMEOUT, CONNECT_TIMEOUT, SLOW, ALERT, RUNNING))
-        assert got == {'probes': 5, 'answered': 1, 'blocked': 2}
+        assert got == {'probes': 5, 'answered': 1, 'blocked': 2, 'broken': 0, 'status': None}
 
     def test_the_mornings_of_2026_12_17_and_19(self):
         hc = _hc()
         assert hc.summarize_ru_reach(measurement(*[TLS_TIMEOUT] * 6)) == {
-            'probes': 6, 'answered': 0, 'blocked': 6}
+            'probes': 6, 'answered': 0, 'blocked': 6, 'broken': 0, 'status': None}
         # DE the same minute: every probe got an answer
         assert hc.summarize_ru_reach(measurement(*[OK] * 6)) == {
-            'probes': 6, 'answered': 6, 'blocked': 0}
+            'probes': 6, 'answered': 6, 'blocked': 0, 'broken': 0, 'status': None}
 
-    def test_any_http_status_is_an_answer(self):
+    @pytest.mark.parametrize('code', [200, 301, 404, 499])
+    def test_a_status_the_bot_or_its_web_server_gives_is_an_answer(self, code):
         hc = _hc()
-        r = dict(OK, statusCode=502)
-        assert hc.summarize_ru_reach(measurement(r))['answered'] == 1
+        got = hc.summarize_ru_reach(measurement(dict(OK, statusCode=code)))
+        assert (got['answered'], got['broken'], got['status']) == (1, 0, None)
+
+    @pytest.mark.parametrize('code', [500, 502, 522, 526, 530])
+    def test_a_fronts_error_is_not_an_answer(self, code):
+        """Until 2026-12-24 a 522 (Cloudflare: the server behind it is dead)
+        read as "answered", so a dead mirror said nothing."""
+        hc = _hc()
+        got = hc.summarize_ru_reach(measurement(dict(OK, statusCode=code)))
+        assert (got['answered'], got['blocked'], got['broken'], got['status']) == (0, 0, 1, code)
+
+    def test_the_error_seen_most_is_named(self):
+        hc = _hc()
+        got = hc.summarize_ru_reach(measurement(*[dict(OK, statusCode=c)
+                                                  for c in (502, 522, 522, 526, 526, 522)]))
+        assert (got['broken'], got['status']) == (6, 522)
 
     def test_junk(self):
         hc = _hc()
-        assert hc.summarize_ru_reach(None) == {'probes': 0, 'answered': 0, 'blocked': 0}
-        assert hc.summarize_ru_reach({'results': [None, {}, {'result': None}]}) == {
-            'probes': 0, 'answered': 0, 'blocked': 0}
+        nothing = {'probes': 0, 'answered': 0, 'blocked': 0, 'broken': 0, 'status': None}
+        assert hc.summarize_ru_reach(None) == nothing
+        assert hc.summarize_ru_reach({'results': [None, {}, {'result': None}]}) == nothing
 
 
 class TestCollector:
@@ -142,7 +157,7 @@ class TestCollector:
         gp = FakeGlobalping([measurement(status='in-progress'), measurement(*[TLS_TIMEOUT] * 6)])
         clock = Clock()
         got = hc.collect_ru_reach([RADAR], request=gp, sleep=clock.sleep, clock=clock)
-        assert got == {'entry_ru:radar.nekoweather.xyz:8443': {'probes': 6, 'answered': 0, 'blocked': 6}}
+        assert got == {'entry_ru:radar.nekoweather.xyz:8443': {'probes': 6, 'answered': 0, 'blocked': 6, 'broken': 0, 'status': None}}
         url, body = gp.calls[0]
         assert url == 'https://api.globalping.io/v1/measurements'
         assert body == {'type': 'http', 'target': 'radar.nekoweather.xyz',
@@ -173,7 +188,7 @@ class TestCollector:
         got = hc.collect_ru_reach([RADAR, de], request=Mixed([measurement(*[OK] * 6)]),
                                   sleep=clock.sleep, clock=clock)
         assert got == {'entry_ru:radar.nekoweather.xyz:8443': None,
-                       'entry_ru:212.60.153.208:443': {'probes': 6, 'answered': 6, 'blocked': 0}}
+                       'entry_ru:212.60.153.208:443': {'probes': 6, 'answered': 6, 'blocked': 0, 'broken': 0, 'status': None}}
 
     def test_a_request_that_fails_is_tried_again(self):
         """2026-12-19: one in three of entry's connections to the API hung in
@@ -196,7 +211,7 @@ class TestCollector:
                    fail=[True, False, False, True, False, False])
         clock = Clock()
         got = hc.collect_ru_reach([RADAR], request=gp, sleep=clock.sleep, clock=clock)
-        assert got == {'entry_ru:radar.nekoweather.xyz:8443': {'probes': 6, 'answered': 0, 'blocked': 6}}
+        assert got == {'entry_ru:radar.nekoweather.xyz:8443': {'probes': 6, 'answered': 0, 'blocked': 6, 'broken': 0, 'status': None}}
         assert [c[1] is not None for c in gp.calls] == [True, True, False, False, False, False]
         assert hc.RU_REACH_REQUEST_S == 8 and hc.RU_REACH_WAIT_S == 60
 
@@ -207,6 +222,34 @@ class TestCollector:
                                   sleep=clock.sleep, clock=clock)
         assert got == {'entry_ru:radar.nekoweather.xyz:8443': None}
         assert hc.RU_REACH_WAIT_S <= clock.t <= hc.RU_REACH_WAIT_S + hc.RU_REACH_POLL_S
+
+    @pytest.mark.parametrize('second, broken', [([OK] * 6, 0), ([dict(OK, statusCode=502)] * 6, 6)])
+    def test_an_error_is_looked_at_once_more(self, second, broken):
+        """A deploy restarts the bot, the six probes ask in that second, and
+        each gets 502: one such look paged the owner."""
+        hc = _hc()
+        gp = FakeGlobalping([measurement(*[dict(OK, statusCode=502)] * 6), measurement(*second)])
+        clock = Clock()
+        got = hc.collect_ru_reach([RADAR], request=gp, sleep=clock.sleep, clock=clock)
+        assert got['entry_ru:radar.nekoweather.xyz:8443']['broken'] == broken
+        assert [c[1] is not None for c in gp.calls] == [True, False, True, False]
+        assert clock.t == 2 * hc.RU_REACH_POLL_S + hc.RU_REACH_AGAIN_S < hc.RU_REACH_WAIT_S
+
+    def test_the_second_look_keeps_to_the_same_wait(self):
+        hc = _hc()
+        gp = FakeGlobalping([measurement(*[dict(OK, statusCode=502)] * 6)]
+                            + [measurement(status='in-progress')] * 100)
+        clock = Clock()
+        got = hc.collect_ru_reach([RADAR], request=gp, sleep=clock.sleep, clock=clock)
+        assert got == {'entry_ru:radar.nekoweather.xyz:8443': None}
+        assert clock.t <= hc.RU_REACH_WAIT_S + hc.RU_REACH_POLL_S
+
+    def test_a_filtered_address_is_looked_at_once(self):
+        hc = _hc()
+        gp = FakeGlobalping([measurement(*[TLS_TIMEOUT] * 5, dict(OK, statusCode=502))])
+        clock = Clock()
+        got = hc.collect_ru_reach([RADAR], request=gp, sleep=clock.sleep, clock=clock)
+        assert got['entry_ru:radar.nekoweather.xyz:8443']['blocked'] == 5 and len(gp.calls) == 2
 
     def test_no_targets_asks_nothing(self):
         hc = _hc()
@@ -221,7 +264,7 @@ class TestCollector:
         monkeypatch.setattr(hc, 'collect_layer_b', lambda env: {'ok': True})
         monkeypatch.setattr(hc, 'collect_layer_c', lambda sni: {'ok': True})
         monkeypatch.setattr(hc, 'collect_hy2_fresh', lambda: {'ok': True})
-        seen = {'entry_ru:radar.nekoweather.xyz:8443': {'probes': 6, 'answered': 0, 'blocked': 6}}
+        seen = {'entry_ru:radar.nekoweather.xyz:8443': {'probes': 6, 'answered': 0, 'blocked': 6, 'broken': 0, 'status': None}}
         asked = []
         monkeypatch.setattr(hc, 'collect_ru_reach', lambda targets: asked.append(targets) or seen)
         layers = hc.collect_all('www.bing.com')
@@ -237,9 +280,10 @@ def env(*targets):
     return {'ok': True, 'ru_reach': list(targets)}
 
 
-def seen(probes, answered, blocked, target=RADAR):
+def seen(probes, answered, blocked, target=RADAR, broken=0, status=None):
     return {'ru_reach': {f'entry_ru:{target[0]}:{target[1]}':
-                         {'probes': probes, 'answered': answered, 'blocked': blocked}}}
+                         {'probes': probes, 'answered': answered, 'blocked': blocked,
+                          'broken': broken, 'status': status}}}
 
 
 class TestVerdict:
@@ -253,8 +297,7 @@ class TestVerdict:
         hc = _hc()
         key = 'entry_ru:radar.nekoweather.xyz:8443'
         for b in ({}, {'ru_reach': None}, {'ru_reach': {key: None}}, {'ru_reach': {}},
-                  seen(3, 0, 3), {'ru_reach': {key: {'probes': 6, 'answered': 0, 'blocked': '6'}}},
-                  {'ru_reach': {key: {'probes': True, 'answered': 0, 'blocked': 6}}}):
+                  seen(3, 0, 3), seen(6, 0, '6'), seen(True, 0, 6), seen(6, 0, 6, broken=None)):
             assert hc.ru_reach_verdict(b, env(RADAR)) == ([], [key]), b
         assert hc.RU_REACH_MIN_RESULTS == 4
 
@@ -270,6 +313,21 @@ class TestVerdict:
                               'у 4 из 6 проб Globalping, ответили 2 — адрес режут (§80)')
         assert f['next'] == hc.RU_REACH_NEXT
         assert hc.ru_reach_verdict(seen(4, 1, 3), env(RADAR))[0]       # 3 of 4
+
+    def test_a_dead_server_behind_an_open_way_pages_with_its_error(self):
+        hc = _hc()
+        assert hc.ru_reach_verdict(seen(6, 3, 0, broken=3, status=522), env(RADAR)) == ([], [])
+        [f], unjudged = hc.ru_reach_verdict(seen(6, 1, 1, broken=4, status=522), env(RADAR))
+        assert unjudged == [] and f['severity'] == 'critical'
+        assert f['key'] == 'entry_ru:radar.nekoweather.xyz:8443'
+        assert f['title'] == ('из РФ radar.nekoweather.xyz:8443 отвечает ошибкой 522: 4 из 6 проб '
+                              'Globalping, ответили 1 — дорога есть, бот за ней не отвечает (§81)')
+        assert f['next'] == hc.RU_BROKEN_NEXT and 'caddy' in f['next']
+
+    def test_half_filtered_and_half_dead_is_still_nobody_getting_through(self):
+        hc = _hc()
+        [f], _ = hc.ru_reach_verdict(seen(6, 2, 2, broken=2, status=502), env(RADAR))
+        assert 'адрес режут' in f['title'] and f['next'] == hc.RU_REACH_NEXT
 
     def test_each_target_on_its_own(self):
         hc = _hc()

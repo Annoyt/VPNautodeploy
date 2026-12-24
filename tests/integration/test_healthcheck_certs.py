@@ -7,7 +7,8 @@
 * exit: the helpers layer C runs (``acme_installs``, ``hy_tls_facts``,
   ``cert_file_facts``) on files laid out as on exit that day, and the whole
   remote script under fake systemctl/docker: what comes back pages, and no
-  password, token or reload command comes back with it;
+  password, token or reload command comes back with it; the users' address
+  exit's Caddy serves (§81), over a real handshake;
 * the bot: a finding of entry's (``entry_tls:sub``, ``entry_fresh:hy2``)
   is kept while entry could not look, and heals once it looks again.
 
@@ -365,7 +366,7 @@ FAKE_FAIL = '#!/bin/sh\nexit 1\n'
 FAKE_TRIPWIRE = '#!/bin/sh\necho "$(basename "$0") $*" >> "$FAKE_STATE/tripwire.log"\nexit 1\n'
 
 
-def run_layer_c(tmp_path, files):
+def run_layer_c(tmp_path, files, mirror=None, ca_file=None):
     fakebin = tmp_path / 'bin'
     fakebin.mkdir()
     fakes = {'systemctl': FAKE_SYSTEMCTL}
@@ -377,10 +378,12 @@ def run_layer_c(tmp_path, files):
         path = fakebin / name
         path.write_text(body)
         path.chmod(0o755)
-    src = hc.GUARD_HELPERS + hc.REMOTE_C % {'sni': 'www.bing.com'}
-    p = subprocess.run([sys.executable, '-c', src], capture_output=True, text=True, timeout=120,
-                       env={'PATH': f'{fakebin}:/usr/bin:/bin', 'FAKE_STATE': str(tmp_path),
-                            'NEKO_ACME_HOME': files['home']})
+    env = {'PATH': f'{fakebin}:/usr/bin:/bin', 'FAKE_STATE': str(tmp_path),
+           'NEKO_ACME_HOME': files['home']}
+    if ca_file:
+        env['SSL_CERT_FILE'] = ca_file          # what "the system's CAs" are there
+    p = subprocess.run([sys.executable, '-'], input=hc.layer_c_script('www.bing.com', None, mirror),
+                       capture_output=True, text=True, timeout=120, env=env)
     assert not (tmp_path / 'tripwire.log').exists()
     return p
 
@@ -409,6 +412,24 @@ class TestLayerCOnExit:
         env = {'ok': True, 'hy2_sni': RADAR}
         assert hc.exit_tls_verdict(c, env, frozenset({'hy2t'}), utcnow()) == ([], [])
         assert hc.acme_verdict(c, env) == ([], [])
+        assert c['tls_mirror'] == {}                  # no mirror in the .env: not looked at
+
+    @pytest.mark.parametrize('names, days_left, severity, says', [
+        (['sub.test'], 60, None, None),
+        (['sub.test'], 3, 'critical', 'истекает через'),      # acme.sh did not renew
+        ([RADAR], 60, 'critical', RADAR),                       # another site's certificate
+    ])
+    def test_the_mirrors_certificate(self, ca, ca_file, serve, tmp_path, names, days_left,
+                                     severity, says):
+        files = lay_out_exit(str(tmp_path), ca, served=RADAR, acme_domains=(RADAR,))
+        mirror = {'host': 'sub.test', 'port': serve(make_leaf(ca, names, days_left=days_left), ca[0])}
+        c = hc.parse_exit_json(run_layer_c(tmp_path, files, mirror, ca_file).stdout)
+        assert c['tls_mirror']['names'] == names
+        assert c['tls_mirror']['verified'] is (names == ['sub.test'])
+        found, unjudged = hc.mirror_tls_verdict(c, {'ok': True, 'exit_mirror': mirror}, utcnow())
+        assert unjudged == [] and [f['severity'] for f in found] == ([severity] if severity else [])
+        if severity:
+            assert found[0]['key'] == 'exit_tls:sub' and says in found[0]['title']
 
 
 # -------------------------------------------------------------------- bot ---

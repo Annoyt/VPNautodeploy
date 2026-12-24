@@ -210,6 +210,12 @@ def _link(conn, chat_id: str, email: str) -> LinkResult:
         tuple(email if c == 'contact_email' else source[c] for c in move) + (chat_id,))
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'subscriptions'").fetchone():
         conn.execute("UPDATE subscriptions SET chat_id = ? WHERE chat_id = ?", (chat_id, source['chat_id']))
+    # The month's traffic through the units and when they saw the key (§81):
+    # both are the key's, and it has just moved. No row can clash, chat_id is
+    # in neither primary key.
+    for table in ('unit_traffic', 'unit_presence'):
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
+            conn.execute(f"UPDATE {table} SET chat_id = ? WHERE chat_id = ?", (chat_id, source['chat_id']))
     conn.execute(
         "INSERT INTO admin_actions (admin_id, action, target_id, details) "
         "VALUES ('self', 'email_link_merge', ?, ?)", (chat_id, f"from {source['chat_id']}"))

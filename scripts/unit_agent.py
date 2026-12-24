@@ -48,7 +48,8 @@ Commands:
     sync                      what the timer runs
     status                    the units, their containers and public params
     new-unit --name N --port P --dest HOST:PORT --sni NAME[,NAME…]
-             [--short-ids K] [--image IMG] [--memory 96m] [--no-proxy-protocol]
+             [--short-ids K] [--image IMG] [--memory 96m] [--publish ADDR]
+             [--no-proxy-protocol]
                               a VLESS + Reality unit with fresh keys; the next
                               sync starts it
     remove-unit --name N      counters read, container and state removed
@@ -83,6 +84,18 @@ LOCK_FILE = "/run/nekovpn-unit-agent.lock"
 DEFAULT_IMAGE = ("ghcr.io/xtls/xray-core:26.6.22@sha256:"
                  "7ec1ff2ea903a1e0999ada29557eadec1447588a59fd3afae64b46f9ae4b7953")
 XRAY_UID = 65532          # the image's own unprivileged user
+# Settings of the container's own network namespace; the host keeps its own.
+# The buffers: left alone, the kernel lets one connection hold 4-6 MB, and
+# exit's 1 GB gives all the connections of the host 52 MB together before it
+# squeezes every one of them. In a copy of exit (2026-12-24) eight downloads
+# of one user left another 4 of its 48 Mbit/s, and a connection like exit's
+# ssh tunnel to entry 1 of 407. Half a megabyte still carries about 60 Mbit/s
+# from a site 35 ms away, one connection. Never for the whole host: the
+# tunnel is one connection for all of entry's users and needs the room.
+IPV6_OFF = "net.ipv6.conf.all.disable_ipv6=1"
+SYSCTLS = (IPV6_OFF,
+           "net.ipv4.tcp_rmem=4096 131072 524288",
+           "net.ipv4.tcp_wmem=4096 16384 524288")
 API_PORT = 10085          # xray's API on the container's own loopback
 INBOUND_TAG = "unit-in"
 CONTAINER_PREFIX = "unit-"
@@ -288,15 +301,16 @@ def dumps(obj) -> str:
 
 def static_hash(spec: dict) -> str:
     """What recreating the container is about: the config without its users,
-    and the image. Users alone change through the API."""
-    blob = dumps(render(spec, {})) + spec["image"] + spec["memory"] + spec["publish"]
+    and what it is started with. Users alone change through the API."""
+    blob = (dumps(render(spec, {})) + spec["image"] + spec["memory"] + spec["publish"]
+            + "\n".join(SYSCTLS))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
 
 def run_params(spec: dict) -> dict:
     """What a container is started with besides its config."""
     return {"image": spec["image"], "memory": spec["memory"], "publish": spec["publish"],
-            "port": spec["port"]}
+            "port": spec["port"], "sysctls": list(SYSCTLS)}
 
 
 def public_params(spec: dict) -> dict:
@@ -423,7 +437,9 @@ class Docker:
         try:
             c = json.loads(out)[0]
             state = c["State"]
-            return {"id": c["Id"], "running": bool(state.get("Running")),
+            # docker calls a container that waits for its next restart running
+            return {"id": c["Id"],
+                    "running": bool(state.get("Running")) and not state.get("Restarting"),
                     "started_at": state.get("StartedAt") or "",
                     "restarts": int(c.get("RestartCount") or 0),
                     "labels": (c.get("Config") or {}).get("Labels") or {},
@@ -703,6 +719,8 @@ class Agent:
         """``params``: what the container is started with besides its config
         (run_params); a rollback passes the previous ones."""
         name = container_name(unit)
+        # started before 2026-12-24: IPv6 off was all there was
+        sysctls = [a for v in params.get("sysctls") or [IPV6_OFF] for a in ("--sysctl", v)]
         self.docker.run(["rm", "-f", name])
         rc, _, err = self.docker.run([
             "run", "-d", "--name", name, "--restart", "unless-stopped",
@@ -711,8 +729,7 @@ class Agent:
             "--security-opt", "no-new-privileges",
             "--memory", params["memory"], "--pids-limit", "256",
             "--log-driver", "json-file", "--log-opt", "max-size=10m", "--log-opt", "max-file=3",
-            "--dns", "1.1.1.1", "--dns", "8.8.8.8",
-            "--sysctl", "net.ipv6.conf.all.disable_ipv6=1",
+            "--dns", "1.1.1.1", "--dns", "8.8.8.8", *sysctls,
             "-p", f"{params['publish']}:{params['port']}:{params['port']}/tcp",
             "-v", f"{d}:/etc/xray:ro",
             params["image"], "run", "-c", "/etc/xray/config.json"])
@@ -890,7 +907,14 @@ class Agent:
             except (UnitError, OSError) as e:
                 failed = True
                 log.error("unit %s: %s", spec["name"], str(e))
-                statuses.append({"name": spec["name"], "kind": spec["kind"], "state": "error",
+                # "error" says the unit still serves its users and only this
+                # round failed; the bot keeps it in the profiles (§81).
+                try:
+                    up = (self.docker.inspect(container_name(spec["name"])) or {}).get("running")
+                except UnitError:
+                    up = True                # docker did not say
+                statuses.append({"name": spec["name"], "kind": spec["kind"],
+                                 "state": "error" if up else "stopped",
                                  "image": spec["image"], "port": spec["port"],
                                  "public": public_params(spec), "error": str(e)[:300]})
         statuses.extend(self.orphans({s["name"] for s in specs}))
@@ -971,7 +995,7 @@ class Agent:
                "dest": args.dest, "server_names": [s.strip() for s in args.sni.split(",")],
                "private_key": priv, "public_key": pub,
                "short_ids": [secrets.token_hex(8) for _ in range(args.short_ids)],
-               "image": image, "memory": args.memory,
+               "image": image, "memory": args.memory, "publish": args.publish,
                "proxy_protocol": not args.no_proxy_protocol}
         spec = check_spec(raw)
         if any(s["name"] == spec["name"] for s in specs):
@@ -1044,6 +1068,9 @@ def main(argv=None, env=None) -> int:
     n.add_argument("--short-ids", type=int, default=2, choices=range(1, 9))
     n.add_argument("--image")
     n.add_argument("--memory", default="96m")
+    n.add_argument("--publish", default="127.0.0.1",
+                   help="the host's address the port is on; docker0's (172.17.0.1) for the "
+                        "front on exit: docker passes loopback through a proxy of its own")
     n.add_argument("--no-proxy-protocol", action="store_true")
     r = sub.add_parser("remove-unit")
     r.add_argument("--name", required=True)

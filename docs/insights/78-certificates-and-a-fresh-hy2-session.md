@@ -12,11 +12,15 @@
   - The alerts that did come every two hours were known noise: dead ws, the direct SSH path, and reality, which is switched off.
 
 **Certificates** (`scripts/protocol_healthcheck.py`). A wrong name, an expired certificate or a chain clients refuse is critical. Fewer than 20 days left (`CERT_WARN_DAYS`) is warn: Let's Encrypt renews at 30, so renewals have failed for days. Fewer than 7 (`CERT_CRIT_DAYS`) is critical.
-- **`entry_tls:sub`, layer B.** The address is `SUB_PUBLIC_URL` (§60). The check makes a TLS handshake on 127.0.0.1 at its port, with its host as SNI and the system's CAs, like a client.
+- **`entry_tls:sub`, layer B.** The address is the first of `SUB_PUBLIC_URL` and `SUB_MIRROR_URLS` whose host is `ENTRY_PUBLIC_HOST` (`entry_sub_url`, §81): the public address may be the mirror on exit. The check makes a TLS handshake on 127.0.0.1 at its port, with its host as SNI and the system's CAs, like a client.
   - If the certificate is refused, a second handshake without verification names what is served instead (`collect_entry_tls`).
   - No https address: nothing to check.
+- **`exit_tls:sub`, layer C (2026-12-24).** Since the bot's links moved to the mirror (§81), they all depend on exit's Caddy and its own certificate, and nothing looked at either.
+  - The same handshake (`tls_look`, in `GUARD_HELPERS`), done on exit against its own loopback, with the name of the address Cloudflare brings there (`exit_mirror_from`).
+  - Cloudflare keeps answering with a certificate of its own when Caddy is dead or its certificate has expired, so a look from outside reads that as fine.
+  - One rule for both addresses (`_address_verdict`). When nothing answers, the title names Caddy's state.
 - **`exit_tls:<unit>`, layer C.** The file is `tls.cert` from each hysteria config: the unit's `-c` path, a YAML block or JSON. The check decodes the first certificate in it (`hy_tls_facts`, `cert_file_facts`).
-  - The name to cover is `HY2_SNI`, else `HY2_HOST`, from the bot's `.env` (`collect_env` reads only those keys and `SUB_PUBLIC_URL`).
+  - The name to cover is `HY2_SNI`, else `HY2_HOST`, from the bot's `.env` (`collect_env` reads only the keys in `ENV_NAMES`).
   - A unit of a protocol switched off in the cascade (hy2t) or a stopped unit serves nobody: nothing to say.
   - What could not be read leaves the key as it was and is named in `exit_tls_unread` (warn).
 - **`acme_paths`, layer C, critical.** acme.sh's per-domain confs `/root/.acme.sh/*/<domain>.conf` are read (`acme_installs`). Only `Le_Domain`, `Le_Alt`, `Le_NextRenewTimeStr` and the four `Le_Real*Path` are read: the file also holds the reload command, and `account.conf` the Cloudflare token.

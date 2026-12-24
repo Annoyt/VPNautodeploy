@@ -3,7 +3,7 @@
 Until now one setting, `WEBAPP_URL`, named both the admins' dashboard and everything users fetch. It pointed at exit's Caddy (`autonekovpn.duckdns.org:9443`). Once exit's IPv4 was blocked from Russia (§59), Russian users could no longer import or refresh a subscription from it, and new installs could not fetch the profile's rule sets.
 
 - **`SUB_PUBLIC_URL`** (env; compose passes it): the base of what users fetch. `bot/utils/public_url.py:public_base_url` returns it, else `WEBAPP_URL`, without a trailing slash; a non-string value counts as unset.
-  - On it: the subscription link (`build_subscription_url`, and so /sub, the key card, the SOS and kit links, letters), the sing-box rule sets, the Clash rule-providers (`/lists/…`), the emergency proxy-provider, the telemetry providers and their `/probe/…` checks, the testers' `/probe-big`, `/open/<token>`, `/app`, `/apk`, and the `/list` overview's "раздаются:" line.
+  - On it: the subscription link (`build_subscription_url`, and so /sub, the key card, the SOS and kit links, letters), the Clash rule-providers (`/lists/…`), the emergency proxy-provider, the telemetry providers and their `/probe/…` checks, the testers' `/probe-big`, `/open/<token>`, `/app`, `/apk`, and the `/list` overview's "раздаются:" line. The sing-box rule sets were on it too; since 2026-12-24 they come from entry's own address (`direct_base_url`, §81).
   - On `WEBAPP_URL`: the dashboard (`/admin`, the `/start` admin button, the Mini App menu button) and the admin link after a bot-token change.
   - `hop_tls.py verify` also checks `SUB_PUBLIC_URL` when it differs from `WEBAPP_URL`.
   - Empty, or equal to `WEBAPP_URL`, every profile is byte for byte what it was.

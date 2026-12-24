@@ -142,7 +142,7 @@ class TestTheServer:
         db.set_setting(units.TESTERS_KEY, '')
         assert exit_direct.server_for(db, _config(**EXIT), user()) is None
 
-    @pytest.mark.parametrize('state', ['stopped', 'spec-failed', 'removed', 'absent'])
+    @pytest.mark.parametrize('state', ['stopped', 'orphan', 'removed', 'absent'])
     def test_a_unit_that_does_not_run_is_no_server(self, db, state):
         report(db, state=state)
         assert exit_direct.server_for(db, _config(**EXIT), user()) is None
@@ -268,6 +268,19 @@ class TestTheHandler:
         assert ('203.0.113.40' in body) is gets       # exit's address goes to nobody else
 
     @pytest.mark.asyncio
+    async def test_entrys_front_switched_off_does_not_take_it_along(self, db, monkeypatch):
+        """It shares nothing with entry. Until 2026-12-24 it was offered only
+        while entry's front served something: with the front switched off, or
+        entry on an address that needs none, every payer would have lost it
+        at the next refresh."""
+        report(db)
+        srv = self._server(db, monkeypatch, SF_REALITY_PORT='', SF_STLS_PORT='')
+        marked = [p['name'] for p in json.loads(await self._fetch(srv))['proxies'] if p.get(MARKER)]
+        assert marked == ['u1-exit-sf']
+        old = await self._fetch(srv, 'NekoVPN/v0.9.2-neko.4 clash-verge Platform/android')
+        assert '203.0.113.40' not in old
+
+    @pytest.mark.asyncio
     async def test_a_user_the_unit_does_not_carry_never_sees_exits_address(self, db, monkeypatch):
         report(db)
         db.set_setting(units.TESTERS_KEY, '777')
@@ -306,9 +319,9 @@ def test_compose_passes_the_settings():
 def test_the_example_front_leads_to_the_runbooks_unit():
     """exit's example route, the runbook's unit and the bot's settings name one port each."""
     conf = (REPO / 'systemd' / 'nekovpn-sf-front-exit.conf.example').read_text()
-    listen, target = re.search(r'^route = 0\.0\.0\.0:(\d+) 127\.0\.0\.1:(\d+) proxy-v2$', conf, re.M).groups()
+    listen, target = re.search(r'^route = 0\.0\.0\.0:(\d+) 172\.17\.0\.1:(\d+) proxy-v2$', conf, re.M).groups()
     runbook = (REPO / 'docs' / 'runbooks' / 'unit_agent.md').read_text()
-    assert f'--name rt1 --port {target}' in runbook
+    assert f'--name rt1 --port {target} --publish 172.17.0.1 ' in runbook
     assert f'SF_EXIT_PORT={listen}' in runbook
     assert f'SF_EXIT_PORT={listen}' in (REPO / '.env.example').read_text()
     assert SubscriptionService.SERVER_FIRST_MARKER == MARKER
