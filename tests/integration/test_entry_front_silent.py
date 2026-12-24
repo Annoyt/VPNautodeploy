@@ -79,6 +79,19 @@ class TestReader:
         # exactly 120 min ago is in the window, 121 is not; every stamped line counts as read
         assert hc.parse_front_log(lines, since) == (0, 1, 5)
 
+    def test_a_client_the_waiting_front_let_go_is_a_silent_one(self):
+        """§86: with the front on, a client whose every byte was eaten never
+        comes to the main haproxy; the front's own line stands for it. One cut
+        in the middle of its ClientHello does come, and is in xray_in's lines."""
+        hc = _hc()
+        lines = [
+            line(5, frontend='wait_https', backend='wait_https/<NOSRV>', sent='0'),
+            line(5, frontend='wait_https', backend='wait_https/<NOSRV>', sent='0', client='127.0.0.1:1'),
+            line(5, frontend='wait_stls', backend='wait_stls/<NOSRV>', sent='0'),    # :443
+            line(6, sent='0'), line(7, sent='6004'),
+        ]
+        assert hc.parse_front_log(lines, NOW - timedelta(minutes=120)) == (1, 2, 5)
+
     def test_lines_it_does_not_understand(self):
         hc = _hc()
         since = NOW - timedelta(hours=2)
@@ -112,7 +125,7 @@ class TestCollector:
         got = hc.collect_entry_front(paths=(str(old), str(cur)), now=NOW)
         assert got == {'window_min': 120, 'data': 1, 'zero': 3}
         assert hc.FRONT_LOGS == ('/var/log/haproxy.log.1', '/var/log/haproxy.log')
-        assert hc.FRONT_NAME == 'xray_in' and hc.FRONT_WINDOW_MIN == 120
+        assert hc.FRONT_NAMES == ('xray_in', 'wait_https') and hc.FRONT_WINDOW_MIN == 120
 
     def test_only_the_tail_is_read_and_a_cut_line_is_not_counted(self, tmp_path):
         hc = _hc()

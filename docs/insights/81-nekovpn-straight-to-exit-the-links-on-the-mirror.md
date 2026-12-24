@@ -17,6 +17,7 @@ Entry's address, 157.22.231.40, had been filtered from Russia since 2026-12-15 (
 
 - **exit `:22`**, where sshd speaks first: the bytes of all 12 probes reached sshd (12 «invalid format» lines), and 7 of the 12 saw its banner. The probes speak at once, so this is the hard case.
 - So exit's address is filtered like entry's: a connection in which the server speaks first passes. DE's is dropped at the TCP handshake, so nothing on DE can help.
+  Measured closer on 2026-12-24 (§86): in Tomsk, MTS, MGTS and one Vimpelcom network a second filter on exit's address drops a ClientHello after the banner too. There this path most likely does not work, and entry's does.
 - DE had moved to 217.216.141.245, and the profiles still name its old address.
 - The plain list of Russian probes is mostly datacentres. It had called DE fine on 2026-12-19, 12 of 12.
 

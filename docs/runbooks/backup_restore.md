@@ -308,7 +308,8 @@ ssh vpn-exit 'rm -f /root/restore-exit.tar'
    `nekovpn-facts/systemctl-cat.txt` (`/etc/shadow-tls*` на entry нет). Затем
    `etc/iptables/rules.v4`.
 3. `/opt/vpn-bot`: код из репо (`scripts/deploy_to_entry.sh`), `.env` и `docker-compose.yml` из
-   архива. Том бота — по шагу «bot.db» выше, затем сам бот.
+   архива. Том бота — по шагу «bot.db» выше, затем сам бот. Приём обычных клиентов —
+   `install_wait_front.sh` (§86): его файлы только в репо, а его юнит из архива без них не встанет.
 4. RU-зона (`etc/ru-exit`, затем `setup_ru_exit.sh`) и ssh-relay (`etc/ssh-relay`, затем
    `setup_ssh_entry_relay.sh`).
 5. Сайдкары проб: `opt/vpn-bot/probe-proxy*`.
