@@ -7,7 +7,7 @@ The probes, the alert tick and the healthcheck all run on entry and speak throug
 
 Plan G8 gives the job to a watchdog on Telegram Serverless. On 2026-12-23 the owner had no access to that platform: Telegram opens it per bot on request, and BotFather's waitlist has no dates. The watchdog does not need it. This section is the watchdog on our own server.
 
-**State on 2026-12-24.** The watchdog's own half is in the repo: the script, its unit and timer, the installer, the forward in DE's tunnel unit, the runbook. Nothing is installed on any server. The bot's half (part 10 of the flow: the token through the dashboard, the `/health` field) is drawn and not built.
+**State on 2026-12-24.** Both halves are in the repo. The watchdog's: the script, its unit and timer, the installer, the forward in DE's tunnel unit, the runbook. The bot's: the dashboard block «Сторож бота», the route the watchdog asks, the `/health` field. Nothing is installed on any server and the bot is not deployed with it.
 
 ## Where it runs and what it asks
 
@@ -19,7 +19,7 @@ Plan G8 gives the job to a watchdog on Telegram Serverless. On 2026-12-23 the ow
   - both answer: fine;
   - one answers: «the bot is alive, one path is down»;
   - none: «nothing answers»;
-  - the bot answers but its `/health` says Telegram has not answered it for 180 s: «alive but mute». The field is `telegram.ok_age_s`. The bot does not send it yet, and a bot without it is never mute.
+  - the bot answers but its `/health` says the Bot API gave it no good answer for 180 s: «alive but mute». The field is `telegram.ok_age_s`; a bot without it (an older deploy) is never mute.
 
 ## Why this design
 
@@ -63,9 +63,24 @@ The owner's word of 2026-12-24: the second bot's token goes in through chat or t
 - **It makes a key** on DE (32 random bytes, 0600, never printed) and prints its sha256. The bot will be given that fingerprint, never the key.
 - **Every run the watchdog asks the bot for its settings**: `GET /api/watchdog/settings?have=<version>` with `Authorization: NekoWatchdog <key>`, over the `de` path alone. The config refuses a settings path without a pinned certificate: through Cloudflare the key and the token would be read in the middle.
 - **A newer version is written to `settings.json`** (0600, the unit's own user), and the same run names it back, so the bot can forget the token.
-- **Today's bot has no such route.** The question is a quiet 404, checked against the real bot.
 - **Root's manual file** (`/etc/nekovpn-bot-watchdog/manual-settings.json`) wins when it holds a token: for the day the bot does not come back.
-- **The bot's half is part 10 of the flow and is not built:** the dashboard block «Сторож бота», the token sealed on the page as the main bot's is (§54), held in memory for at most 15 minutes, handed out only to the right key and only to a request that came through no proxy.
+
+**The bot's half** (`bot/services/watchdog_link.py`, Settings → «Сторож бота» in the dashboard):
+- **The page seals the token** as it seals the main bot's (§54), and sends neither the main bot's token nor a request without a fingerprint.
+- **The bot checks before it keeps anything:**
+  - it is another bot's token. The main bot's must never leave entry, and a watchdog that speaks with it says nothing once it is revoked;
+  - Telegram accepts it (getMe through the bot's proxies);
+  - it can post: a test line goes to the topic with it. A bot that was not added to the forum is found at the form, not at the first outage.
+- **What is kept:** the chat, the topic, the watchdog bot's name, the fingerprint and a version number in `app_settings`; an audit row. The token is held in the process's memory only, for 15 minutes at most. No setting, no audit row, no log line and no answer to the dashboard carries it; it reaches neither entry's disk nor the backup.
+- **What the watchdog is handed:**
+  - 404, in the words of a route that is not there, until a fingerprint was given;
+  - 403 to any other key, and to any request with a header a proxy adds (`X-Forwarded-For`, `CF-Ray` and the like): through exit's Caddy and Cloudflare the token would be read on the way;
+  - to the right key, the new version: the chat, the topic and the token together.
+- **A version never travels without its token.** Once the token is gone from the bot (nobody came in time, the bot restarted), the watchdog is told nothing new and the block asks for the token again. So when the watchdog names a version back, it holds that version's token: the bot drops its copy and writes down when it was taken, also when it restarted in between.
+- **Every change comes with the token.** The bot does not keep it, so it cannot test another topic without it, and a reinstalled DE has neither key nor token.
+- **The bot sees the watchdog.** The block shows when it last asked: «на связи N с назад». There is no alert on it.
+
+**`/health` says how Telegram hears the bot.** `telegram.ok_age_s` is the seconds since the Bot API last gave the bot a 2xx answer, counted from its first request while none has come. The long poll returns every 30 s with or without updates, so on a healthy bot it stays under a minute. A process that never called Telegram says nothing. Dead proxies and a revoked token read the same: no good answer.
 
 ## The unit
 
@@ -78,7 +93,7 @@ The owner's word of 2026-12-24: the second bot's token goes in through chat or t
 
 ## What it does not see
 
-- **The watchdog itself down.** The bot pages a dead DE (`protocol_down:de`). A stopped timer nobody sees until the bot's half shows when the watchdog last asked.
+- **The watchdog itself down.** The bot pages a dead DE (`protocol_down:de`). A stopped timer shows only in the dashboard block («не выходил на связь N мин»); nothing pages it.
 - **An outage that takes DE and exit together.** The bot then has no way to Telegram and the watchdog is down. A second watchdog outside our servers covers that (G8, when the platform opens).
 - **A filter between users and entry.** The watchdog reaches the bot from abroad through tunnels; what users in Russia see is G6 (§80).
 
@@ -94,6 +109,9 @@ The owner's word of 2026-12-24: the second bot's token goes in through chat or t
 - `tests/unit/test_install_bot_watchdog_sh.py`: the installer under a fake `systemctl` and tripwires: the key made once and never printed, no token asked, a private key never taken for the pin, nothing written when a check fails, the units' hardening, the run's limits under the unit's.
 - `tests/unit/test_install_revssh_sh.py`: DE's forward, and the port that something else holds.
 - `tests/unit/test_bot_watchdog_runbook.py`: the runbook names what exists.
-- 51 mutants of the script on a throwaway copy: 49 killed at once, the other two after a test was added for each (an error status with a «healthy» body; a state file of another version).
+- `tests/integration/test_watchdog_link.py` (real sqlite, the real WebAppServer for the routes): every refusal of the form keeps nothing; the token on no disk, in no log and in no answer; the handout to the right key only and never through a proxy; a version only with its token; a restart between the handout and the answer; `/health`'s field.
+- The stand again, both ends real: a token given to the bot's service is fetched by the script over the pinned listener, written on its side, named back and forgotten by the bot; another key gets nothing; the bot's word on Telegram reads as mute.
+- `TestWatchdogSettings` in `tests/e2e`: Chromium seals the token, the bot opens it, the watchdog's question fetches it and the page says so; the main bot's token and a missing fingerprint never leave the page.
+- Mutants on throwaway copies. 51 of the script: 49 killed at once, the other two after a test was added for each (an error status with a «healthy» body; a state file of another version). 44 of the bot's half (the service, its routes, the Telegram age): 42 killed at once; one needed a test (a 200 from Telegram's side without `ok: true`), and one was no mutant as written and was killed once it noted the caller before the key check.
 
 **Install:** `docs/runbooks/bot_watchdog.md`, each step on the owner's word.

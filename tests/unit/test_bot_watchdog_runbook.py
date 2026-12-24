@@ -111,8 +111,23 @@ def test_the_commands_by_hand_are_ones_the_wrapper_allows():
     assert used and used <= set(allowed), used - set(allowed)
 
 
-def test_it_says_what_is_not_built_yet():
-    # the dashboard block is part 10 of the flow; until the bot has it the
-    # runbook must not send anyone to look for it
-    if not (REPO / 'bot' / 'services' / 'watchdog_link.py').exists():
-        assert 'does not have this block yet' in RUNBOOK
+def test_the_dashboard_step_names_what_the_page_and_the_bot_have():
+    page = (REPO / 'bot' / 'webapp' / 'index.html').read_text(encoding='utf-8')
+    script = (REPO / 'bot' / 'webapp' / 'app.js').read_text(encoding='utf-8')
+    # the block's title and its button, as the page spells them
+    for words in ('Сторож бота', 'Подключить сторожа'):
+        assert words in RUNBOOK and words in page
+    # what the block says when the watchdog has the token, and when it last asked
+    for words in ('Сторож забрал токен', 'на связи'):
+        assert words in RUNBOOK and words in script
+    # the journal lines it quotes are the watchdog's own
+    source = WATCHDOG.read_text(encoding='utf-8')
+    assert 'taken from the bot' in source and "refused the watchdog's key" in source
+    for quoted in ('settings version N taken from the bot', "the bot refused the watchdog's key"):
+        assert quoted in RUNBOOK
+    # and the hello it promises is the one the watchdog sends
+    assert wd.hello(wd.fresh_state(), [], 0).splitlines()[0].startswith('🛡 Сторож бота подключён')
+    assert '🛡 Сторож бота подключён' in RUNBOOK
+    # the bot's token lifetime, in minutes, as the runbook states it
+    from bot.services import watchdog_link
+    assert f'for {watchdog_link.PENDING_TTL_S // 60} minutes at most' in RUNBOOK

@@ -11,10 +11,13 @@ Every step on prod needs the owner's «да» first. DE hosts other people's ser
 | entry | two lines in sshd's block for `nekovpn-de` | the backup of that file |
 | DE | the tunnel's unit with its `-L` forward | the backup of the old unit |
 | DE | the watchdog: a copy of the script, its config, its key, two units | `--disable`, then the files below |
-| the dashboard | the watchdog bot's token and the topic | not built yet: part 10 |
+| the bot on entry | a deploy with the «Сторож бота» block and its routes | a deploy of the commit before |
+| the dashboard | the watchdog bot's token, the topic, the key's fingerprint | a new entry replaces the old one |
 
 ## Before
 
+- **The bot answers the watchdog's routes:** `./scripts/deploy_to_entry.sh` with this change. Until then the dashboard has no «Сторож бота» block, the watchdog's question for its settings gets a 404, and `/health` says nothing about Telegram; the watchdog itself runs either way.
+- **The watchdog's own bot:** @BotFather → `/newbot`, then add it to the forum group, with the right to write in the topic. The owner does this; its token goes into the dashboard in step 4 and nowhere else.
 - **The hop's certificate**, the public half, read on entry:
   ```bash
   ssh entry 'docker exec -w /app vpn-bot python3 scripts/hop_tls.py show --pem' > /tmp/entry-hop.pem
@@ -85,7 +88,15 @@ The journal is quiet while every path answers. Without a token the watchdog coun
 
 ## 4. The token and the topic
 
-**Through the dashboard** (part 10 of the flow): Settings → «Сторож бота», the token, the topic and the fingerprint from step 3. On 2026-12-24 the bot does not have this block yet. Once it has, the watchdog fetches its settings within a minute and posts «🛡 Сторож бота подключён» to the topic from DE.
+**Through the dashboard** (part 10 of the flow), by the owner: Settings → «Сторож бота».
+1. Paste the watchdog bot's token, the topic's number (the one the bot's alerts go to is offered) and the fingerprint from step 3.
+2. «Подключить сторожа». The bot checks that it is another bot's token, asks Telegram, and posts a test line to the topic with it. A bot that was not added to the group is refused here, with Telegram's own words.
+3. Within a minute or two the watchdog fetches the token over DE's tunnel, the block says «Сторож забрал токен», and the watchdog posts «🛡 Сторож бота подключён» to the topic from DE.
+
+- The bot holds the token in memory only, for 15 minutes at most. If the watchdog did not come (the tunnel was down, the fingerprint is another host's), the block asks for the token again.
+- The block also says when the watchdog last asked: «на связи N с назад». A watchdog that is installed and running asks every minute.
+- A change of the topic, a new token or a reinstalled DE (a new fingerprint) is the same form again, with the token.
+- In the journal on DE: `settings version N taken from the bot`. `the bot refused the watchdog's key` means the fingerprint in the dashboard is not this host's: `nekovpn-bot-watchdog fingerprint`.
 
 **By hand**, for the day the bot does not come back. Root on DE writes the file the watchdog reads before anything the bot gave it:
 
