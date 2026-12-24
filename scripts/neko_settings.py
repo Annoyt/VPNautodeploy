@@ -6,6 +6,7 @@
                                                -> bot/neko/settings.json
     python3 scripts/neko_settings.py verify   the signed file, with PUBLIC_KEY
     python3 scripts/neko_settings.py show     what the app gets
+    python3 scripts/neko_settings.py check    which addresses serve it now
 
 Runs on the dev machine, never on the server: the private key lives in
 ~/.config/nekovpn-signing (next to the APK signing key) and nowhere else, so
@@ -23,11 +24,14 @@ remote_settings.dart and AGENTS.md section 40.
 
 import argparse
 import base64
+import ipaddress
 import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,7 +46,7 @@ PUBLIC_KEY = 'ID6b87cc4SRPMv/CW3y0cvHh3TRvyK7ytx6/6Db6R7I='
 
 _VERSION = re.compile(r'^\d+\.\d+\.\d+-neko\.\d+$')
 FIELDS = {'schema', 'endpoints', 'min_version', 'message', 'flags',
-          'bypass_apps', 'mail'}
+          'bypass_apps', 'mail', 'hosts', 'copies', 'sub_origins'}
 # bypass_apps (docs/NEKO6_PLAN.md D1): Android packages the app sends past
 # the VPN, the services on Russia's white lists. Older apps skip the field.
 _PACKAGE = re.compile(r'[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+')
@@ -53,6 +57,70 @@ MAX_BYPASS_APPS = 300
 _MAIL = re.compile(r'[A-Za-z0-9_+-]+(\.[A-Za-z0-9_+-]+)*'
                    r'@([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,63}')
 MAX_MAIL = 254
+# The address book: where the app turns when our own addresses are out of
+# reach. Older apps skip all three fields.
+#
+# hosts: spare addresses of a name of ours. The app asks DNS first, as
+# always, and dials these only when that got it nowhere: entry's address
+# lives for weeks (§80), and an app that preferred a remembered one would
+# stay on the dead address after a move that is one DNS record today.
+# Entry's name only: the others' addresses are Cloudflare's, not ours.
+HOST_NAMES = {'radar.nekoweather.xyz'}
+MAX_HOST_IPS = 4
+MAX_HOST_DAYS = 90
+_DAY = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}')
+# copies: this signed file outside our servers, whole addresses.
+# sub_origins: where /sub/<token> is served, for a profile whose own address
+# and mirrors do not answer.
+_HTTPS = r'https://([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(:[0-9]{1,5})?'
+_ORIGIN = re.compile(_HTTPS)
+_FILE_URL = re.compile(_HTTPS + r'(/[A-Za-z0-9._~@-]+)+')
+MAX_COPIES = 5
+MAX_SUB_ORIGINS = 5
+CHECK_TIMEOUT_S = 10
+
+
+def _check_urls(name, urls, shape, limit, what):
+    if not isinstance(urls, list) or not 1 <= len(urls) <= limit:
+        raise ValueError(f'{name}: 1-{limit} {what}')
+    for url in urls:
+        if not (isinstance(url, str) and shape.fullmatch(url)):
+            raise ValueError(f'{name}: {url!r:.120} is not one of the {what}')
+    if len(set(urls)) != len(urls):
+        raise ValueError(f'{name}: an address is listed twice')
+
+
+def _public_ipv4(value):
+    try:
+        return isinstance(value, str) and ipaddress.IPv4Address(value).is_global
+    except ValueError:
+        return False
+
+
+def _day(value):
+    """The date of a YYYY-MM-DD string, None for anything else."""
+    try:
+        return (date.fromisoformat(value)
+                if isinstance(value, str) and _DAY.fullmatch(value) else None)
+    except ValueError:
+        return None
+
+
+def _check_hosts(hosts):
+    if not isinstance(hosts, dict):
+        raise ValueError('hosts: {name: {"ips": [...], "until": "YYYY-MM-DD"}}')
+    for name, spare in hosts.items():
+        if name not in HOST_NAMES:
+            raise ValueError(f'hosts: {name!r:.80} is not one of {sorted(HOST_NAMES)}')
+        if not isinstance(spare, dict) or set(spare) != {'ips', 'until'}:
+            raise ValueError(f'hosts: {name}: {{"ips": [...], "until": "YYYY-MM-DD"}}')
+        ips = spare['ips']
+        if (not isinstance(ips, list) or not 1 <= len(ips) <= MAX_HOST_IPS
+                or not all(_public_ipv4(ip) for ip in ips) or len(set(ips)) != len(ips)):
+            raise ValueError(f'hosts: {name}: ips: 1-{MAX_HOST_IPS} different public '
+                             'IPv4 addresses')
+        if _day(spare['until']) is None:
+            raise ValueError(f'hosts: {name}: until: a day, YYYY-MM-DD')
 
 
 def validate(settings):
@@ -111,6 +179,14 @@ def validate(settings):
             isinstance(mail, str) and len(mail) <= MAX_MAIL and _MAIL.fullmatch(mail)):
         raise ValueError(f'mail: null or the service mailbox, name@example.com '
                          f'(it goes into a mailto: link), not {mail!r:.80}')
+    if 'hosts' in settings:
+        _check_hosts(settings['hosts'])
+    if 'copies' in settings:
+        _check_urls('copies', settings['copies'], _FILE_URL, MAX_COPIES,
+                    'https addresses of a file, no login, no query')
+    if 'sub_origins' in settings:
+        _check_urls('sub_origins', settings['sub_origins'], _ORIGIN, MAX_SUB_ORIGINS,
+                    'https origins, no path')
 
 
 def decode(signed):
@@ -140,8 +216,40 @@ def current_version(path=SIGNED):
 
 def build_doc(settings, version, now=None):
     validate(settings)
-    stamp = (now or datetime.now(timezone.utc)).strftime('%Y-%m-%dT%H:%M:%SZ')
-    return {**settings, 'version': version, 'signed_at': stamp}
+    now = now or datetime.now(timezone.utc)
+    # Only here, not in validate(): a committed file stays valid as it ages.
+    for name, spare in (settings.get('hosts') or {}).items():
+        if not now.date() < _day(spare['until']) <= now.date() + timedelta(days=MAX_HOST_DAYS):
+            raise ValueError(f'hosts: {name}: until {spare["until"]}: a day after today, '
+                             f'at most {MAX_HOST_DAYS} days ahead')
+    return {**settings, 'version': version, 'signed_at': now.strftime('%Y-%m-%dT%H:%M:%SZ')}
+
+
+def addresses(doc):
+    """Every address the app can take the signed file from, in its order."""
+    return [f'{e}/neko/settings' for e in doc['endpoints']] + list(doc.get('copies') or [])
+
+
+def _fetch(url):
+    request = urllib.request.Request(url, headers={'User-Agent': 'neko-settings-check'})
+    with urllib.request.urlopen(request, timeout=CHECK_TIMEOUT_S) as r:
+        return r.read(1 << 20)
+
+
+def check(doc, fetch=_fetch, public_key=None):
+    """``[(url, version or None, what is wrong or None)]`` for every address of
+    ``doc``: the version it serves with a good signature. All at once: a
+    filtered address answers only with its timeout."""
+    def one(url):
+        try:
+            served = verify(json.loads(fetch(url)), public_key=public_key)['version']
+        except Exception as e:                # noqa: BLE001 - one dead address of several
+            return url, None, f'{type(e).__name__}: {e}'.rstrip(': ')[:120]
+        wrong = None if served == doc['version'] else f'this file is version {doc["version"]}'
+        return url, served, wrong
+    urls = addresses(doc)
+    with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        return list(pool.map(one, urls))
 
 
 def sign_doc(doc, private_key):
@@ -168,7 +276,7 @@ def _public_b64(private_key):
 
 def main(argv=None, out=sys.stdout):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('command', choices=['keygen', 'sign', 'verify', 'show'])
+    ap.add_argument('command', choices=['keygen', 'sign', 'verify', 'show', 'check'])
     args = ap.parse_args(argv)
 
     if args.command == 'keygen':
@@ -203,6 +311,14 @@ def main(argv=None, out=sys.stdout):
         return 0
 
     signed = json.loads(SIGNED.read_text(encoding='utf-8'))
+    if args.command == 'check':
+        rows = check(verify(signed))
+        for url, version, wrong in rows:
+            got = 'no answer' if version is None else f'version {version}'
+            print(f'{"OK  " if wrong is None else "FAIL"} {url}: {got}'
+                  + (f' ({wrong})' if wrong else ''), file=out)
+        return 0 if all(wrong is None for _, _, wrong in rows) else 1
+
     doc = verify(signed) if args.command == 'verify' else decode(signed)[0]
     print(json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True), file=out)
     if args.command == 'verify':

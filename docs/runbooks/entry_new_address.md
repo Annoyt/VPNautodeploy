@@ -93,6 +93,7 @@ ssh entry 'docker restart probe-proxy probe-proxy-mihomo'
 ## 5. Elsewhere
 
 - The dev machine: `HostName` of `Host entry` in `~/.ssh/config`.
+- The app's spare addresses (§40): `hosts` in `bot/neko/settings.source.json`, the new address for `radar.nekoweather.xyz`. Then sign, merge and deploy. Drop the old address: the filter keeps it.
 - The owner:
   - the MikroTik of the kzstomsk site dials SSTP by address (`/interface sstp-client set sstp-vpn connect-to=NEW`);
   - the cavitator's `PUBLIC_IP` is set in its own project.

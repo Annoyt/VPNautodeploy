@@ -236,5 +236,13 @@
   "youdrive.today",
   "znanie.akademiya"
  ],
- "mail": "grumpycat.ing@gmail.com"
+ "mail": "grumpycat.ing@gmail.com",
+ "copies": [
+  "https://raw.githubusercontent.com/Annoyt/VPNautodeploy/main/bot/neko/settings.json",
+  "https://cdn.jsdelivr.net/gh/Annoyt/VPNautodeploy@main/bot/neko/settings.json"
+ ],
+ "sub_origins": [
+  "https://sub.nekoweather.xyz:2096",
+  "https://radar.nekoweather.xyz:8443"
+ ]
 }
