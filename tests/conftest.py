@@ -4,12 +4,68 @@ import json
 import os
 import sqlite3
 import tempfile
+from pathlib import Path
+from time import monotonic
 
 import pytest
 import pytest_asyncio
 
 # Configure pytest-asyncio
 pytest_plugins = ('pytest_asyncio',)
+
+
+def _pressure_file(cgroup='/proc/self/cgroup', root='/sys/fs/cgroup'):
+    """Where the kernel counts how long processes wait for memory. This run's
+    own cgroup feels both a machine and a container that ran out of it; a
+    kernel without cgroup v2 counts the whole machine only."""
+    try:
+        path = Path(cgroup).read_text().rpartition('0::/')[2].strip()
+        own = Path(root, path, 'memory.pressure')
+        if own.is_file():
+            return own
+    except OSError:
+        pass
+    return Path('/proc/pressure/memory')
+
+
+MEMORY_PRESSURE = _pressure_file()
+_test_began = pytest.StashKey()
+
+
+def _memory_stall():
+    """Seconds, on a counter that only grows, in which every process there
+    that had work waited for memory (the "full" line); None if not counted."""
+    try:
+        for line in MEMORY_PRESSURE.read_text().splitlines():
+            if line.startswith('full '):
+                return int(line.rpartition('total=')[2]) / 1e6
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    item.stash[_test_began] = monotonic(), _memory_stall()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A test that fails on a timeout says how long the run waited for memory
+    meanwhile. A process that takes all the memory stops every other one for
+    minutes, and the limit runs out in a test whose code is fine: on
+    2026-12-23 a two-minute stall used up a 60 s limit."""
+    report = yield
+    if call.excinfo and 'Timeout' in type(call.excinfo.value).__name__:
+        began, before = item.stash[_test_began]
+        now = _memory_stall()
+        if before is not None and now is not None:
+            report.sections.append(('memory', (
+                f'This run waited for memory for {now - before:.1f} s of the {monotonic() - began:.1f} s'
+                f' since this test began ({MEMORY_PRESSURE}).\n'
+                'Close to the time limit: the machine or the container ran out of memory, the code may'
+                ' be fine. Close to 0: look for what the code waits for.')))
+    return report
 
 
 @pytest.fixture(autouse=True)
