@@ -72,7 +72,7 @@ $DE "bash $D/scripts/install_revssh.sh --role de --entry NEW --host-key '$KEY' &
   - exit, control: 19426, 19888, 19423;
   - DE, on 172.17.0.1: 19988, 19526, 19541, 19544.
 
-  exit's own 127.0.0.1:18448 is the hop.
+  exit's own 127.0.0.1:18448 is the hop. DE's own 127.0.0.1:18448 is the bot watchdog's path to the same listener (§83, `docs/runbooks/bot_watchdog.md`): `ss -Hltn "sport = :18448"` on DE.
 - With «Добавить IP», the tunnels may stay on the old address: the server speaks first on them, so they pass the filter.
 
 ## 4. Entry

@@ -66,6 +66,12 @@ for a in args:
 os.execv(os.environ['REAL_INSTALL'], ['install'] + keep)
 '''
 
+# What `ss -Hltn "sport = :N"` prints: the listeners a test says there are.
+FAKE_SS = r'''#!/bin/sh
+cat "$FAKE_STATE/ss.out" 2>/dev/null
+exit 0
+'''
+
 FAKE_ID = r'''#!/bin/sh
 [ "$1" = "-u" ] && { cat "$FAKE_STATE/uid" 2>/dev/null || echo 0; exit 0; }
 exec /usr/bin/id "$@"
@@ -96,7 +102,8 @@ class Env:
             d.mkdir(parents=True)
         self.key.write_text('not a key, a test file\n')
         for name, body in (('systemctl', FAKE_SYSTEMCTL), ('install', FAKE_INSTALL),
-                           ('id', FAKE_ID), *((t, FAKE_TRIPWIRE) for t in TRIPWIRES)):
+                           ('id', FAKE_ID), ('ss', FAKE_SS),
+                           *((t, FAKE_TRIPWIRE) for t in TRIPWIRES)):
             p = self.bin / name
             p.write_text(body)
             p.chmod(0o755)
@@ -181,12 +188,21 @@ class TestUnits:
 
     def test_de_tunnel_listens_on_its_four_docker_bridge_ports(self):
         # entry's sshd lets nekovpn-de listen on exactly these (PermitListen, §70)
+        # and open exactly the bot's HTTPS listener (PermitOpen, §83)
         assert forwards('nekovpn-revssh-de.service') == [
             ('-R', '172.17.0.1:19988:127.0.0.1:8888'),
             ('-R', '172.17.0.1:19526:127.0.0.1:2026'),
             ('-R', '172.17.0.1:19541:127.0.0.1:443'),
             ('-R', '172.17.0.1:19544:127.0.0.1:18444'),
+            ('-L', '127.0.0.1:18448:127.0.0.1:8448'),    # the watchdog's path to the bot (§83)
         ]
+
+    def test_both_hops_end_at_the_bots_https_listener_and_stay_on_loopback(self):
+        # exit's and DE's: the same listener, the same pin (§53); neither is
+        # reachable from outside the host that holds it
+        for unit in ('nekovpn-revssh-ctl.service', 'nekovpn-revssh-de.service'):
+            local = [spec for flag, spec in forwards(unit) if flag == '-L']
+            assert local == ['127.0.0.1:18448:127.0.0.1:8448'], unit
 
     @pytest.mark.parametrize('unit', EXIT_UNITS + DE_UNITS)
     def test_every_unit_dials_the_alias_through_the_one_config(self, unit):
@@ -245,6 +261,35 @@ class TestInstall:
         assert (env.units / DE_UNITS[0]).read_bytes() == (SYSTEMD / DE_UNITS[0]).read_bytes()
         assert not any((env.units / u).exists() for u in EXIT_UNITS)
         assert ['restart', DE_UNITS[0]] in [c[1:] for c in env.calls('systemctl')]
+
+    def test_de_does_not_take_a_port_something_else_holds(self, env):
+        # DE hosts other people's services. With ExitOnForwardFailure a taken
+        # port keeps the whole tunnel down: the bot's second Telegram proxy,
+        # the stls backup, the DE panel.
+        env.set('ss.out', 'LISTEN 0 128 127.0.0.1:18448 0.0.0.0:*\n')
+        r = env.run('--role', 'de', '--entry', '203.0.113.7', '--host-key', KEY_LINE)
+        assert r.returncode == 1 and 'port 18448 on this host is taken' in r.stderr
+        assert not env.conf.exists() and not env.lib.exists()
+        assert not (env.units / DE_UNITS[0]).exists() and env.calls('systemctl') == []
+
+    def test_the_tunnels_own_forward_is_not_somebody_else(self, env):
+        assert env.run('--role', 'de', '--entry', '203.0.113.7', '--host-key', KEY_LINE).returncode == 0
+        # the installed unit holds the port now: a re-run finds its own listener
+        env.set('ss.out', 'LISTEN 0 128 127.0.0.1:18448 0.0.0.0:*\n')
+        r = env.run('--role', 'de', '--entry', '198.51.100.20')
+        assert r.returncode == 0, r.stderr
+        r = env.run('--role', 'exit', '--entry', '203.0.113.7')
+        assert r.returncode == 1 and 'nekovpn-revssh-ctl.service needs it' in r.stderr
+
+    def test_an_older_unit_without_the_forward_gets_it_when_the_port_is_free(self, env):
+        # the hand-made unit that runs on DE today: the four -R and no -L
+        old = (SYSTEMD / DE_UNITS[0]).read_text().replace(
+            ' -L 127.0.0.1:18448:127.0.0.1:8448', '')
+        assert not re.search(r'^ExecStart=.* -L ', old, re.M)
+        (env.units / DE_UNITS[0]).write_text(old)
+        r = env.run('--role', 'de', '--entry', '203.0.113.7', '--host-key', KEY_LINE)
+        assert r.returncode == 0, r.stderr
+        assert (env.units / DE_UNITS[0]).read_bytes() == (SYSTEMD / DE_UNITS[0]).read_bytes()
 
     def test_a_new_address_changes_the_address_only_and_keeps_the_pin(self, env):
         assert env.run('--role', 'exit', '--entry', '203.0.113.7', '--host-key', KEY_LINE).returncode == 0
