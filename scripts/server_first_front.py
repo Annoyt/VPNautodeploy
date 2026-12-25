@@ -38,12 +38,15 @@ The ports are open to the whole internet, and the slots are few on exit (512:
 the unit behind it has 96 MB). What keeps a stranger from holding them all:
 
 * one address has at most ``max_per_ip`` of them, a third of ``max_conns``
-  by default. All the users of entry's front together held 126 at most in
-  six days (sampled every five minutes, December 2026), usually about 7;
+  by default. A connection over that is let in, and the one of the same
+  address that has been silent for longest is closed instead. A phone on a
+  bad link opens new ones while its dead ones are still counted here: on
+  2026-12-25 one opened 1830 within ten minutes and held about 770. All the
+  users together had held 126 at most in the six days before, usually 7;
 * a connection the target has not answered within ANSWER_S is closed. The
-  app starts its handshake the moment it has the banner and gives up on it
-  after about as long; a stranger who says nothing held a slot for 70 s (the
-  Reality destination hangs up after 10, then the half-close wait below).
+  app starts its handshake the moment it has the banner; a stranger who says
+  nothing held a slot for 70 s (the Reality destination hangs up after 10,
+  then the half-close wait below).
 
 Nothing is logged per user: a summary line every five minutes (accepted,
 active, refused for want of a slot, capped by address, failed, silent, stale,
@@ -68,10 +71,13 @@ BANNER_MAX = 253
 CONNECT_TIMEOUT_S = 5.0
 # Of max_conns, what one address may hold when the config does not say.
 PER_IP_SHARE = 3
-# How long the target may stay without a word after the banner. Under 10 s:
-# www.google.com, the unit's Reality destination, hangs up on a silent
-# connection after 10.2 s, and the half-close wait would start then.
-ANSWER_S = 5.0
+# How long the target may stay without a word after the banner. Phones give an
+# attempt up after about 10 s, and on a bad link the first word can take most
+# of that: on entry at least 35 came 5 to 10 s after the SYN in twelve hours of
+# 2026-12-25. Under 10 s all the same: www.google.com, the unit's Reality
+# destination, hangs up on a silent connection after 10.2 s, and the
+# half-close wait would start then.
+ANSWER_S = 9.0
 # What one connection may hold in this process when its client does not read:
 # asyncio's own defaults (64 KB of stream, 256 KB a read) made 210 MB of 512
 # such connections, with 128 MB allowed on exit; these make about 90.
@@ -108,7 +114,7 @@ class Route:
         self.accepted = 0
         self.active = 0
         self.refused = 0
-        self.capped = 0  # refused: the address had its share
+        self.capped = 0  # closed for a newer one: the address had its share
         self.failed = 0
         self.silent = 0  # closed by the front: the target never answered
         self.stale = 0   # closed by the front: half-closed, then idle
@@ -252,6 +258,26 @@ def _abort(writer) -> None:
         pass
 
 
+class Conn:
+    """One open connection: what ends it, and when it last carried anything."""
+    __slots__ = ('route', 'address', 'task', 'writer', 'upstream', 'last', 'counted')
+
+    def __init__(self, route: Route, address, task, writer):
+        self.route = route
+        self.address = address
+        self.task = task
+        self.writer = writer
+        self.upstream = None
+        self.last = time.monotonic()
+        self.counted = True
+
+    def drop(self) -> None:
+        for end in (self.writer, self.upstream):
+            if end is not None:
+                _abort(end)
+        self.task.cancel()
+
+
 class Front:
     def __init__(self, config: Config):
         self.config = config
@@ -264,24 +290,41 @@ class Front:
         # while the target's answer was still on its way: "Task was destroyed
         # but it is pending!", about 5000 a day on entry (2026-11-23, §62).
         self._tasks = set()
-        self._held = collections.Counter()   # connections open per address
+        self._held = collections.defaultdict(set)   # connections open per address
+
+    def _leave(self, conn: Conn) -> None:
+        """Off the books, once: when it ends, or when it is told to."""
+        if not conn.counted:
+            return
+        conn.counted = False
+        self.active -= 1
+        conn.route.active -= 1
+        held = self._held[conn.address]
+        held.discard(conn)
+        if not held:
+            del self._held[conn.address]
 
     async def handle(self, route: Route, reader, writer) -> None:
         peer = writer.get_extra_info('peername')
         # A client that hung up before this ran has no name left.
         address = peer[0] if peer else None
+        held = self._held.get(address, ())
+        if len(held) >= self.config.max_per_ip:
+            # Refusing the new one would leave a phone with nothing until its
+            # dead ones are found, up to seven minutes later (KEEPALIVE).
+            oldest = min(held, key=lambda conn: conn.last)
+            oldest.route.capped += 1
+            self._leave(oldest)
+            oldest.drop()
         if self.active >= self.config.max_conns:
             route.refused += 1
             _abort(writer)
             return
-        if self._held[address] >= self.config.max_per_ip:
-            route.capped += 1
-            _abort(writer)
-            return
         task = asyncio.current_task()
+        conn = Conn(route, address, task, writer)
         self._tasks.add(task)
         self.active += 1
-        self._held[address] += 1
+        self._held[address].add(conn)
         route.accepted += 1
         route.active += 1
         upstream = None
@@ -299,6 +342,7 @@ class Front:
                 # server at once instead of starting a handshake into nothing.
                 route.failed += 1
                 return
+            conn.upstream = upstream
             _tune(upstream, target=True)
             for transport in (upstream.transport, writer.transport):
                 # asyncio's selector transport reads this much at once; it is
@@ -309,13 +353,9 @@ class Front:
             if route.proxy_v2:
                 upstream.write(proxy_v2_header(peer[:2], local[:2]))
             writer.write(self.config.banner)
-            await self._relay(route, reader, writer, up_reader, upstream)
+            await self._relay(conn, reader, up_reader)
         finally:
-            self.active -= 1
-            route.active -= 1
-            self._held[address] -= 1
-            if not self._held[address]:
-                del self._held[address]
+            self._leave(conn)
             self._tasks.discard(task)
             for w in (writer, upstream):
                 if w is not None:
@@ -324,17 +364,18 @@ class Front:
                     except Exception:
                         pass
 
-    async def _relay(self, route: Route, reader, writer, up_reader, upstream) -> None:
+    async def _relay(self, conn: Conn, reader, up_reader) -> None:
         """Both directions. Until the target has said something, ANSWER_S at
         a time, whoever hung up meanwhile. Then, while both are open, there
         is no limit (keepalive finds a dead peer). Once one has ended, the
         other goes on while it moves data; when it has been idle for
         HALF_CLOSE_IDLE_S, both sides are aborted, so a buffer stuck on a
         peer that does not read is dropped too."""
+        route, writer, upstream = conn.route, conn.writer, conn.upstream
         moved = {'up': 0, 'down': 0}   # bytes of this connection
         pipes = (
-            asyncio.create_task(self._pipe(reader, upstream, route, 'up', writer, moved)),
-            asyncio.create_task(self._pipe(up_reader, writer, route, 'down', upstream, moved)),
+            asyncio.create_task(self._pipe(conn, reader, upstream, 'up', writer, moved)),
+            asyncio.create_task(self._pipe(conn, up_reader, writer, 'down', upstream, moved)),
         )
         try:
             rest = set(pipes)
@@ -362,7 +403,7 @@ class Front:
                 pipe.cancel()
 
     @staticmethod
-    async def _pipe(src, dst, route: Route, way: str, other, moved) -> None:
+    async def _pipe(conn: Conn, src, dst, way: str, other, moved) -> None:
         """One direction. A clean end is passed on as a half-close, so the
         other direction finishes its answer; a broken one aborts both."""
         try:
@@ -370,7 +411,8 @@ class Front:
                 data = await src.read(CHUNK)
                 if not data:
                     break
-                setattr(route, way, getattr(route, way) + len(data))
+                conn.last = time.monotonic()
+                setattr(conn.route, way, getattr(conn.route, way) + len(data))
                 moved[way] += len(data)
                 dst.write(data)
                 await dst.drain()

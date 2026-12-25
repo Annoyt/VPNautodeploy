@@ -40,6 +40,18 @@ def docker(*argv, timeout=60):
     return subprocess.run(['docker', *argv], capture_output=True, text=True, timeout=timeout)
 
 
+def wait_started(name, seconds=30):
+    """Until xray listens. Its port says nothing about that: docker's proxy
+    answers there before, then hangs up, and the first request is lost."""
+    end = time.time() + seconds
+    while time.time() < end:
+        out = docker('logs', name)
+        if ' started' in out.stdout + out.stderr:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f'{name} did not start: {out.stdout[-400:]}{out.stderr[-400:]}')
+
+
 def wait_port(port, seconds=10):
     end = time.time() + seconds
     while time.time() < end:
@@ -191,6 +203,7 @@ def chain(tmp_path):
                    *(a for v in agent.SYSCTLS for a in ('--sysctl', v)),
                    '-v', f'{unit_dir}:/etc/xray:ro', agent.DEFAULT_IMAGE, 'run', '-c', '/etc/xray/config.json')
         assert r.returncode == 0, r.stderr
+        wait_started(names[0])
 
         front_port = free_port()
         conf = tmp_path / 'front.conf'

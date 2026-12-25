@@ -178,7 +178,9 @@ class TestLook:
 
     def test_no_free_slot(self, stand, spec):
         front, _ = stand(max_conns=1)
-        with socket.create_connection(('127.0.0.1', front.port), timeout=5) as held:
+        # From another address: one's own older connection would make room.
+        with socket.create_connection(('127.0.0.1', front.port), timeout=5,
+                                      source_address=('127.0.0.2', 0)) as held:
             assert held.recv(3) == b'SSH'
             got = look(front, spec)
         assert (got['state'], got['at']) == ('fail', 'banner')
