@@ -246,14 +246,14 @@ class TestInstall:
 
     def test_exit_gets_its_own_example_and_a_memory_cap(self, env):
         """--exit (AGENTS.md §81): in front of a unit, which reads PROXY v2 itself."""
-        env.set('listen', '127.0.0.1:19461\n')
+        env.set('listen', '172.17.0.1:19461\n')
         r = env.run('--exit')
         assert r.returncode == 0, r.stderr
         assert env.conf.read_bytes() == EXIT_EXAMPLE.read_bytes()
         dropin = env.units / 'server-first-front.service.d' / '10-exit.conf'
         assert '[Service]\nMemoryMax=128M\n' in dropin.read_text()
         assert (env.units / 'server-first-front.service').read_bytes() == UNIT.read_bytes()
-        assert 'route 0.0.0.0:10022->127.0.0.1:19461 proxy-v2' in r.stdout
+        assert 'route 0.0.0.0:10022->172.17.0.1:19461 proxy-v2' in r.stdout
         for word in ('haproxy', 'nothing listens', 'accept-proxy'):
             assert word not in r.stdout, word
         # systemd reads the drop-in only after a reload: before the restart
@@ -261,9 +261,10 @@ class TestInstall:
         assert calls.index(['daemon-reload']) < calls.index(['restart', 'server-first-front.service'])
 
     def test_exit_names_the_unit_when_nothing_listens_behind_the_front(self, env):
+        env.set('listen', '127.0.0.1:19461\n')     # a unit still published on loopback
         r = env.run('--exit')
         assert r.returncode == 0, r.stderr
-        assert 'nothing listens on 127.0.0.1:19461 yet: the unit behind it is not up' in r.stdout
+        assert 'nothing listens on 172.17.0.1:19461 yet: the unit behind it is not up' in r.stdout
         assert 'haproxy' not in r.stdout
 
     def test_exit_keeps_a_config_that_is_there(self, env):
@@ -272,9 +273,71 @@ class TestInstall:
         assert env.run('--exit').returncode == 0
         assert env.conf.read_text() == mine
 
+    def installs_nothing(self, env, before):
+        assert env.conf.read_text() == before
+        assert not env.lib.exists() and list(env.units.iterdir()) == []
+        assert env.calls('systemctl') == []
+
+    def test_exit_does_not_keep_entrys_config(self, env):
+        """A first run on exit without --exit writes entry's config. The next
+        one, with --exit, kept it and said all was well: the front listened on
+        2443 and 2444, and nothing on the port the app is sent to."""
+        env.conf.write_text(EXAMPLE.read_text())
+        r = env.run('--exit')
+        assert r.returncode == 1
+        assert "is entry's (it listens on 2443 2444), nothing installed" in r.stderr
+        assert f'mv {env.conf} {env.conf}.entry' in r.stderr
+        self.installs_nothing(env, EXAMPLE.read_text())
+
+    def test_entry_does_not_take_exits_config(self, env):
+        env.conf.write_text(EXIT_EXAMPLE.read_text())
+        r = env.run()
+        assert r.returncode == 1
+        assert "is exit's (it listens on 10022), nothing installed: run it with --exit" in r.stderr
+        self.installs_nothing(env, EXIT_EXAMPLE.read_text())
+
+    @pytest.mark.parametrize('args, text', [
+        # each node's own ports, one of them moved or added
+        ((), 'route = 0.0.0.0:2444 127.0.0.1:443\nroute = 0.0.0.0:10022 127.0.0.1:19461 proxy-v2\n'),
+        (('--exit',), 'route = 0.0.0.0:2444 127.0.0.1:19462 proxy-v2\n'
+                      'route = [::]:10022 127.0.0.1:19461 proxy-v2\n'),
+        ((), 'route = 0.0.0.0:3000 127.0.0.1:443\n'),
+        # the other node's port as a target, or as a part of a longer one
+        ((), 'route = 0.0.0.0:12443 127.0.0.1:10022\n'),
+        (('--exit',), 'route = 0.0.0.0:12443 127.0.0.1:2443 proxy-v2\n'),
+    ])
+    def test_an_edited_config_of_ones_own_is_kept(self, env, args, text):
+        env.conf.write_text(text)
+        r = env.run(*args)
+        assert r.returncode == 0, r.stderr
+        assert env.conf.read_text() == text
+
     def test_entry_gets_no_memory_cap(self, env):
         assert env.run().returncode == 0
         assert not (env.units / 'server-first-front.service.d').exists()
+
+    @pytest.mark.parametrize('conf', [
+        None,                                                       # and no config to tell by
+        # exit's own, edited by hand as the runbook says: no port of the example's
+        'route = 0.0.0.0:10023 172.17.0.1:19462 proxy-v2\n',
+    ])
+    def test_a_plain_run_where_exits_cap_stands_stops(self, env, conf):
+        """The header asks for a re-run after every change of the script. One
+        without --exit took exit's memory cap away without a word; on entry the
+        same file means 128 MB under the front that carries every user. Which of
+        the two it is, only the operator knows."""
+        cap = env.units / 'server-first-front.service.d' / '10-exit.conf'
+        cap.parent.mkdir()
+        cap.write_text('[Service]\nMemoryMax=128M\n')
+        if conf:
+            env.conf.write_text(conf)
+        r = env.run()
+        assert r.returncode == 1
+        assert f"{cap} is exit's memory cap, nothing installed" in r.stderr
+        assert '--exit' in r.stderr and f'rm {cap}' in r.stderr
+        assert cap.exists() and not env.lib.exists() and env.calls('systemctl') == []
+        assert (env.conf.read_text() if conf else env.conf.exists()) == (conf or False)
+        assert env.run('--exit').returncode == 0                    # the way it names works
 
     def test_remove_takes_the_cap_away_too(self, env):
         assert env.run('--exit').returncode == 0
@@ -301,6 +364,21 @@ class TestInstall:
         r = env.run()
         assert r.returncode == 1
         assert 'does not stay up' in r.stderr and 'journalctl -u server-first-front' in r.stderr
+        assert 'the version before' not in r.stderr                 # there was none
+
+    def test_the_version_before_is_kept(self, env):
+        """It was the only installed copy, and an update overwrote it."""
+        prev = env.lib / 'server_first_front.py.prev'
+        assert env.run().returncode == 0
+        assert not prev.exists()
+        (env.lib / 'server_first_front.py').write_text('# what ran before\n')
+        env.set('pids', '4242 4300')
+        r = env.run()
+        assert r.returncode == 1 and prev.read_text() == '# what ran before\n'
+        assert f'cp -p {prev} {env.lib}/server_first_front.py' in r.stderr
+        env.set('pids', '4242 4242')
+        assert env.run().returncode == 0                            # the same version again
+        assert prev.read_text() == '# what ran before\n'
 
     def test_a_copy_that_does_not_compile_is_not_installed(self, env, tmp_path):
         tree = tmp_path / 'checkout'
@@ -309,9 +387,10 @@ class TestInstall:
         shutil.copy(SCRIPT, tree / 'scripts')
         shutil.copy(UNIT, tree / 'systemd')
         shutil.copy(EXAMPLE, tree / 'systemd')
+        shutil.copy(EXIT_EXAMPLE, tree / 'systemd')
         (tree / 'scripts' / 'server_first_front.py').write_text('def broken(:\n')
         r = env.run(script=tree / 'scripts' / 'install_server_first_front.sh')
-        assert r.returncode != 0
+        assert r.returncode != 0 and 'SyntaxError' in r.stderr
         assert not env.lib.exists() and not env.conf.exists() and env.calls('systemctl') == []
 
     def test_a_missing_file_is_refused(self, env, tmp_path):

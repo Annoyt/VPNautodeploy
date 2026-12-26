@@ -13,4 +13,10 @@ banner = SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.20
 route = 0.0.0.0:2443 127.0.0.1:12443 proxy-v2
 # ShadowTLS: to shadow-tls itself.
 route = 0.0.0.0:2444 127.0.0.1:443
+# Connections at a time, all addresses together.
 max_conns = 4096
+# ... and of one address. Over that, its own connection that has been silent for
+# longest is closed and the new one let in. About 430 downloads that nobody
+# reads fill the 256 MB the unit may take, and the kernel kills the front with
+# everybody on it. Usually all users together hold about 20 (AGENTS.md §62).
+max_per_ip = 400

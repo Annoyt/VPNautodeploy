@@ -6,8 +6,13 @@
 # The line the front writes first. The app drops it; keep it looking like
 # exit's own sshd, the line that reached Russian home networks on 2026-12-23.
 banner = SSH-2.0-OpenSSH_10.0p2 Debian-7+deb13u2
-# The unit rt1 (nekovpn-unit-agent new-unit --name rt1 --port 19461, §77). It
-# reads the PROXY v2 header itself, so it sees the user's address. The port on
-# the left is SF_EXIT_PORT in the bot's .env.
-route = 0.0.0.0:10022 127.0.0.1:19461 proxy-v2
+# The unit rt1 (nekovpn-unit-agent new-unit --name rt1 --port 19461 --publish
+# 172.17.0.1, §77). It reads the PROXY v2 header itself, so it sees the user's
+# address. 172.17.0.1 is docker's bridge on exit and closed to tunnel users
+# like loopback is. Not 127.0.0.1: there docker carries every byte through a
+# proxy of its own, and one user's downloads fill exit's memory for TCP (§81).
+# The port on the left is SF_EXIT_PORT in the bot's .env.
+route = 0.0.0.0:10022 172.17.0.1:19461 proxy-v2
+# Connections at a time, all addresses together. One address gets a third of
+# them (max_per_ip = 170 here) unless a line of its own says otherwise.
 max_conns = 512

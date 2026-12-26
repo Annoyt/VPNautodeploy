@@ -99,7 +99,7 @@ ssh entry 'docker restart probe-proxy probe-proxy-mihomo'
 
 ## 6. Check
 
-- Globalping from Russia: HTTPS HEAD on `radar.nekoweather.xyz:8443/health`. Expect HTTP answers, not TLS timeouts.
+- Globalping from Russia: HTTPS HEAD on `radar.nekoweather.xyz:8443/neko/settings` (the bot; `/health` there is the weather decoy, §60). Expect HTTP answers, not TLS timeouts.
 - Entry's haproxy: data on :8443 from outside again (the one-liner in Signs).
 - The hop from exit:
   ```bash

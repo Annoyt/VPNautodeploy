@@ -22,7 +22,10 @@ token (``X-DPI-Token``).
 * **What comes back** (``POST /api/units/report``, ``store_report``), one
   transaction per report:
 
-  - each unit's status (``unit_status``);
+  - each unit's status (``unit_status``). Its public half (pbk, short ids,
+    SNI) is the one the unit last RAN with: only a ``running`` report
+    replaces it. After a new spec that did not come up the agent reports
+    the new spec's half while the previous config runs;
   - who is online, from which addresses (``unit_presence``, a row per node,
     unit and label): a report replaces the addresses of every unit it names,
     and a label it leaves out keeps its last_seen with no addresses;
@@ -33,6 +36,11 @@ token (``X-DPI-Token``).
 
   A label resolves to the chat_id of the keyed user whose uuid hashes to it,
   NULL when none does.
+* **Who reads it in the bot** (§81): ``running_public`` (the profile's
+  server); ``month_traffic`` / ``counted`` (added to what the panel counted
+  in the app's quota card, the bot's screens and the 80 % warning; nobody is
+  cut by it); ``seen_since`` (/onlines, a report's facts, the /sos answer);
+  ``health`` (the alert).
 * **The dashboard** (``GET /api/admin/units``, ``admin_summary``): per unit
   its status, how many are online now and today's traffic. Counts and sums
   only: no uuid, label or address.
@@ -243,27 +251,96 @@ def carries(db, user) -> bool:
                               for u in users_payload(db, ['any'])['units']['any']['users'])
 
 
-def running_public(db, node: str, unit: str) -> Optional[dict]:
-    """The public parameters a running unit last reported (``pbk``, ``sids``,
-    ``sni``, ...); None when it is not running, never reported or reported
-    none. Raises on a read error other than the tables not being there yet."""
+# What the agent says of a unit whose container is up, as far as it knows.
+# ``error``: something in this minute's round failed (one docker or xray call
+# that timed out is enough). ``spec-failed``: a new spec did not come up, the
+# previous config runs. A profile is fetched every six hours, so a server
+# left out for one such minute is gone for six; a dead one kept costs the
+# app one failed check.
+RUNNING_STATES = ('running', 'error', 'spec-failed')
+SILENT_S = 600                        # ten of the agent's rounds
+
+
+def _rows(db, sql: str, args=()) -> list:
+    """The rows, or none while no report has made the tables yet. Raises on
+    any other read error."""
     conn = db._connect()
     try:
-        row = conn.execute("SELECT state, public_json FROM unit_status "
-                           "WHERE node = ? AND unit = ?", (node, unit)).fetchone()
+        return conn.execute(sql, args).fetchall()
     except sqlite3.OperationalError as e:
         if 'no such table' in str(e):
-            return None
+            return []
         raise
     finally:
         conn.close()
-    if not row or row[0] != 'running' or not row[1]:
+
+
+def running_public(db, node: str, unit: str) -> Optional[dict]:
+    """The public parameters the unit last ran with (``pbk``, ``sids``,
+    ``sni``, ...); None when it does not run (``RUNNING_STATES``), never
+    reported or never ran. Raises on a read error."""
+    row = next(iter(_rows(db, "SELECT state, public_json FROM unit_status "
+                              "WHERE node = ? AND unit = ?", (node, unit))), None)
+    if not row or row[0] not in RUNNING_STATES or not row[1]:
         return None
     try:
         public = json.loads(row[1])
     except ValueError:
         return None
     return public if isinstance(public, dict) else None
+
+
+def month_traffic(db, now: Optional[float] = None) -> dict:
+    """{chat_id: (up, down)} in bytes through every unit since the 1st,
+    00:00 UTC: the window of the panel's own counters, which the monthly
+    renewal zeroes then (§74). Raises on a read error."""
+    first = _day(time.time() if now is None else float(now))[:8] + '01'
+    return {str(chat_id): (int(up or 0), int(down or 0)) for chat_id, up, down in _rows(
+        db, "SELECT chat_id, SUM(up), SUM(down) FROM unit_traffic "
+            "WHERE day >= ? AND chat_id IS NOT NULL GROUP BY chat_id", (first,))}
+
+
+def counted(db, chat_id, traffic):
+    """The panel's counters of one user (``upload``, ``download``,
+    ``total``) with this month's traffic through the units added: what the
+    app and the bot show as used. The panel's answer as it is when there is
+    none, nothing to add or no way to read it: a number beside the panel's
+    is not worth an error."""
+    if not isinstance(traffic, dict) or not traffic:
+        return traffic
+    try:
+        up, down = month_traffic(db).get(str(chat_id), (0, 0))
+    except Exception as e:                  # noqa: BLE001
+        logger.warning(f'units: month traffic not read ({type(e).__name__})')
+        return traffic
+    if not up and not down:
+        return traffic
+    return {**traffic, 'upload': int(traffic.get('upload') or 0) + up,
+            'download': int(traffic.get('download') or 0) + down}
+
+
+def seen_since(db, since: float) -> dict:
+    """{chat_id: when a unit last saw the user online, unix seconds}, those
+    seen at ``since`` or later. Raises on a read error."""
+    return {str(chat_id): float(seen) for chat_id, seen in _rows(
+        db, "SELECT chat_id, MAX(last_seen) FROM unit_presence "
+            "WHERE chat_id IS NOT NULL AND last_seen >= ? GROUP BY chat_id",
+        (float(since),))}
+
+
+def health(db, node: str, unit: str, now: Optional[float] = None) -> Optional[tuple]:
+    """None while the unit runs and its agent says so every minute; else
+    ``('silent', seconds since the agent last named it; None: never)`` or
+    ``('state', what the agent says instead of "running")``. Raises on a
+    read error."""
+    row = next(iter(_rows(db, "SELECT state, updated_at FROM unit_status "
+                              "WHERE node = ? AND unit = ?", (node, unit))), None)
+    if row is None:
+        return 'silent', None
+    age = (time.time() if now is None else float(now)) - float(row[1] or 0)
+    if age > SILENT_S:
+        return 'silent', age
+    return None if row[0] == 'running' else ('state', row[0] or '?')
 
 
 # ---------- the report ----------
@@ -344,7 +421,8 @@ def _statuses(items: list, report: _Report, now: float) -> None:
         report.statuses.append((
             report.node, name, text['kind'], text['state'], text['image'],
             text['started_at'], _int(item.get('port'), 1, 65535),
-            _public(item.get('public')), _int(item.get('users'), 0, MAX_COUNTER),
+            _public(item.get('public')) if text['state'] == 'running' else None,
+            _int(item.get('users'), 0, MAX_COUNTER),
             _int(item.get('mem_kb'), 0, MAX_COUNTER), text['config_hash'], now))
         report.named.add(name)
 
@@ -464,7 +542,9 @@ def store_report(db, payload, now: Optional[float] = None) -> dict:
             "ON CONFLICT(node, unit) DO UPDATE SET kind = excluded.kind, "
             "state = excluded.state, image = excluded.image, "
             "started_at = excluded.started_at, port = excluded.port, "
-            "public_json = excluded.public_json, users = excluded.users, "
+            "public_json = CASE WHEN excluded.state = 'running' "
+            "THEN excluded.public_json ELSE unit_status.public_json END, "
+            "users = excluded.users, "
             "mem_kb = excluded.mem_kb, config_hash = excluded.config_hash, "
             "updated_at = excluded.updated_at",
             report.statuses)

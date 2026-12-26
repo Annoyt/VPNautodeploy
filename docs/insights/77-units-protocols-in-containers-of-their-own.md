@@ -42,7 +42,8 @@
 **A unit** is one xray in its own container, with one inbound (VLESS + Reality, Vision flow, for now). How it runs:
 - pinned by digest;
 - as the image's user 65532, read-only, `--cap-drop ALL`, a memory cap;
-- published on `127.0.0.1:<port>`: the tunnel lands there;
+- published on `127.0.0.1:<port>`, where a tunnel lands, or on docker's bridge, where the front lands (`new-unit --publish 172.17.0.1`, §81). Never on a public address: a unit answers a plain ClientHello, and the filter reads those;
+- the kernel's buffers of a connection capped at 512 KB, in the container's own network namespace (`SYSCTLS`, §81);
 - its API only on the container's own loopback, and its port blocked for users by a routing rule, like the private ranges.
 
 **The spec**, `/etc/nekovpn-units/units.json` (0600), holds each unit's port, dest, server names, short ids, image and memory, and the Reality key pair. The private key stays there; the bot only sees the public half. `nekovpn-unit-agent new-unit` makes a unit with fresh keys, `remove-unit` takes one away.
@@ -51,7 +52,7 @@
 1. If the container runs, read and reset its traffic counters (`statsquery -reset`) into the spool.
 2. Ask the bot for the users: `GET /api/units/users?unit=<name>…`, the reporters' token over the pinned hop (§53).
 3. If users changed: `adu`/`rmu` through the API, check the result with `inbounduser`, and write the config the next start reads. No restart, nobody else cut.
-4. If the spec changed (the static hash in the container's label covers the config without users, plus the image, memory and address): recreate.
+4. If the spec changed (the static hash in the container's label covers the config without users, plus the image, memory, address and sysctls): recreate.
    - xray checks the new config first (`run -test`).
    - The previous config and the previous run parameters (`<unit>.run.json`) are kept.
    - A container that does not stay up is replaced by the previous one, previous port included.
@@ -85,7 +86,7 @@
 - **A report is stored in one transaction.** A batch seen before is acknowledged again, not added.
 - **A label resolves to the chat_id of the keyed user whose uuid hashes to it.** Where two rows share a uuid (prod's users table has no UNIQUE on it), the one whose status holds a key wins.
 
-Unit traffic is recorded but not counted in the quota yet.
+Unit traffic is recorded but not counted in the quota yet. Since 2026-12-24 users see it in their figures, and the admins see who came through a unit (§81).
 
 ## Not yet
 

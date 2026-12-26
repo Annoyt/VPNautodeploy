@@ -201,6 +201,12 @@ ENTRY_ITEMS: Tuple[Item, ...] = (
     Item('/etc/shadow-tls*', 'shadow-tls :443 → exit:8444 (если его конфиг вне юнита; '
                              'сам юнит — в /etc/systemd/system и в фактах)'),
     Item('/etc/default/shadow-tls', 'shadow-tls, переменные'),
+    Item('/root/.shadowtls_pass.env', 'shadow-tls: пароль, юнит читает его отсюда'),
+    Item('/etc/nginx', 'nginx: сайт-приманка, за ним /sub и ручки NekoVPN на :8443 (§60)'),
+    Item('/etc/ssl/decoy', 'сертификат radar для nginx (кладёт exit, §60)', exclude=('*.bak-*',)),
+    Item('/etc/ssl/sub-mirror', 'сертификат запасного домена (кладёт exit, §60)',
+         exclude=('*.bak-*',)),
+    Item('/etc/xray-reload.env', 'перезапуск xray по просьбе бота: токен'),
     Item('/etc/ru-exit', 'RU-зона: ключи Reality (keys.env), server.env, конфиг (§36)'),
     Item('/etc/ssh-relay', 'SSH-ретранслятор на entry (§51, через entry)'),
     Item('/etc/ssl/cdn', 'сертификат CF-origin'),
@@ -209,7 +215,8 @@ ENTRY_ITEMS: Tuple[Item, ...] = (
                                 'ru-exit-sync, nekovpn-backup…'),
     Item('/usr/local/lib/nekovpn-healthcheck', 'root-копия protocol_healthcheck.py (§50)'),
     Item('/usr/local/lib/nekovpn-backup', 'root-копия этого скрипта'),
-    Item('/etc/nekovpn-backup', 'открытый ключ age, которым шифруются бэкапы'),
+    Item('/etc/nekovpn*', 'наши настройки: фронт server-first (§62), открытый ключ age, '
+                          'которым шифруются бэкапы'),
     Item(f'{HERMES_HOME}/config.yaml', 'Hermes (/ai): модель, фолбэки, aux-модели',
          required=True),
     Item(f'{HERMES_HOME}/.env', 'Hermes: ключи провайдеров (OpenRouter…)', required=True),
@@ -244,19 +251,23 @@ EXIT_ITEMS: Tuple[Item, ...] = (
     Item('/etc/caddy', 'Caddy: сайты :9443 и :2096, пин перегона (§53), бэкапы Caddyfile',
          required=True),
     Item('/var/lib/caddy/.local/share/caddy', 'Caddy: выпущенные сертификаты и ACME-аккаунт'),
-    Item('/etc/nekovpn-hop', 'пин сертификата перегона exit → entry и hosts (§53)'),
+    Item('/etc/nekovpn*', 'наши настройки: пин перегона exit → entry и hosts (§53), юниты с '
+                          'ключами Reality (§77), фронт server-first (§81), копия stls для DE (§71)'),
     Item('/etc/xhr-exit', 'xhr-exit: ключи Reality, server.env, traffic.pending (§51)'),
     Item('/etc/xhr-exit.env', 'xhr-exit: BOT_URL, токен, XHR_SNI'),
     Item('/etc/ssh-exit', 'ssh-exit: ключ хоста (его пин — SSH_HOST_KEY у бота), users.plan (§51)'),
     Item('/etc/ssh-exit.env', 'ssh-exit: BOT_URL, токен'),
     Item('/etc/exit-dpi.env', 'DPI-репортёр и релей hy2: BOT_URL, BOT_CA_FILE, DPI_REPORT_TOKEN'),
     Item('/etc/hy2-auth-relay.env', 'релей авторизации hy2 (§56)'),
+    Item('/etc/hy2-collector*.env', 'сборщики трафика hy2: секрет статистики'),
+    Item('/etc/xray-reload.env', 'перезапуск xray по просьбе бота: токен'),
     Item('/usr/local/lib/nekovpn-hy2-relay', 'root-копия релея hy2 (§56)'),
     Item('/etc/tinyproxy', 'tinyproxy :8888 — выход бота в Telegram (BasicAuth, §24)'),
     Item('/root/.acme.sh', 'acme.sh: аккаунт, токен Cloudflare (dns_cf), сертификаты',
          exclude=('*.log',)),
+    Item('/etc/ssl/hy2', 'сертификат hysteria (radar, §78)', exclude=('*.bak-*',)),
     Item('/etc/ssl/sub', 'сертификат запасного домена подписки (:2096)'),
-    Item('/etc/ssl/cdn', 'сертификат CF-origin (ws)'),
+    Item('/etc/ssl/cdn*', 'сертификат CF-origin (ws)'),
     *_common_items('exit'),
 )
 
@@ -1000,17 +1011,25 @@ RESTORE_ORDER = """\
       `x-ui.db` в том `vpn-bot_3xui-data` → `docker compose up -d 3x-ui` → сверка людей,
       `install_user_sync.sh --enable` (её программы в архиве нет, §87; образ 3x-ui — по digest из
       compose; xray не новее 26.7.10, §51);
-   3. hysteria: `etc/hysteria/*`, юниты и drop-in `entry-hop`, `etc/nekovpn-hop/*`, релей hy2
-      (`install_hy2_auth_relay.sh`, `etc/hy2-auth-relay.env`);
+   3. hysteria: `etc/hysteria/*`, `etc/ssl/hy2`, юниты и drop-in `entry-hop`,
+      `etc/nekovpn-hop/*`, релей hy2 (`install_hy2_auth_relay.sh`, `etc/hy2-auth-relay.env`);
    4. Caddy (`etc/caddy`, `var/lib/caddy/...`), acme.sh (`root/.acme.sh`, `etc/ssl/sub`,
       `etc/ssl/cdn`, crontab), tinyproxy (`etc/tinyproxy`), правила (`etc/iptables`, `etc/ufw`,
       `usr/local/bin/exit_firewall.sh`);
    5. xhr-exit и ssh-exit: `etc/xhr-exit*`, `etc/ssh-exit*`, затем `setup_xhr_exit.sh`,
       `setup_ssh_exit.sh` — ключи берутся из этих каталогов, клиентам ничего менять не надо;
-   6. репортёр и таймеры (`etc/exit-dpi.env`, юниты из `etc/systemd/system`).
+   6. юниты с их ключами (`etc/nekovpn-units*` → `install_unit_agent.sh --enable`), прямой вход
+      NekoVPN (`etc/nekovpn-sf-front.conf` → `install_server_first_front.sh --exit`), туннель к
+      entry (`etc/nekovpn-revssh` → `install_revssh.sh --role exit`): самих программ в архиве нет;
+   7. репортёр, коллекторы и таймеры (`etc/exit-dpi.env`, `etc/hy2-collector*.env`,
+      `etc/xray-reload.env`, юниты из `etc/systemd/system`), копия ключей stls на DE
+      (`etc/nekovpn-de-backup`, §71).
 3. **entry** (сервер в РФ), если пропал он:
    1. ключи хоста, `root/.ssh` (алиас `exit-node` и ключ к exit), docker, haproxy
-      (`etc/haproxy`), shadow-tls (юнит и `nekovpn-facts/systemctl-cat.txt`), `etc/iptables`;
+      (`etc/haproxy`), shadow-tls (юнит и пароль `root/.shadowtls_pass.env`), nginx
+      (`etc/nginx`, `etc/ssl/decoy`, `etc/ssl/sub-mirror`), `etc/iptables`; фронт server-first
+      (`etc/nekovpn-sf-front.conf` → `install_server_first_front.sh`): через него ходит NekoVPN,
+      пока адрес entry режут (§80), а самого фронта в архиве нет;
    2. `/opt/vpn-bot` = код из репо (`scripts/deploy_to_entry.sh`) + `.env` и
       `docker-compose.yml` из архива;
    3. том `vpn-bot_vpn-bot-data` при остановленном боте: `bot.db`, `secrets/`, `hop-tls/` с
@@ -1018,8 +1037,8 @@ RESTORE_ORDER = """\
       всегда `--no-deps`) и приём обычных клиентов (`install_wait_front.sh`, §86: его файлы
       только в репо);
    4. RU-зона (`etc/ru-exit` → `setup_ru_exit.sh`), ssh-relay (`etc/ssh-relay` →
-      `setup_ssh_entry_relay.sh`), сайдкары проб (`opt/vpn-bot/probe-proxy*`), таймеры
-      (`install_protocol_healthcheck.sh`, `install_service_backup.sh`);
+      `setup_ssh_entry_relay.sh`), сайдкары (`opt/vpn-bot/probe-proxy*`, `etc/xray-reload.env`), таймеры
+      (`install_protocol_healthcheck.sh`, `install_service_backup.sh` и `etc/nekovpn-backup`);
    5. Hermes: `root/.hermes/{config.yaml,.env,auth.json,SOUL.md,memories,cron,skills}` и базы
       `state.db`, `response_store.db`, `kanban.db` (копии), `root/hermes-work/AGENTS.md`;
       версия — `nekovpn-facts/hermes-pip-freeze.txt`. Если `~/.hermes` была ссылкой (v0.23 →

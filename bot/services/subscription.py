@@ -38,7 +38,7 @@ from bot.services.fallback_node import (
     reserve_allowed,
 )
 from bot.services import exit_direct, rule_lists
-from bot.utils.public_url import entry_public_host, public_base_url
+from bot.utils.public_url import direct_base_url, entry_public_host, public_base_url
 from bot.services import tls_fingerprint
 
 logger = logging.getLogger(__name__)
@@ -1322,16 +1322,21 @@ class SubscriptionService:
             return None
         return tuple(int(g or 0) for g in m.groups())
 
-    def server_first_for(self, app_version) -> bool:
-        """Whether a NekoVPN app of ``app_version`` (None: not the app) gets
-        the twins: the front serves some protocol, ``NEKO_SF_MIN_VERSION``
-        is set, and the app is at least that version — an older app has no
-        helper, and the banner would break its handshake."""
-        if not self.server_first_ports():
-            return False
+    def waits_for_server(self, app_version) -> bool:
+        """Whether a NekoVPN app of ``app_version`` (None: not the app) can
+        wait for a server that speaks first: ``NEKO_SF_MIN_VERSION`` is set
+        and the app is at least that version — an older app has no helper,
+        and the banner would break its handshake."""
         floor = self._neko_version_key(getattr(self.config, 'NEKO_SF_MIN_VERSION', ''))
         have = self._neko_version_key(app_version)
         return floor is not None and have is not None and have >= floor
+
+    def server_first_for(self, app_version) -> bool:
+        """Whether that app gets the twins too: entry's front serves some
+        protocol. The server straight to exit (§81) does not ask this: it
+        shares nothing with entry, and entry's front switched off or moved
+        must not take it along."""
+        return bool(self.server_first_ports()) and self.waits_for_server(app_version)
 
     def _server_first_twins(self, proxies: List[dict], calls: List[str],
                             protocol_of: dict) -> tuple:
@@ -1824,8 +1829,9 @@ class SubscriptionService:
     )
 
     def _rule_set_url(self, tag: str) -> str:
-        """Return rule-set URL, preferring self-hosted mirror."""
-        base = public_base_url(self.config)
+        """Return rule-set URL, preferring self-hosted mirror. Past Cloudflare:
+        geoip-ru is 50 KB (``direct_base_url``)."""
+        base = direct_base_url(self.config)
         if base:
             return f"{base}/rule-sets/{tag}.srs"
         if tag.startswith('geoip-'):

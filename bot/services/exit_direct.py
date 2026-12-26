@@ -11,7 +11,7 @@ first), so the same front on exit gives the app a second way that shares
 nothing with entry:
 
     app -> exit:SF_EXIT_PORT (scripts/server_first_front.py, PROXY v2)
-        -> 127.0.0.1:<unit's port> (a unit: xray, VLESS + Reality, §77)
+        -> 172.17.0.1:<unit's port> (a unit: xray, VLESS + Reality, §77)
 
 VLESS carries UDP, so calls have a server again: ShadowTLS carries none, and
 hy2 is UDP to entry.
@@ -36,6 +36,9 @@ NODE = 'exit'
 # The server's cascade protocol in a profile: no telemetry protocol and no
 # name DPIMonitor demotes, like the '-sf' twins.
 PROTOCOL = 'exit-sf'
+# What people read in /onlines, a report's facts and the /sos answer: the
+# server's name in the app ends with ``-exit-sf``.
+LABEL = 'Reality (exit-sf)'
 
 _HOST = re.compile(r'^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$')
 _PBK = re.compile(r'^[A-Za-z0-9_-]{43}$')           # an x25519 key, base64url

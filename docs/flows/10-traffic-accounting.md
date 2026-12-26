@@ -176,9 +176,9 @@ flowchart TD
 | A11 | До следующего запуска ничего не происходит. | `bot/services/notifications.py` · `NotificationService._sync_traffic_to_botdb_sync`; `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
 | A12 | Для каждого email панели: users.traffic_up / traffic_down в ГБ (3 знака) и last_traffic_update. Ошибка записи — запуск кончается без предупреждений. Колонки ГБ читает только перенос аккаунта при связке почты (§68); дашборд и /stats берут панель вживую, карточка дашборда показывает лишь last_traffic_update. | `bot/services/notifications.py` · `NotificationService._sync_traffic_to_botdb_sync` |
 | A13 | Предупреждают только ключ из bot.db со статусом demo, paid или support_topic и с лимитом в панели (total > 0). | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
-| A14 | Израсходовано = up + down панели, доля от total панели. | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
-| A15 | «🚫 Месячный трафик исчерпан — доступ приостановлен до 1-го числа» (рус. и англ.). Демо добавляется «/buy — платный тариф» и, если квота ниже нормы приложения, ссылка на NekoVPN. Всем — правило подсчёта (в NekoVPN и FlClash — только трафик вне РФ). | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts`; `bot/services/demo_tiers.py` · `below_app_allowance`; `bot/services/demo_tiers.py` · `app_hint`; `bot/services/demo_tiers.py` · `vpn_only_note` |
-| A16 | От 80 % до 100 %. | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
+| A14 | Израсходовано = up + down панели плюс байты этого месяца через юниты (§81: сервер прямо на exit, панель их не видит), доля от total панели. Юниты не читаются — считаем одну панель. | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts`; `bot/services/notifications.py` · `NotificationService._month_through_units`; `bot/services/units.py` · `month_traffic` |
+| A15 | Счётчик самой панели дошёл до лимита (юниты сюда не входят: ключ выключает только она): «🚫 Месячный трафик исчерпан — доступ приостановлен до 1-го числа» (рус. и англ.). Демо добавляется «/buy — платный тариф» и, если квота ниже нормы приложения, ссылка на NekoVPN. Всем — правило подсчёта (в NekoVPN и FlClash — только трафик вне РФ). | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts`; `bot/services/demo_tiers.py` · `below_app_allowance`; `bot/services/demo_tiers.py` · `app_hint`; `bot/services/demo_tiers.py` · `vpn_only_note` |
+| A16 | От 80 % вместе с юнитами, пока панель сама до лимита не дошла; с юнитами доля бывает и больше 100 %. | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts` |
 | A17 | «⚠️ Использовано N % месячного трафика (X из Y ГБ). Счётчик обнулится 1-го числа.» Демо ниже нормы приложения — ссылка на NekoVPN; правило подсчёта. | `bot/services/notifications.py` · `NotificationService._send_quota_threshold_alerts`; `bot/services/demo_tiers.py` · `app_hint`; `bot/services/demo_tiers.py` · `vpn_only_note` |
 | A18 | Тип уведомления несёт месяц (UTC): quota80:ГГГГ-ММ и quota100:ГГГГ-ММ, поиск за 45 дней — каждый порог раз в календарный месяц, после сброса снова. | `bot/core/database.py` · `Database.was_notified` |
 | A19 | Обычному чату — Telegram; ext_*-пользователю — письмо на contact_email, если почта настроена, иначе ничего. | `bot/services/notifications.py` · `NotificationService._deliver_user_notice` |
@@ -231,10 +231,10 @@ flowchart TD
 | C12 | users.quota_gb = 10. Новый ключ при выдаче начинает с 5 ГБ. | `bot/services/demo_tiers.py` · `grant_app_allowance` |
 | C13 | format=clash (и RU-зона в виде Clash). | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C14 | nekovpn-plan: «plan=paid» плательщику (paid или тикет плательщика), иначе «plan=demo; app=10; other=5» — для карточки квоты в приложении (§46). | `bot/services/demo_tiers.py` · `plan_header` |
-| C15 | subscription-userinfo: upload=0; download = up + down из панели (здесь ответ ждёт панель); total = users.quota_gb бота, не total панели; expire = «оплачено до», если есть. Ошибка — заголовка нет. | `bot/core/web_server.py` · `WebAppServer.handle_subscription`; `bot/services/xui_service.py` · `XUIService.get_client_traffic` |
+| C15 | subscription-userinfo: upload=0; download = up + down из панели (здесь ответ ждёт панель) плюс байты месяца через юниты (§81); до 100 % доводит только счёт самой панели, она одна и отключает; total = users.quota_gb бота, не total панели; expire = «оплачено до», если есть. Ошибка — заголовка нет. | `bot/core/web_server.py` · `WebAppServer.handle_subscription`; `bot/services/xui_service.py` · `XUIService.get_client_traffic`; `bot/services/units.py` · `counted` |
 | C16 | Клиент показывает израсходованное, квоту и срок из subscription-userinfo; NekoVPN — ещё и тариф из nekovpn-plan. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | D1 | Меню владельца ключа (/start и другие входы, §72). | `bot/services/notifications.py` · `NotificationService.notify_main_menu` |
-| D2 | Счётчики ключа из панели в отдельном потоке, ждать не дольше PANEL_WAIT_S (3 с). После таймаута панель 60 с не спрашивается. | `bot/services/user_status.py` · `read_traffic`; `bot/services/user_status.py` · `PANEL_WAIT_S`; `bot/services/user_status.py` · `PANEL_SKIP_AFTER_TIMEOUT_S`; `bot/services/user_status.py` · `bot_xui` |
+| D2 | Счётчики ключа из панели в отдельном потоке, ждать не дольше PANEL_WAIT_S (3 с). После таймаута панель 60 с не спрашивается. К ответу панели прибавляются байты этого месяца через юниты (§81). | `bot/services/user_status.py` · `read_traffic`; `bot/services/user_status.py` · `PANEL_WAIT_S`; `bot/services/user_status.py` · `PANEL_SKIP_AFTER_TIMEOUT_S`; `bot/services/units.py` · `counted`; `bot/services/user_status.py` · `bot_xui` |
 | D3 | Панель вернула словарь. | `bot/services/user_status.py` · `read_traffic` |
 | D4 | Плательщик: «💎 Подписка до ДД.ММ.ГГГГ · использовано X из Y»; истёкший — «⌛ Подписка закончилась …», без трафика. Демо: «🎁 Демо: X из Y в этом месяце, обновится 01.ММ» (дата месячного сброса, B1). Y — total панели, при 0 — users.quota_gb. Ниже — правило подсчёта. | `bot/services/user_status.py` · `menu_status_lines`; `bot/services/user_status.py` · `next_demo_reset`; `bot/services/user_status.py` · `is_payer`; `bot/services/user_status.py` · `lapsed`; `bot/services/user_status.py` · `human_size` |
 | D5 | Демо: «🎁 Демо: Y в месяц» по users.quota_gb (или просто «🎁 Демо»); плательщику — тариф и дата. | `bot/services/user_status.py` · `menu_status_lines` |
@@ -259,7 +259,7 @@ flowchart TD
 | E10 | Есть ли точки за окно. | `bot/core/web_server.py` · `WebAppServer.handle_admin_traffic_history` |
 | E11 | Пустой список точек; дашборд пишет «пока нет снепшотов трафика». | `bot/core/web_server.py` · `WebAppServer.handle_admin_traffic_history` |
 | E12 | График «MB / 30 мин» по дельтам. | `bot/core/web_server.py` · `WebAppServer.handle_admin_traffic_history` |
-| E13 | Админ в Telegram: /user — отдано и получено ключом; /onlines — израсходовано из квоты bot.db у каждого онлайн. Панель вживую. | `bot/handlers/admin/users.py` · `AdminUsersMixin.show_user`; `bot/handlers/admin/ops.py` · `AdminOpsMixin.show_onlines` |
+| E13 | Админ в Telegram: /user — отдано и получено ключом; /onlines — израсходовано из квоты bot.db у каждого онлайн; кого видел только юнит на exit за последние минуты — тоже онлайн, протокол «Reality (exit-sf)». Панель вживую; её цифры — без юнитов. | `bot/handlers/admin/users.py` · `AdminUsersMixin.show_user`; `bot/handlers/admin/ops.py` · `AdminOpsMixin.show_onlines`; `bot/handlers/admin/ops.py` · `AdminOpsMixin._unit_ages` |
 | E14 | Репортёр на exit раз в 5 мин шлёт блок usage из журнала xray: на каких инбаундах и сколько раз принят каждый пользователь (§50). Считаются подключения, не байты. | `scripts/exit_dpi_reporter.py` · `parse_usage`; `bot/core/web_server.py` · `WebAppServer.handle_dpi_exit_report` |
 | E15 | protocol_usage (день, chat_id, протокол, подключения) суммируется за день; пишется после строк dpi, чтобы повтор окна после 500 не удвоил. | `bot/core/web_server.py` · `WebAppServer._store_protocol_usage_from`; `bot/core/web_server.py` · `WebAppServer._store_protocol_usage` |
 | E16 | В ежедневной чистке dpi_metrics: строки protocol_usage старше 90 дней. | `bot/services/notifications.py` · `NotificationService._cleanup_dpi_metrics_sync` |
@@ -282,9 +282,9 @@ flowchart TD
 | A11 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_unlimited_and_low_usage_silent`; `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_dedup_within_month` |
 | A12 | `tests/integration/test_panel_session_closed.py::TestTrafficMirror::test_a_run_reads_and_writes_what_it_did` |
 | A13 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_unlimited_and_low_usage_silent` |
-| A14 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_demo_gets_buy_hint` |
-| A15 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_demo_gets_buy_hint`; `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_paid_no_buy_hint`; `tests/integration/test_demo_tiers.py::TestQuotaWarnings` |
-| A16 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_warns_at_80_percent` |
+| A14 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_demo_gets_buy_hint`; `tests/integration/test_unit_visibility.py::TestTheWarnings` |
+| A15 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_demo_gets_buy_hint`; `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_exhausted_paid_no_buy_hint`; `tests/integration/test_demo_tiers.py::TestQuotaWarnings`; `tests/integration/test_unit_visibility.py::TestTheWarnings::test_only_the_panels_own_counter_says_paused` |
+| A16 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_warns_at_80_percent`; `tests/integration/test_unit_visibility.py::TestTheWarnings::test_both_count_for_the_first_one` |
 | A17 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_warns_at_80_percent`; `tests/integration/test_demo_tiers.py::TestQuotaWarnings::test_a_demo_key_under_the_app_allowance_hears_of_the_app` |
 | A18 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_dedup_within_month`; `tests/integration/test_migration.py::TestMigrationV3::test_notification_tracking` |
 | A19 | `tests/unit/test_notifications_helpers.py::TestQuotaThresholdAlerts::test_warns_at_80_percent` |
@@ -337,10 +337,10 @@ flowchart TD
 | C12 | `tests/integration/test_demo_tiers.py::TestRaise::test_a_demo_key_gets_the_app_allowance`; `tests/integration/test_demo_tiers.py::TestProfileFetch::test_the_apps_fetch_raises_a_demo_key` |
 | C13 | `tests/integration/test_demo_tiers.py::TestPlanHeader::test_the_clash_profile_carries_it` |
 | C14 | `tests/integration/test_demo_tiers.py::TestPlanHeader` |
-| C15 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_read_only` |
+| C15 | `tests/integration/test_unit_visibility.py::TestWhereTheUserReadsIt::test_the_apps_quota_card`; `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_read_only` |
 | C16 | — |
 | D1 | `tests/integration/test_bot_flow.py::TestMenu` |
-| D2 | `tests/integration/test_bot_flow.py::TestMenu::test_a_hung_panel_costs_the_cap_then_is_skipped` |
+| D2 | `tests/integration/test_bot_flow.py::TestMenu::test_a_hung_panel_costs_the_cap_then_is_skipped`; `tests/integration/test_unit_visibility.py::TestWhereTheUserReadsIt::test_the_menu_and_the_traffic_screen` |
 | D3 | `tests/integration/test_bot_flow.py::TestMenu::test_no_panel_answer_shows_the_plan` |
 | D4 | `tests/integration/test_bot_flow.py::TestMenu::test_a_demo_with_the_panels_numbers`; `tests/integration/test_bot_flow.py::TestMenu::test_a_payer_renews`; `tests/integration/test_bot_flow.py::TestMenu::test_a_lapsed_payer` |
 | D5 | `tests/integration/test_bot_flow.py::TestMenu::test_no_panel_answer_shows_the_plan` |
@@ -365,7 +365,7 @@ flowchart TD
 | E10 | — |
 | E11 | — |
 | E12 | — |
-| E13 | `tests/unit/test_admin_users_handlers.py::TestAdminUsersEdgeCases::test_show_user_with_traffic_stats`; `tests/unit/test_admin_ops_comprehensive.py::TestShowOnlines::test_onlines_single_user` |
+| E13 | `tests/unit/test_admin_users_handlers.py::TestAdminUsersEdgeCases::test_show_user_with_traffic_stats`; `tests/unit/test_admin_ops_comprehensive.py::TestShowOnlines::test_onlines_single_user`; `tests/integration/test_unit_visibility.py::TestWhoIsOnline` |
 | E14 | `tests/unit/test_exit_dpi_reporter.py::TestUsageBlock`; `tests/integration/test_adviser.py::TestUsage::test_a_failed_dpi_insert_adds_no_usage` |
 | E15 | `tests/integration/test_adviser.py::TestUsage::test_the_usage_block_counts_every_inbound`; `tests/integration/test_adviser.py::TestUsage::test_two_windows_of_presence_sum_per_day` |
 | E16 | — |
@@ -383,7 +383,7 @@ flowchart TD
 - B22–B25 — настоящую панель тест не запускает. Её поведение 01.12.2026 повторяет фейковая RacePanel: запись включает строку трафика, сброс включение не трогает, задача трафика выключает клиента на квоте и снимает flow.
 - B14 — ветка «API нет» из самой задачи (переход к B15) не проверена; B15 проверен отдельным вызовом.
 - B20 — у демо проверяется только quota_gb; обнуление users.traffic_up/down — нет.
-- C15 — значение subscription-userinfo (download, total, expire) не проверяется нигде; проверено только, что обновление провайдера его не получает и что профиль читает панель.
+- C15 — `expire` в subscription-userinfo не проверяется нигде; `download` и `total` проверены.
 - D6 — команда /stats не-админа (CommandHandler.handle_stats) напрямую не вызывается ни одним тестом.
 - E1–E5 — снимки traffic_history и их чистка без тестов, в том числе ранний выход без локальной x-ui.db.
 - E7 — сводка (handle_admin_stats) и узлы (handle_admin_nodes) без тестов; у списка проверено только consumed_gb, у сверки клиентов — только подписи.

@@ -49,6 +49,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
+from bot.services import exit_direct, units
+
 logger = logging.getLogger(__name__)
 
 
@@ -115,6 +117,7 @@ PROTO_LABEL = {
     'hy2t': 'Hysteria2 Turbo',
     'xhttp': 'XHTTP',
     'xhr': 'VLESS XHTTP',
+    exit_direct.PROTOCOL: exit_direct.LABEL,
 }
 _VERDICT_TEXT = {
     'ru': {'ok': ('✅', 'работает'), 'silent': ('⚠️', 'с перебоями'),
@@ -328,7 +331,8 @@ def load_auto_demotions(db) -> dict:
 
 def network_signal(db, asn, exclude_chat_id, now: datetime) -> Optional[dict]:
     """What other users of the same ASN show: protocols they connected
-    with in the last hour (exit presence + hy2 auths, by ``users.last_asn``),
+    with in the last hour (exit presence, hy2 auths and the units, by
+    ``users.last_asn``),
     other users' failure reports in 6 h, DPIMonitor's demotions for the
     ASN, the AS org name when dpi_metrics knows it. None when the ASN is
     unknown. Each read is best-effort."""
@@ -359,6 +363,13 @@ def network_signal(db, asn, exclude_chat_id, now: datetime) -> Optional[dict]:
             ).fetchone()[0]
             if n:
                 out['working']['hy2'] = out['working'].get('hy2', 0) + int(n)
+            # The server past entry (§81) writes to neither of the two.
+            seen = units.seen_since(db, since.replace(tzinfo=timezone.utc).timestamp())
+            n = sum(str(chat_id) in seen for chat_id, in conn.execute(
+                "SELECT chat_id FROM users WHERE UPPER(TRIM(last_asn)) = ? AND chat_id != ?",
+                (asn, cid)))
+            if n:
+                out['working'][exit_direct.PROTOCOL] = n
             out['reports'] = int(conn.execute(
                 "SELECT COUNT(DISTINCT chat_id) FROM user_failure_reports "
                 "WHERE UPPER(TRIM(asn)) = ? AND chat_id != ? AND ts >= ?",

@@ -15,6 +15,7 @@ builders (AGENTS.md §60).
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -23,7 +24,7 @@ from bot.core.web_server import WebAppServer
 from bot.models.user import User
 from bot.services import hop_tls, neko_client, sos
 from bot.services.subscription import SubscriptionService
-from bot.utils.public_url import public_base_url
+from bot.utils.public_url import direct_base_url, public_base_url
 
 pytestmark = pytest.mark.filterwarnings(
     "ignore:Database\\..*is deprecated:DeprecationWarning"
@@ -116,6 +117,30 @@ class TestPublicBaseUrl:
         assert public_base_url(SimpleNamespace(SUB_PUBLIC_URL=Mock(), WEBAPP_URL=DASH)) == DASH
         assert public_base_url(Mock()) == ''
 
+    CDN = 'https://sub.example.net:2096'
+
+    @pytest.mark.parametrize('public, mirrors, own, expected', [
+        # the public address behind Cloudflare, entry's own second (prod, §81)
+        (CDN, f'{PUB},{CDN}', urlsplit(PUB).hostname, PUB),
+        (CDN, f' {CDN}/ , {PUB}/ ', urlsplit(PUB).hostname.upper(), PUB),
+        # it is entry's own already
+        (PUB, CDN, urlsplit(PUB).hostname, PUB),
+        # entry serves none of them, only over http, or nothing to tell it by
+        (CDN, CDN, urlsplit(PUB).hostname, CDN),
+        (CDN, PUB.replace('https:', 'http:'), urlsplit(PUB).hostname, CDN),
+        (CDN, PUB, '', CDN),
+        (CDN, 'https://[bad', urlsplit(PUB).hostname, CDN),
+        ('', '', urlsplit(PUB).hostname, DASH),
+    ])
+    def test_what_does_not_fit_through_cloudflare(self, public, mirrors, own, expected):
+        config = SimpleNamespace(SUB_PUBLIC_URL=public, WEBAPP_URL=DASH, SUB_MIRROR_URLS=mirrors,
+                                 ENTRY_PUBLIC_HOST=own, ENTRY_NODE_IP='')
+        assert direct_base_url(config) == expected
+
+    def test_a_config_that_knows_no_mirrors(self):
+        assert direct_base_url(SimpleNamespace(WEBAPP_URL=DASH)) == DASH
+        assert direct_base_url(Mock()) == ''
+
 
 class TestUsersGetThePublicAddress:
 
@@ -142,6 +167,16 @@ class TestUsersGetThePublicAddress:
         rule_sets = json.loads(text)['route']['rule_set']
         assert rule_sets and all(r['url'].startswith(f'{PUB}/rule-sets/') for r in rule_sets)
         assert DASH.split('//')[1] not in text
+
+    @pytest.mark.asyncio
+    async def test_its_rule_sets_do_not_go_through_cloudflare(self, tmp_path):
+        """geoip-ru is 50 KB. Through the mirror it froze at 20-26 KB from
+        Russia, and a client with no copy yet did not start (§55, §81)."""
+        cdn = 'https://mirror.example.net:2096'
+        srv, _db = _server(tmp_path, _config(SUB_PUBLIC_URL=cdn, SUB_MIRROR_URLS=f'{PUB},{cdn}',
+                                             ENTRY_PUBLIC_HOST=urlsplit(PUB).hostname))
+        rule_sets = json.loads(await _profile(srv))['route']['rule_set']
+        assert rule_sets and all(r['url'].startswith(f'{PUB}/rule-sets/') for r in rule_sets)
 
     @pytest.mark.asyncio
     async def test_the_testers_big_check_is_on_the_public_address(self, tmp_path):

@@ -289,7 +289,7 @@ ssh vpn-exit 'rm -f /root/restore-exit.tar'
    Затем сверка людей (§87): `install_user_sync.sh --enable`, по `docs/runbooks/user_sync.md`.
    Таймер в архиве есть, а самой программы нет.
 3. hysteria той же версии (`nekovpn-facts/hysteria-version.txt`):
-   - `etc/hysteria/*`;
+   - `etc/hysteria/*` и сертификат `etc/ssl/hy2`;
    - юниты `hysteria*` с drop-in `entry-hop`;
    - `etc/nekovpn-hop/*`;
    - релей авторизации: `install_hy2_auth_relay.sh` (§56). `etc/hy2-auth-relay.env` — только если
@@ -301,23 +301,36 @@ ssh vpn-exit 'rm -f /root/restore-exit.tar'
    `nekovpn-facts/iptables-save.txt`.
 7. xhr-exit и ssh-exit: `etc/xhr-exit*`, `etc/ssh-exit*`, затем `setup_xhr_exit.sh` и
    `setup_ssh_exit.sh`. Ключи берутся из этих каталогов, так что клиентам менять ничего не надо.
-8. DPI-репортёр, коллектор hy2, watchdog: файлы из `usr/local/bin`, юниты, `etc/exit-dpi.env`.
+8. Юниты и прямой вход NekoVPN (§77, §81). Ни агента, ни фронта в архиве нет, только их настройки:
+   - `etc/nekovpn-units`, `etc/nekovpn-units.env`, затем `install_unit_agent.sh --enable`: он
+     поднимет контейнеры с прежними ключами;
+   - `etc/nekovpn-sf-front.conf`, затем `install_server_first_front.sh --exit`.
+9. Туннель к entry (§64): `etc/nekovpn-revssh`, затем
+   `install_revssh.sh --role exit --entry <адрес entry>` (§80).
+10. DPI-репортёр, коллекторы hy2, watchdog: файлы из `usr/local/bin`, юниты, `etc/exit-dpi.env`,
+    `etc/hy2-collector*.env`, `etc/xray-reload.env`. Копия ключей stls на DE (§71):
+    `etc/nekovpn-de-backup`, `usr/local/sbin/nekovpn-de-backup-push` и его юнит.
 
 **entry:**
 
 1. Ключи хоста и `root/.ssh`: алиас `exit-node` и ключ, которым entry ходит на exit.
-2. docker, haproxy (`etc/haproxy`), shadow-tls: юнит из архива, команда и пароль — в
-   `nekovpn-facts/systemctl-cat.txt` (`/etc/shadow-tls*` на entry нет). Затем
-   `etc/iptables/rules.v4`.
-3. `/opt/vpn-bot`: код из репо (`scripts/deploy_to_entry.sh`), `.env` и `docker-compose.yml` из
+2. docker, haproxy (`etc/haproxy`), затем `etc/iptables/rules.v4`. shadow-tls:
+   - юнит из архива, пароль — `root/.shadowtls_pass.env`, юнит читает его оттуда
+     (`/etc/shadow-tls*` на entry нет);
+   - бинарник той же версии: в архиве от него только размер и sha256.
+3. nginx: `etc/nginx`, `etc/ssl/decoy`, `etc/ssl/sub-mirror`. Без него молчат `/sub` и ручки
+   NekoVPN на :8443.
+4. Фронт server-first (§62): `etc/nekovpn-sf-front.conf`, затем `install_server_first_front.sh`.
+   Самого фронта в архиве нет, а через него ходит NekoVPN, пока адрес entry режут (§80).
+5. `/opt/vpn-bot`: код из репо (`scripts/deploy_to_entry.sh`), `.env` и `docker-compose.yml` из
    архива. Том бота — по шагу «bot.db» выше, затем сам бот. Приём обычных клиентов —
    `install_wait_front.sh` (§86): его файлы только в репо, а его юнит из архива без них не встанет.
-4. RU-зона (`etc/ru-exit`, затем `setup_ru_exit.sh`) и ssh-relay (`etc/ssh-relay`, затем
+6. RU-зона (`etc/ru-exit`, затем `setup_ru_exit.sh`) и ssh-relay (`etc/ssh-relay`, затем
    `setup_ssh_entry_relay.sh`).
-5. Сайдкары проб: `opt/vpn-bot/probe-proxy*`.
-6. Таймеры: `install_protocol_healthcheck.sh` и `install_service_backup.sh` (`etc/nekovpn-backup`
+7. Сайдкары проб: `opt/vpn-bot/probe-proxy*`; сайдкар перезапуска xray: `etc/xray-reload.env`.
+8. Таймеры: `install_protocol_healthcheck.sh` и `install_service_backup.sh` (`etc/nekovpn-backup`
    хранит открытый ключ).
-7. Hermes той же версии (`nekovpn-facts/hermes-pip-freeze.txt`): `config.yaml`, `.env`,
+9. Hermes той же версии (`nekovpn-facts/hermes-pip-freeze.txt`): `config.yaml`, `.env`,
    `auth.json`, `SOUL.md`, `memories/`, `cron/`, наши скиллы и базы `state.db`, `response_store.db`,
    `kanban.db` из `root/.hermes` (или из `root/.hermes-v023` и ссылку `root/.hermes` — как было),
    `root/hermes-work/AGENTS.md`, затем `deploy_hermes_host.sh`. Базы — при остановленном

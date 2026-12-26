@@ -101,9 +101,10 @@ a certificate with the name clients send. Now:
   * the certificate entry serves for the users' address (SUB_PUBLIC_URL, read
     on loopback) and the file each hysteria serves (layer C) must cover the
     name clients send (the address's host; HY2_SNI, else HY2_HOST) and stay
-    valid: ``entry_tls:sub``, ``exit_tls:<unit>``. A wrong name or an expired
-    certificate is critical, fewer than CERT_WARN_DAYS left warn, fewer than
-    CERT_CRIT_DAYS critical;
+    valid: ``entry_tls:sub``, ``exit_tls:<unit>``, and since 2026-12-24
+    ``exit_tls:sub``, the users' address exit's Caddy serves to Cloudflare. A
+    wrong name or an expired certificate is critical, fewer than
+    CERT_WARN_DAYS left warn, fewer than CERT_CRIT_DAYS critical;
   * acme.sh on exit installs no two domains into one file, and what it
     installs into hysteria's certificate covers the hy2 name: ``acme_paths``;
   * every run a throwaway sing-box in the probe sidecar, with a copy of the
@@ -148,7 +149,6 @@ import socket
 import ssl
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -267,9 +267,15 @@ RU_REACH_POLL_S = 3
 # three to Globalping's API hung in the TLS handshake. A request that fails is
 # tried again until the wait runs out; the measurement goes on meanwhile.
 RU_REACH_REQUEST_S = 8
+# Six probes ask in the same second. One look that meets the bot while it
+# restarts reads as six 5xx, so such an answer is measured once more.
+RU_REACH_AGAIN_S = 25
 RU_REACH_PREFIX = 'entry_ru:'
 RU_REACH_NEXT = ("docs/runbooks/entry_new_address.md (§80): адрес режут в РФ — нужен новый "
                  "(entry: AdminVPS); другие точки — то же по их хостеру")
+RU_BROKEN_NEXT = ("docker ps --filter name=vpn-bot; curl -sk https://127.0.0.1:8448/health; "
+                  "ssh exit-node 'journalctl -u caddy -n 20 --no-pager'  # §81: зеркало — это "
+                  "Cloudflare → Caddy на exit → бот")
 
 # One definition with the pager, the monitor and /protocols (probe_rules,
 # IMPROVEMENT_PLAN F, B5). Until 2026-11 this script called a window
@@ -298,7 +304,7 @@ CERT_CRIT_DAYS = 7
 # The bot's .env keys that name what clients send: hy2's SNI is HY2_SNI, else
 # HY2_HOST (bot/config/settings.py); the users' address is SUB_PUBLIC_URL (§60).
 ENV_NAMES = ('HY2_SNI', 'HY2_HOST', 'SUB_PUBLIC_URL', 'SUB_MIRROR_URLS', 'ENTRY_PUBLIC_HOST',
-             'RU_REACH_TARGETS', 'SF_EXIT_HOST')
+             'RU_REACH_TARGETS', 'SF_EXIT_HOST', 'SF_EXIT_PORT', 'SF_EXIT_UNIT')
 
 # A fresh hy2 session every run (§78): a throwaway sing-box in the probe
 # sidecar with a copy of the outbound the probe's hy2 inbound routes to. The
@@ -418,7 +424,7 @@ print(json.dumps(out))
 # ---------------------------------------------------------------------------
 
 REMOTE_C = r'''
-import json, re, subprocess
+import json, re, subprocess, threading
 def sh(cmd, timeout=15):
     try:
         p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
@@ -426,9 +432,21 @@ def sh(cmd, timeout=15):
     except Exception as e:
         return -1, "", str(e)
 out = {"errors": {}}
+# The front and the unit behind it, looked at while the rest is read (it may
+# wait for seconds). FRONT_LOOK comes from layer_c_script().
+look = {}
+def look_at_front(front):
+    try:
+        look.update(front_look(front["port"], front["unit"]))
+    except Exception as ex:
+        look.update(state="error", error=str(ex)[:160])
+looker = None
+if globals().get("FRONT_LOOK"):
+    looker = threading.Thread(target=look_at_front, args=(FRONT_LOOK,), daemon=True)
+    looker.start()
 svc = {}
 for u in ("hysteria", "hysteria-turbo", "hy2-traffic-collector", "hy2-traffic-collector-turbo",
-          "hy2-auth-relay", "server-first-front"):
+          "hy2-auth-relay", "server-first-front", "caddy"):
     rc, o, e = sh("systemctl is-active " + u, 10)
     svc[u] = (o.strip().splitlines() or [e.strip() or "unknown"])[0]
 out["services"] = svc
@@ -563,6 +581,16 @@ for name in ("ssh-exit", "xhr-exit"):
                   "-p LoadState -p ActiveState -p Result -p ExecMainExitTimestampMonotonic", 10)
     srv[name] = {"inspect": ins, "show_rc": rc, "show": o[:1500], "show_err": e.strip()[:160]}
 out["exit_servers"] = srv
+# The users' address that is not entry's: Cloudflare comes to this host for it
+# (AGENTS.md 60, 81). MIRROR_LOOK comes from layer_c_script().
+if globals().get("MIRROR_LOOK"):
+    try:
+        out["tls_mirror"] = tls_look(MIRROR_LOOK["host"], MIRROR_LOOK["port"])
+    except Exception as ex:
+        out["errors"]["tls_mirror"] = str(ex)[:200]
+if looker is not None:
+    looker.join(20)
+    out["front_look"] = dict(look) or {"state": "error", "error": "not finished"}
 print(json.dumps(out))
 '''
 
@@ -576,8 +604,10 @@ import json as _gjson
 import base64 as _gb64
 import os as _gos
 import re as _gre
+import socket as _gsock
 import ssl as _gssl
 import subprocess as _gsub
+import tempfile as _gtmp
 import time as _gtime
 
 
@@ -760,6 +790,55 @@ def cert_file_facts(path):
     return {"names": names, "not_after": int(_gssl.cert_time_to_seconds(m.group(1).strip()))}
 
 
+def der_facts(der):
+    """``cert_file_facts`` of a DER certificate (a TLS peer's)."""
+    fd, path = _gtmp.mkstemp(suffix=".pem")
+    try:
+        with _gos.fdopen(fd, "w") as fh:
+            fh.write(_gssl.DER_cert_to_PEM_cert(der))
+        return cert_file_facts(path)
+    finally:
+        _gos.unlink(path)
+
+
+def tls_look(host, port, cafile=None, timeout=8.0):
+    """What a client of ``host:port`` gets from this machine: a TLS handshake
+    on its loopback, ``host`` as SNI. ``verified``: a client with the system's
+    CAs (``cafile`` in tests) takes the certificate for that name: chain, name
+    and dates; either way ``names`` and ``not_after`` say what it is.
+    ``error``: no TLS answer at all."""
+    out = {"host": host, "port": port}
+    try:
+        ctx = _gssl.create_default_context(cafile=cafile)
+        with _gsock.create_connection(("127.0.0.1", port), timeout=timeout) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host) as tls:
+                cert = tls.getpeercert()
+        out.update(verified=True, names=cert_names(cert),
+                   not_after=int(_gssl.cert_time_to_seconds(cert["notAfter"])))
+        return out
+    except _gssl.SSLCertVerificationError as e:
+        out["verified"] = False
+        out["verify_error"] = str(getattr(e, "verify_message", "") or e)[:200]
+    except (OSError, ValueError, KeyError) as e:
+        out["error"] = (str(e) or type(e).__name__)[:200]
+        return out
+    try:
+        ctx = _gssl.SSLContext(_gssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = _gssl.CERT_NONE
+        with _gsock.create_connection(("127.0.0.1", port), timeout=timeout) as raw:
+            with ctx.wrap_socket(raw, server_hostname=host) as tls:
+                der = tls.getpeercert(binary_form=True)
+        facts = der_facts(der)
+    except (OSError, ValueError) as e:
+        facts = {"error": (str(e) or type(e).__name__)[:200]}
+    if "error" in facts:
+        out["decode_error"] = facts["error"]
+    else:
+        out.update(facts)
+    return out
+
+
 def hy_tls_facts(unit_text, read):
     """The certificate a hysteria unit serves: its config's ``tls.cert`` (a
     YAML block or a JSON object) with the names and the end date of the first
@@ -834,6 +913,76 @@ def acme_installs(home):
             "paths": {k: vals[k] for k in ("fullchain", "key", "cert", "ca") if vals.get(k)},
         })
     return {"home": home, "installs": installs}
+
+
+# Where the unit agent keeps the units (AGENTS.md 77): the file also holds
+# their private keys, and only the server's name is taken from it.
+UNITS_SPEC = _gos.environ.get("NEKO_UNITS_SPEC") or "/etc/nekovpn-units/units.json"
+# How long the look at the front goes on before it says "fail", in seconds;
+# layer C waits 20 for it.
+FRONT_LOOK_S = float(_gos.environ.get("NEKO_FRONT_LOOK_S") or 18)
+
+
+def unit_server_name(path, unit):
+    """The first server name of ``unit`` in the agent's file, or None."""
+    for spec in _gjson.loads(guard_read(path)).get("units") or []:
+        if spec.get("name") == unit:
+            return (spec.get("server_names") or [None])[0]
+    return None
+
+
+def front_try(port, name, limit):
+    """One go at the NekoVPN app's way to a unit: the server-first front's
+    line on ``port`` of this host, then a TLS handshake on the same
+    connection. Reality hands a stranger's handshake on to its destination, so
+    one that finishes says the front, the PROXY header, the unit and its way
+    out all work. Whose certificate comes back is not looked at.
+    ``(None, "")``, or where it stopped (connect, banner, tls) and why."""
+    end = _gtime.monotonic() + limit
+    at, sock = "connect", None
+    try:
+        sock = _gsock.create_connection(("127.0.0.1", port), timeout=limit)
+        at, line = "banner", b""
+        while not line.endswith(b"\n") and len(line) < 256:
+            sock.settimeout(max(0.1, end - _gtime.monotonic()))
+            got = sock.recv(1)
+            if not got:
+                return at, "closed without the line"
+            line += got
+        at = "tls"
+        ctx = _gssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = _gssl.CERT_NONE
+        sock.settimeout(max(0.1, end - _gtime.monotonic()))
+        sock = ctx.wrap_socket(sock, server_hostname=name)
+        return None, ""
+    except (OSError, ValueError) as ex:      # ssl.SSLError and a timeout are OSErrors
+        return at, (type(ex).__name__ + ": " + str(ex))[:160]
+    finally:
+        if sock is not None:
+            sock.close()
+
+
+def front_look(port, unit, spec=None, within=None, limit=8.0, gap=3.0):
+    """The front and the unit behind it as the app sees them (AGENTS.md 81):
+    ``{"state": "ok"}``, ``{"state": "fail", "at", "error"}`` when every try
+    of ``within`` seconds failed (the agent recreating the unit takes it away
+    for a few, and that pages nobody), or ``{"state": "error"}`` when it could
+    not be tried."""
+    try:
+        name = unit_server_name(spec or UNITS_SPEC, unit)
+    except Exception as ex:
+        return {"state": "error", "error": "units: " + type(ex).__name__}
+    if not name:
+        return {"state": "fail", "at": "unit", "error": "no such unit in the agent's file"}
+    end = _gtime.monotonic() + (FRONT_LOOK_S if within is None else within)
+    while True:
+        at, why = front_try(port, name, min(limit, max(1.0, end - _gtime.monotonic())))
+        if at is None:
+            return {"state": "ok"}
+        if _gtime.monotonic() + gap >= end:
+            return {"state": "fail", "at": at, "error": why}
+        _gtime.sleep(gap)
 
 
 # Whom the running xray should let in, by the panel's own records (AGENTS.md
@@ -942,12 +1091,13 @@ def user_sync_facts(path):
             "lost_s": int(now - min(since)) if since else None}
 '''
 
-# The certificate helpers serve entry too: the certificate the users' address
-# serves is decoded by the same code as the files on exit.
+# The certificate helpers serve entry too: the certificate its own address
+# serves is looked at by the same code as the mirror's on exit.
 _HELPERS: dict = {}
 exec(GUARD_HELPERS, _HELPERS)
 cert_names = _HELPERS['cert_names']
 cert_file_facts = _HELPERS['cert_file_facts']
+tls_look = _HELPERS['tls_look']
 
 
 # ---------------------------------------------------------------------------
@@ -1032,7 +1182,7 @@ def parse_exit_json(text: str) -> dict:
             'accepted': {}, 'last_accepted': {}, 'nat_prerouting': [],
             'hy2_connections_1h': {}, 'cert_lines': [], 'cert_sni': None,
             'free_ram_mb': None, 'errors': {}, 'guard': {}, 'exit_servers': {},
-            'tls': {}, 'acme': {}, 'users': {}}
+            'tls': {}, 'acme': {}, 'front_look': {}, 'tls_mirror': {}, 'users': {}}
     text = (text or '').strip()
     # ssh banners / MOTD may precede the blob: take the last line that parses.
     candidate = None
@@ -1273,16 +1423,41 @@ def entry_sub_url(vals: dict) -> Optional[str]:
     ``ENTRY_PUBLIC_HOST``. None: entry serves none of them. Without
     ``ENTRY_PUBLIC_HOST`` there is nothing to tell by, and it is
     ``SUB_PUBLIC_URL`` as before. Pure."""
-    public = vals.get('SUB_PUBLIC_URL')
     own = str(vals.get('ENTRY_PUBLIC_HOST') or '').strip().lower()
     if not own:
-        return public
-    for url in [public] + str(vals.get('SUB_MIRROR_URLS') or '').split(','):
-        url = str(url or '').strip()
-        target = parse_https_url(url)
-        if target and target[0].lower() == own:
-            return url
-    return None
+        return vals.get('SUB_PUBLIC_URL')
+    return next((url for url, (host, _port) in _users_addresses(vals) if host.lower() == own), None)
+
+
+def _users_addresses(vals: dict) -> List[Tuple[str, Tuple[str, int]]]:
+    """The https addresses users' links lead to, as ``(url, (host, port))``:
+    ``SUB_PUBLIC_URL``, then ``SUB_MIRROR_URLS`` in order. Pure."""
+    urls = [str(vals.get('SUB_PUBLIC_URL') or '')]
+    urls += str(vals.get('SUB_MIRROR_URLS') or '').split(',')
+    pairs = ((url.strip(), parse_https_url(url.strip())) for url in urls)
+    return [(url, target) for url, target in pairs if target]
+
+
+def exit_mirror_from(vals: dict) -> Optional[dict]:
+    """``{'host', 'port'}`` of the users' address Cloudflare brings to exit
+    (its Caddy, §60): the first that is not entry's own. None: there is none,
+    or no ``ENTRY_PUBLIC_HOST`` to tell by. Pure."""
+    own = str(vals.get('ENTRY_PUBLIC_HOST') or '').strip().lower()
+    if not own:
+        return None
+    return next(({'host': host, 'port': port} for _url, (host, port) in _users_addresses(vals)
+                 if host.lower() != own), None)
+
+
+def exit_front_from(vals: dict) -> Optional[dict]:
+    """``{'port', 'unit'}`` of the front on exit the bot sends the app to, or
+    None: any of SF_EXIT_* missing or unusable, and the bot offers no direct
+    server (``exit_direct.configured``, the same rules). Pure."""
+    host, port, unit = (str(vals.get(k) or '').strip()
+                        for k in ('SF_EXIT_HOST', 'SF_EXIT_PORT', 'SF_EXIT_UNIT'))
+    if not (host and port.isdigit() and 0 < int(port) < 65536 and _UNIT_NAME.fullmatch(unit)):
+        return None
+    return {'port': int(port), 'unit': unit}
 
 
 def collect_env() -> dict:
@@ -1298,62 +1473,19 @@ def collect_env() -> dict:
         return {'ok': False, 'error': f'{BOT_ENV} не прочитан'}
     return {'ok': True, 'hy2_sni': vals.get('HY2_SNI') or vals.get('HY2_HOST'),
             'sub_url': entry_sub_url(vals),
-            'exit_front': bool(str(vals.get('SF_EXIT_HOST') or '').strip()),
+            'exit_front': exit_front_from(vals),
+            'exit_mirror': exit_mirror_from(vals),
             'ru_reach': parse_ru_targets(vals.get('RU_REACH_TARGETS'))}
 
 
-def der_facts(der: bytes) -> dict:
-    """``cert_file_facts`` of a DER certificate (a TLS peer's)."""
-    fd, path = tempfile.mkstemp(suffix='.pem')
-    try:
-        with os.fdopen(fd, 'w') as fh:
-            fh.write(ssl.DER_cert_to_PEM_cert(der))
-        return cert_file_facts(path)
-    finally:
-        os.unlink(path)
-
-
 def collect_entry_tls(url, cafile: Optional[str] = None, timeout: float = 8) -> dict:
-    """What a client gets from the users' address (SUB_PUBLIC_URL, §60): a
-    TLS handshake on entry's loopback at the URL's port, its host as SNI.
-    ``verified``: a client with the system's CAs (``cafile`` in tests) takes
-    the certificate for that name — chain, name and dates; either way
-    ``names`` and ``not_after`` say what it is. ``skip``: no https address to
-    check. ``error``: no TLS answer at all."""
+    """What a client gets from the users' address entry serves (§60), looked
+    at on entry's loopback (``tls_look``). ``skip``: no https address to
+    check."""
     target = parse_https_url(url)
     if target is None:
         return {'skip': True}
-    host, port = target
-    out: dict = {'host': host, 'port': port}
-    try:
-        ctx = ssl.create_default_context(cafile=cafile)
-        with socket.create_connection(('127.0.0.1', port), timeout=timeout) as raw:
-            with ctx.wrap_socket(raw, server_hostname=host) as tls:
-                cert = tls.getpeercert()
-        out.update(verified=True, names=cert_names(cert),
-                   not_after=int(ssl.cert_time_to_seconds(cert['notAfter'])))
-        return out
-    except ssl.SSLCertVerificationError as e:
-        out['verified'] = False
-        out['verify_error'] = str(getattr(e, 'verify_message', '') or e)[:200]
-    except (OSError, ValueError, KeyError) as e:
-        out['error'] = (str(e) or type(e).__name__)[:200]
-        return out
-    try:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        with socket.create_connection(('127.0.0.1', port), timeout=timeout) as raw:
-            with ctx.wrap_socket(raw, server_hostname=host) as tls:
-                der = tls.getpeercert(binary_form=True)
-        facts = der_facts(der)
-    except (OSError, ValueError) as e:
-        facts = {'error': (str(e) or type(e).__name__)[:200]}
-    if 'error' in facts:
-        out['decode_error'] = facts['error']
-    else:
-        out.update(facts)
-    return out
+    return tls_look(*target, cafile=cafile, timeout=timeout)
 
 
 def collect_hy2_fresh(run=None, sleep=time.sleep, pick_port=None) -> dict:
@@ -1668,23 +1800,32 @@ def ru_reach_key(target: Tuple[str, int, str]) -> str:
 
 def summarize_ru_reach(measurement) -> dict:
     """Counts over a Globalping http measurement's results. ``answered``: the
-    server sent an HTTP status, any status. ``blocked``: the request timed out
-    before TLS finished, the filter's signature (TCP opens, the ClientHello
-    never arrives). The rest (a TLS alert, a refused or reset connection, a
-    slow first byte) is neither. A probe still running is not counted. Pure."""
+    server sent an HTTP status below 500. ``broken``: 500 or above, which is
+    what a front says when the bot behind it does not answer (Cloudflare's
+    520-530, Caddy's and nginx's 502-504); ``status`` is the one seen most.
+    ``blocked``: the request timed out before TLS finished, the filter's
+    signature (TCP opens, the ClientHello never arrives). The rest (a TLS
+    alert, a refused or reset connection, a slow first byte) is none of them.
+    A probe still running is not counted. Pure."""
     probes = answered = blocked = 0
+    errors: List[int] = []
     for r in (measurement or {}).get('results') or []:
         res = (r or {}).get('result') or {}
         if res.get('status') in (None, 'in-progress'):
             continue
         probes += 1
-        if res.get('statusCode'):
-            answered += 1
+        code = res.get('statusCode')
+        if code:
+            if isinstance(code, int) and code >= 500:
+                errors.append(code)
+            else:
+                answered += 1
             continue
         raw = str(res.get('rawOutput') or '').lower()
         if 'timed out' in raw and ('tls' in raw or 'connect' in raw):
             blocked += 1
-    return {'probes': probes, 'answered': answered, 'blocked': blocked}
+    return {'probes': probes, 'answered': answered, 'blocked': blocked, 'broken': len(errors),
+            'status': max(sorted(set(errors)), key=errors.count) if errors else None}
 
 
 def _globalping(url: str, body=None, timeout: float = 20) -> dict:
@@ -1701,13 +1842,12 @@ def collect_ru_reach(targets, request=_globalping, sleep=time.sleep,
     None where Globalping never took the measurement or it did not finish
     within RU_REACH_WAIT_S: that key is not looked this run. A request that
     fails (entry's own connections are filtered, §80) is tried again until
-    the wait runs out. ``{}`` without targets."""
-    out: Dict[str, Optional[dict]] = {}
-    for target in targets or []:
+    the wait runs out. A look with more 5xx than timeouts is taken once more
+    RU_REACH_AGAIN_S later, within the same wait, and the second one counts:
+    the first may have met the bot while it restarted. ``{}`` without
+    targets."""
+    def look(target, deadline) -> Optional[dict]:
         host, port, path = target
-        key = ru_reach_key(target)
-        out[key] = None
-        deadline = clock() + RU_REACH_WAIT_S
         body = {'type': 'http', 'target': host,
                 'locations': [{'country': 'RU', 'tags': RU_REACH_TAGS, 'limit': RU_REACH_PROBES}],
                 'measurementOptions': {'protocol': 'HTTPS', 'port': port,
@@ -1719,18 +1859,24 @@ def collect_ru_reach(targets, request=_globalping, sleep=time.sleep,
                 mid = str(started['id'])
             except Exception:                 # noqa: BLE001 - tried again, then not looked
                 sleep(RU_REACH_POLL_S)
-        if mid is None:
-            continue
-        url = f'{RU_REACH_API}/{mid}'
-        while clock() < deadline:
+        while mid is not None and clock() < deadline:
             sleep(RU_REACH_POLL_S)
             try:
-                measurement = request(url, timeout=RU_REACH_REQUEST_S)
+                measurement = request(f'{RU_REACH_API}/{mid}', timeout=RU_REACH_REQUEST_S)
             except Exception:                 # noqa: BLE001 - the measurement goes on
                 continue
             if isinstance(measurement, dict) and measurement.get('status') != 'in-progress':
-                out[key] = summarize_ru_reach(measurement)
-                break
+                return summarize_ru_reach(measurement)
+        return None
+
+    out: Dict[str, Optional[dict]] = {}
+    for target in targets or []:
+        deadline = clock() + RU_REACH_WAIT_S
+        seen = look(target, deadline)
+        if seen and seen['broken'] > seen['blocked']:
+            sleep(RU_REACH_AGAIN_S)
+            seen = look(target, deadline)
+        out[ru_reach_key(target)] = seen
     return out
 
 
@@ -1893,11 +2039,19 @@ def collect_udp_relays(ports, proc: str = '/proc') -> Optional[Dict[str, Optiona
     return out
 
 
-def collect_layer_c(sni: str) -> dict:
+def layer_c_script(sni: str, front: Optional[dict] = None, mirror: Optional[dict] = None) -> str:
+    """What runs on exit: the helpers, then REMOTE_C. The env's ``exit_front``
+    has it look at the front the way the app comes, ``exit_mirror`` at the
+    certificate of the users' address exit serves."""
+    return (GUARD_HELPERS + f'\nFRONT_LOOK = {front!r}\nMIRROR_LOOK = {mirror!r}\n'
+            + REMOTE_C % {'sni': sni})
+
+
+def collect_layer_c(sni: str, front: Optional[dict] = None, mirror: Optional[dict] = None) -> dict:
     """Exit host in ONE ssh round-trip: the remote python script prints JSON."""
-    script = GUARD_HELPERS + REMOTE_C % {'sni': sni}
     rc, so, se = _run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8',
-                       EXIT_SSH_HOST, 'python3', '-'], TIMEOUT_C, stdin=script)
+                       EXIT_SSH_HOST, 'python3', '-'], TIMEOUT_C,
+                      stdin=layer_c_script(sni, front, mirror))
     data = parse_exit_json(so)
     if not data['ok']:
         data['error'] = f"{data['error']} (ssh rc={rc}: {se.strip()[:160]})"
@@ -1912,7 +2066,7 @@ def collect_all(sni: str) -> dict:
     with ThreadPoolExecutor(max_workers=4) as pool:
         fa = pool.submit(collect_layer_a)
         fb = pool.submit(collect_layer_b, env)
-        fc = pool.submit(collect_layer_c, sni)
+        fc = pool.submit(collect_layer_c, sni, env.get('exit_front'), env.get('exit_mirror'))
         ff = pool.submit(collect_hy2_fresh)
         fr = pool.submit(collect_ru_reach, env.get('ru_reach') if env.get('ok') else [])
         layers = {'env': env}
@@ -2202,6 +2356,9 @@ RELAY_UNIT = 'hy2-auth-relay'
 # The server-first front on exit (§81): NekoVPN's way past entry.
 FRONT_UNIT = 'server-first-front'
 EXIT_FRONT_KEY = 'exit_front'
+MIRROR_UNIT = 'caddy'
+MIRROR_KEY = 'exit_tls:sub'
+_UNIT_NAME = re.compile(r'[a-z][a-z0-9-]{0,31}')     # scripts/unit_agent.py NAME_RE
 # The users the panel has on and the running xray does not let in (§87).
 USERS_KEY = 'exit_users:lost'
 USER_SYNC_KEY = 'exit_users:sync'
@@ -2564,20 +2721,46 @@ def _relay_verdict(services: dict, hysteria: dict):
 def exit_front_verdict(c: dict, env: dict) -> Tuple[List[dict], List[str]]:
     """(findings, unjudged keys) for the server-first front on exit
     (``exit_front``, §81), where the bot's .env sends the app to it
-    (SF_EXIT_HOST). Warn: the app's Cascade moves on to entry's front; the
-    users lose the way that does not depend on entry, and their calls."""
-    if not (env or {}).get('exit_front'):
+    (SF_EXIT_*). Critical, though the app's Cascade moves on to entry's
+    front: the users lose their calls and the one way that does not depend
+    on entry, and a warn never leaves the dashboard.
+
+    A running service says little: until 2026-12-24 a front with no free
+    slot, one listening on entry's ports, or a dead unit behind it all read
+    as fine. So layer C goes the app's way too (``front_look``)."""
+    front = (env or {}).get('exit_front')
+    if not front:
         return [], []
+    port, unit = front['port'], front['unit']
     state = (c.get('services') or {}).get(FRONT_UNIT)
+    status = (f'systemctl status {FRONT_UNIT} --no-pager; '
+              f'journalctl -u {FRONT_UNIT} -n 30 --no-pager')
     if state == 'active':
-        return [], []
-    if state not in ('inactive', 'failed', 'activating', 'unknown'):
+        look = c.get('front_look')
+        look = look if isinstance(look, dict) else {}
+        if look.get('state') == 'ok':
+            return [], []
+        if look.get('state') != 'fail':
+            return [], [EXIT_FRONT_KEY]
+        what = {
+            'connect': f'запущен, но порт {port} не открывается',
+            'banner': f'запущен, но на :{port} не здоровается: заняты все места '
+                      f'или контейнер {unit} не отвечает',
+            'tls': f'здоровается, но TLS через контейнер {unit} не завершается',
+            'unit': f'запущен, но контейнера {unit} на exit нет',
+        }.get(look.get('at'), 'запущен, но не пропускает')
+        why = str(look.get('error') or '')[:120]
+        if why:
+            what += f' ({why})'
+        status = f'nekovpn-unit-agent status; {status}'
+    elif state in ('inactive', 'failed', 'activating', 'unknown'):
+        what = f'не работает ({state})'
+    else:
         return [], [EXIT_FRONT_KEY]
-    return [{'key': EXIT_FRONT_KEY, 'severity': 'warn', 'layer': 'c',
-             'title': (f'{FRONT_UNIT} на exit: {state} — NekoVPN не попадёт на exit мимо entry, '
+    return [{'key': EXIT_FRONT_KEY, 'severity': 'critical', 'layer': 'c',
+             'title': (f'{FRONT_UNIT} на exit {what} — NekoVPN не попадёт на exit мимо entry, '
                        'звонки у него останутся без сервера (§81)'),
-             'next': f"ssh exit-node 'systemctl status {FRONT_UNIT} --no-pager; "
-                     f"journalctl -u {FRONT_UNIT} -n 30 --no-pager'"}], []
+             'next': f"ssh exit-node '{status}'"}], []
 
 
 def user_sync_state(c: dict) -> Optional[str]:
@@ -3012,9 +3195,11 @@ def ru_reach_verdict(b: dict, env: dict) -> Tuple[List[dict], List[str]]:
     RU_REACH_TARGETS.
 
     ``entry_ru:<host>:<port>``, critical: of RU_REACH_MIN_RESULTS or more
-    finished probes, RU_REACH_BLOCKED_SHARE or more timed out before TLS
-    finished. That is what a user in Russia sees when the address is
-    filtered. Fewer finished probes, or Globalping not answering: not looked."""
+    finished probes, RU_REACH_BLOCKED_SHARE or more got nowhere. Timed out
+    before TLS finished: what a user in Russia sees when the address is
+    filtered. A 5xx: the way is open, the bot behind it does not answer. The
+    title says which there were more of. Fewer finished probes, or Globalping
+    not answering: not looked."""
     targets = (env or {}).get('ru_reach') or []
     seen = b.get('ru_reach')
     findings: List[dict] = []
@@ -3024,17 +3209,25 @@ def ru_reach_verdict(b: dict, env: dict) -> Tuple[List[dict], List[str]]:
         r = seen.get(key) if isinstance(seen, dict) else None
         if (not isinstance(r, dict)
                 or not all(isinstance(r.get(k), int) and not isinstance(r.get(k), bool)
-                           for k in ('probes', 'answered', 'blocked'))
+                           for k in ('probes', 'answered', 'blocked', 'broken'))
                 or r['probes'] < RU_REACH_MIN_RESULTS):
             unjudged.append(key)
             continue
-        if r['blocked'] >= r['probes'] * RU_REACH_BLOCKED_SHARE:
-            findings.append({
-                'key': key, 'layer': 'b', 'severity': 'critical',
-                'title': (f"из РФ не открывается {target[0]}:{target[1]}: TLS не завершился у "
-                          f"{r['blocked']} из {r['probes']} проб Globalping, ответили "
-                          f"{r['answered']} — адрес режут (§80)"),
-                'next': RU_REACH_NEXT})
+        if r['blocked'] + r['broken'] < r['probes'] * RU_REACH_BLOCKED_SHARE:
+            continue
+        where = f'{target[0]}:{target[1]}'
+        if r['broken'] > r['blocked']:
+            title = (f"из РФ {where} отвечает ошибкой {r.get('status')}: {r['broken']} из "
+                     f"{r['probes']} проб Globalping, ответили {r['answered']} — дорога есть, "
+                     f"бот за ней не отвечает (§81)")
+            then = RU_BROKEN_NEXT
+        else:
+            title = (f"из РФ не открывается {where}: TLS не завершился у "
+                     f"{r['blocked']} из {r['probes']} проб Globalping, ответили "
+                     f"{r['answered']} — адрес режут (§80)")
+            then = RU_REACH_NEXT
+        findings.append({'key': key, 'layer': 'b', 'severity': 'critical',
+                         'title': title, 'next': then})
     return findings, unjudged
 
 
@@ -3114,33 +3307,19 @@ def _hy2_name(env) -> Optional[str]:
     return (env or {}).get('hy2_sni') if (env or {}).get('ok') else None
 
 
-def entry_tls_verdict(b: dict, now: datetime) -> Tuple[List[dict], List[str]]:
-    """(findings, unjudged keys) for the certificate the users' address
-    serves on entry (``entry_tls:sub``, §60): /sub, the rule lists and the
-    NekoVPN app's handles all go through it. Critical when no client takes
-    it (another name, expired, a chain the system's CAs refuse, no TLS at
-    all); a warn or a critical as its end nears. No https address: nothing to
-    say. Not looked: the key stays as it was."""
-    key = 'entry_tls:sub'
-    tls = b.get('tls_sub')
-    if not isinstance(tls, dict):
-        return [], [key]
-    if tls.get('skip'):
-        return [], []
-    host, port = tls.get('host'), tls.get('port')
-    where = f'адрес подписок {host}:{port} на entry'
-    broken = '/sub и ручки NekoVPN не открываются'
-    nxt = (f'openssl s_client -connect 127.0.0.1:{port} -servername {host} </dev/null 2>/dev/null '
-           '| openssl x509 -noout -subject -ext subjectAltName -enddate; ls -l /etc/ssl/decoy  '
-           '# копию кладёт exit из /etc/ssl/hy2 (nekovpn-push-certs, §60, §78)')
-
+def _address_verdict(key: str, layer: str, tls: dict, where: str, broken: str, nxt: str,
+                     now: datetime) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for the certificate an address of the users
+    serves, from ``tls_look``. Critical when no client takes it (another name,
+    expired, a chain the system's CAs refuse, no TLS at all); a warn or a
+    critical as its end nears. Not looked: the key stays as it was."""
     def found(severity, title):
-        return [{'key': key, 'severity': severity, 'layer': 'b', 'title': title, 'next': nxt}], []
+        return [{'key': key, 'severity': severity, 'layer': layer, 'title': title, 'next': nxt}], []
 
     if tls.get('error'):
         return found('critical', f'{where} не отвечает по TLS ({tls["error"]}): {broken}')
     if 'not_after' in tls:
-        problem = cert_problem(tls, host, now)
+        problem = cert_problem(tls, tls.get('host'), now)
         if problem:
             severity, kind, what = problem
             return found(severity, f'{where}: сертификат {what}'
@@ -3151,6 +3330,46 @@ def entry_tls_verdict(b: dict, now: datetime) -> Tuple[List[dict], List[str]]:
     if 'not_after' not in tls:
         return [], [key]
     return [], []
+
+
+def entry_tls_verdict(b: dict, now: datetime) -> Tuple[List[dict], List[str]]:
+    """``entry_tls:sub``: the users' address entry serves (§60). /sub, the
+    rule lists and the NekoVPN app's handles all go through it. No https
+    address: nothing to say."""
+    key = 'entry_tls:sub'
+    tls = b.get('tls_sub')
+    if not isinstance(tls, dict):
+        return [], [key]
+    if tls.get('skip'):
+        return [], []
+    host, port = tls.get('host'), tls.get('port')
+    return _address_verdict(
+        key, 'b', tls, f'адрес подписок {host}:{port} на entry',
+        '/sub и ручки NekoVPN не открываются',
+        f'openssl s_client -connect 127.0.0.1:{port} -servername {host} </dev/null 2>/dev/null '
+        '| openssl x509 -noout -subject -ext subjectAltName -enddate; ls -l /etc/ssl/decoy  '
+        '# копию кладёт exit из /etc/ssl/hy2 (nekovpn-push-certs, §60, §78)', now)
+
+
+def mirror_tls_verdict(c: dict, env: dict, now: datetime) -> Tuple[List[dict], List[str]]:
+    """``exit_tls:sub``: the users' address Cloudflare brings to exit's Caddy.
+    Since 2026-12-23 every link the bot gives leads there (§81), and until
+    2026-12-24 nothing looked at its certificate or at Caddy. No such address
+    in the .env: nothing to say."""
+    if not (env or {}).get('exit_mirror'):
+        return [], []
+    tls = c.get('tls_mirror')
+    if not isinstance(tls, dict) or not tls.get('host'):
+        return [], [MIRROR_KEY]
+    state = str((c.get('services') or {}).get(MIRROR_UNIT) or '')
+    where = f"зеркало подписок {tls['host']}:{tls.get('port')} на exit"
+    if state and state != 'active':
+        where += f' ({MIRROR_UNIT}: {state})'
+    return _address_verdict(
+        MIRROR_KEY, 'c', tls, where, 'ссылки на подписку через Cloudflare не открываются',
+        f"ssh exit-node 'systemctl status {MIRROR_UNIT} --no-pager; openssl x509 -in "
+        "/etc/ssl/sub/fullchain.pem -noout -subject -enddate'  # файл свежий, а отдаётся старый — "
+        f'systemctl reload {MIRROR_UNIT}; файл старый — acme.sh (§60, §78)', now)
 
 
 def exit_tls_verdict(c: dict, env: dict, off, now: datetime) -> Tuple[List[dict], List[str]]:
@@ -3307,9 +3526,10 @@ def cert_lines(layers: dict, now: datetime) -> List[str]:
     b = layers.get('b') or {}
     c = layers.get('c') or {}
     out = []
-    tls = b.get('tls_sub')
-    if isinstance(tls, dict) and not tls.get('skip'):
-        where = f"адрес подписок {tls.get('host')}:{tls.get('port')}"
+    for what, tls in (('адрес подписок', b.get('tls_sub')), ('зеркало на exit', c.get('tls_mirror'))):
+        if not isinstance(tls, dict) or not tls.get('host'):
+            continue
+        where = f"{what} {tls['host']}:{tls.get('port')}"
         if tls.get('error'):
             out.append(f"{where}: TLS не отвечает ({tls['error']})")
         elif 'not_after' in tls:
@@ -3349,7 +3569,8 @@ def unjudged_for(layers: dict, now: Optional[datetime] = None) -> List[str]:
     if c.get('ok'):
         out += exit_guard(c)[1] + exit_servers(c, _cascade_off(layers))[1]
         out += exit_tls_verdict(c, env, off, now)[1] + acme_verdict(c, env)[1]
-        out += exit_front_verdict(c, env)[1] + exit_users_verdict(c)[1]
+        out += exit_front_verdict(c, env)[1] + mirror_tls_verdict(c, env, now)[1]
+        out += exit_users_verdict(c)[1]
     return out
 
 
@@ -3414,6 +3635,7 @@ def findings_for(layers: dict, now: Optional[datetime] = None) -> List[dict]:
         out.extend(exit_tls_verdict(c, env, off, now)[0])
         out.extend(acme_verdict(c, env)[0])
         out.extend(exit_front_verdict(c, env)[0])
+        out.extend(mirror_tls_verdict(c, env, now)[0])
         out.extend(exit_users_verdict(c)[0])
     # Their own looks, whatever entry's iptables answered (§78).
     out.extend(entry_tls_verdict(b, now)[0])
