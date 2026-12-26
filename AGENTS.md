@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§87: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§89: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -174,6 +174,7 @@ fixed, the test counts its own times from the same moment, and one test puts tha
 2. **XUI_DB_PATH must match the Docker volume** used by the `3x-ui` container. Current correct path: `/var/lib/docker/volumes/vpn-bot_3xui-data/_data/x-ui.db`.
 3. **Always run `validate_db_path_sync()` before DB operations** to detect path mismatches early.
 4. **Any edit of a client in exit's panel drops that client from stls** while the panel shows the key on. After an edit check the running xray (`nekovpn-user-sync status` on exit), not the panel. Delete clients through the bot: the panel's own page leaves them in the running xray on all their inbounds but the last (§87).
+5. **A network call in a scheduler job needs a time limit of its own.** A job that never returns is skipped from then on (`maximum number of running instances reached`), and nothing but the log says so: from 2026-12-15 the mail job ran only in the first minutes after each start of the bot (§89).
 
 ---
 
@@ -227,6 +228,7 @@ fixed, the test counts its own times from the same moment, and one test puts tha
 | VPN's manual picks in the Clash profile (`SubscriptionService._clash_manual_picks`, the groups of `build_clash_config`) | `tests/integration/test_clash_channels.py`, `tests/integration/test_clash_profile.py`, `tests/integration/test_server_first_profile.py`, `tests/integration/test_clash_manual_pick_stand.py` (`requires_docker`, a real mihomo); `docs/flows/06-subscription-serving.md` (C14); the client's `nekoSelectionOf` (lib/neko/zones.dart) reads VPN's members (§79) |
 | `bot/services/client_mode.py` (the NekoVPN app's `neko_mode`, kept per user), `WebAppServer._schedule_neko_app`, the «Выбор сервера» row of the dashboard's user card | `tests/integration/test_client_mode.py`; the client's `nekoModeOf` (lib/neko/zones.dart) sends the same values; `docs/flows/06-subscription-serving.md` (C6); §79 |
 | `SubscriptionService.SERVER_FIRST_MARKER` / the `-sf` twins | the client repo's `nekoServerFirstMarker` (core/neko_server_first.go, the same string), `tests/integration/test_server_first_profile.py` |
+| The mailbox's time limits and what a run does with a connection that is gone: `OP_TIMEOUT_S`, `RUN_DEADLINE_S`, `_RunLimit`, `_Mailbox`, `MailIntakeService._read_mailbox` / `_fetch` / `_letter_body` in `bot/services/mail_intake.py`; `SMTP_TIMEOUT_S` in `bot/services/email_service.py` | `tests/integration/test_mail_intake_stall.py` (a mailbox on loopback that goes silent, answers a byte at a time or closes at a named step; the job on a real scheduler), `TestLostConnection` and `TestRunLimit` in `tests/unit/test_mail_intake.py`, C29–C30 in `docs/flows/12-email-channels.md`; a new read of the mailbox goes through `_fetch`, and before the letter's first effect: a lost connection must leave the letter for the next run, not skip it; §89 |
 | `bot/services/email_link.py` (codes, the link rules), the email prompts in `bot/handlers/messages.py`, `EmailLoginHandler` / `EmailCodeFlowHandler` / `arm_email_prompt` | `tests/integration/test_email_link.py`, `tests/unit/test_pending_email.py`; its table stays in `BOT_DB_LEFT_OUT` in `scripts/service_backup.py` (a test keeps them equal); §68 |
 | A route with a token in its path or a credential in its query | `_TOKEN_AFTER` / `SECRET_PARAMS` in `bot/utils/access_log.py` (the access log redacts them, §65), `tests/unit/test_access_log.py`, `tests/integration/test_access_log_redaction.py` |
 | `WebAppServer._validate_admin_with_rate_limit` (the credentials first, then the budget of the admin they proved), `bot/utils/rate_limit.py`, an admin route put under the limit or taken out | `tests/integration/test_admin_rate_limit.py` (`LIMITED` lists the routes under the limit); a test that needs a whole budget takes a new limiter, never a reset of one key: `_fresh_admin_budget` in `tests/e2e/conftest.py`, the `fresh_admin_rate_limit` fixtures; §82 |
@@ -386,3 +388,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §85. The names the provider reads: DNS in the profiles (2026-12-24) — [docs/insights/85-the-names-the-provider-reads.md](docs/insights/85-the-names-the-provider-reads.md)
 - §86. The server speaks first to ordinary clients: what the filter looks at, and the waiting front on entry (2026-12-24) — [docs/insights/86-the-server-speaks-first-to-ordinary-clients.md](docs/insights/86-the-server-speaks-first-to-ordinary-clients.md)
 - §87. An edit in the panel drops the user from stls; the user sync brings them back (2026-12-24) — [docs/insights/87-an-edit-in-the-panel-drops-the-user-from-stls.md](docs/insights/87-an-edit-in-the-panel-drops-the-user-from-stls.md)
+- §89. A mailbox that stops answering no longer stops the mail job (2026-12-26) — [docs/insights/89-a-mailbox-that-stops-answering.md](docs/insights/89-a-mailbox-that-stops-answering.md)
