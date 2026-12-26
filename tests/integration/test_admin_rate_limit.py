@@ -55,6 +55,9 @@ LIMITED = [
     ('POST', '/api/admin/bot_token/apply'),
     ('POST', '/api/admin/watchdog/challenge'),
     ('POST', '/api/admin/watchdog/apply'),
+    ('POST', '/api/admin/openweather/challenge'),
+    ('POST', '/api/admin/openweather/apply'),
+    ('POST', '/api/admin/openweather/clear'),
 ]
 
 
