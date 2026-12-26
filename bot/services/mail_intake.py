@@ -37,6 +37,7 @@ import imaplib
 import logging
 import re
 import socket
+import ssl
 import threading
 import time
 from typing import NamedTuple, Optional
@@ -179,11 +180,15 @@ class _RunLimit:
 
 class _Mailbox(imaplib.IMAP4_SSL):
     """The mailbox's connection. The run's limit gets it as soon as it is
-    open: the greeting and the login are read under the limit too."""
+    open: the greeting and the login are read under the limit too.
+
+    The server proves its name before the login: imaplib left to itself takes
+    any certificate, and the password goes to whoever answered (§91)."""
 
     def __init__(self, host, port, *, timeout, limit=None):
         self._limit = limit
-        super().__init__(host, port, timeout=timeout)
+        super().__init__(host, port, ssl_context=ssl.create_default_context(),
+                         timeout=timeout)
 
     def open(self, host='', port=imaplib.IMAP4_SSL_PORT, timeout=None):
         super().open(host, port, timeout)

@@ -1,5 +1,6 @@
 """Backup key delivery over SMTP (EmailService + email_key callback)."""
 
+import ssl
 from unittest.mock import MagicMock, Mock, patch
 
 from bot.services.email_service import EmailService, _key_email
@@ -40,6 +41,10 @@ class TestEmailServiceConfig:
         assert EmailService(BadPort()).port == 587
 
 
+def _checks_the_certificate(tls):
+    return tls.verify_mode == ssl.CERT_REQUIRED and tls.check_hostname
+
+
 class TestEmailServiceSend:
     def test_send_starttls_path(self):
         svc = EmailService(_Cfg())
@@ -50,6 +55,7 @@ class TestEmailServiceSend:
             assert svc.send_key("u@x.com", "https://sub.url/abc", lang="ru") is True
             smtp_cls.assert_called_once()
             server.starttls.assert_called_once()
+            assert _checks_the_certificate(server.starttls.call_args.kwargs["context"])
             server.login.assert_called_once_with("relay-user", "relay-pass")
             args = server.sendmail.call_args[0]
             assert args[0] == "keys@example.com"
@@ -70,6 +76,7 @@ class TestEmailServiceSend:
         with patch("smtplib.SMTP_SSL", return_value=server) as ssl_cls:
             assert svc.send_key("u@x.com", "https://sub") is True
             ssl_cls.assert_called_once()
+            assert _checks_the_certificate(ssl_cls.call_args.kwargs["context"])
             server.starttls.assert_not_called()
 
     def test_send_failure_returns_false(self):

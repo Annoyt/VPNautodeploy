@@ -16,6 +16,7 @@ what it could not do, and every letter is handled once, by this run or by a
 later one.
 """
 
+import ipaddress
 import logging
 import socket
 import ssl
@@ -33,7 +34,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from bot.core.database import Database
 from bot.models.user import User
@@ -356,27 +357,77 @@ def returns(fn, within=WAIT_S):
 
 # ---- fixtures ----
 
-def self_signed(where):
-    """A certificate for the stand's mailbox, as two files in ``where``."""
-    key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'imap.stand')])
-    now = datetime.now(timezone.utc)
-    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
-            .public_key(key.public_key()).serial_number(x509.random_serial_number())
-            .not_valid_before(now - timedelta(days=1))
-            .not_valid_after(now + timedelta(days=30))
-            .sign(key, hashes.SHA256()))
-    cert_file, key_file = where / 'cert.pem', where / 'key.pem'
-    cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    key_file.write_bytes(key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption()))
-    return str(cert_file), str(key_file)
+class Authority:
+    """A certificate authority of the stand's own, its files in ``where``.
+    ``file`` is its certificate: a client that has it trusts what it signed."""
+
+    def __init__(self, where):
+        self._where = where
+        self._key = ec.generate_private_key(ec.SECP256R1())
+        self._name = self._called(where.name)
+        no = dict.fromkeys(('digital_signature', 'content_commitment', 'key_encipherment',
+                            'data_encipherment', 'key_agreement', 'encipher_only',
+                            'decipher_only'), False)
+        self.file = self._write('authority.pem', self._sign(self._name, self._key, (
+            (x509.BasicConstraints(ca=True, path_length=0), True),
+            (x509.KeyUsage(key_cert_sign=True, crl_sign=True, **no), True),
+            (x509.SubjectKeyIdentifier.from_public_key(self._key.public_key()), False))))
+
+    def issue(self, host):
+        """A certificate for ``host``, a name or an address, as the two files
+        a server loads."""
+        key = ec.generate_private_key(ec.SECP256R1())
+        try:
+            alt = x509.IPAddress(ipaddress.ip_address(host))
+        except ValueError:
+            alt = x509.DNSName(host)
+        cert = self._sign(self._called(host), key, (
+            (x509.SubjectAlternativeName([alt]), False),
+            (x509.BasicConstraints(ca=False, path_length=None), True),
+            (x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False),
+            (x509.AuthorityKeyIdentifier.from_issuer_public_key(self._key.public_key()), False)))
+        return self._write(f'{host}.pem', cert), self._write(f'{host}.key', key)
+
+    @staticmethod
+    def _called(name):
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+
+    def _sign(self, name, key, extensions):
+        now = datetime.now(timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(self._name)
+                .public_key(key.public_key()).serial_number(x509.random_serial_number())
+                .not_valid_before(now - timedelta(days=1))
+                .not_valid_after(now + timedelta(days=30)))
+        for extension, critical in extensions:
+            cert = cert.add_extension(extension, critical=critical)
+        return cert.sign(self._key, hashes.SHA256())
+
+    def _write(self, name, what):
+        pem = serialization.Encoding.PEM
+        path = self._where / name
+        path.write_bytes(
+            what.public_bytes(pem) if isinstance(what, x509.Certificate) else
+            what.private_bytes(pem, serialization.PrivateFormat.PKCS8,
+                               serialization.NoEncryption()))
+        return str(path)
 
 
 @pytest.fixture(scope='module')
-def pair(tmp_path_factory):
-    return self_signed(tmp_path_factory.mktemp('mailbox-tls'))
+def authority(tmp_path_factory):
+    return Authority(tmp_path_factory.mktemp('authority'))
+
+
+@pytest.fixture(autouse=True)
+def trusted(authority, monkeypatch):
+    """The bot trusts the authorities its system trusts (§91), and
+    SSL_CERT_FILE is OpenSSL's own way to name them: the code under test has
+    no switch for tests."""
+    monkeypatch.setenv('SSL_CERT_FILE', authority.file)
+
+
+@pytest.fixture(scope='module')
+def pair(authority):
+    return authority.issue('127.0.0.1')
 
 
 @pytest.fixture
