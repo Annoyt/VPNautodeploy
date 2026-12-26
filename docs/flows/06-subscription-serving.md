@@ -2,6 +2,7 @@
 
 Приложение пользователя (NekoVPN, FlClash, Clash Mi, Hiddify, Karing) само запрашивает `GET /sub/<token>`: по расписанию, по кнопке «Обновить» или сразу после добавления подписки. Бот находит пользователя по токену, узнаёт сеть запроса, строит порядок протоколов и отдаёт профиль в формате этого клиента с заголовками. Заканчивается ответом 200 с профилем или отказом 404, 410, 403, 503.
 Кнопка карточки ключа ведёт не на /sub, а на страницы `/open/<token>` и `/app/<token>` (часть 4): с них приложение добавляет ту же подписку в форме Clash.
+Когда VPN в приложении включён, обновление и SOS идут через ядро, по правилам полученного профиля (часть 5): им нужен путь и тогда, когда ни один сервер не отвечает.
 Решения DPIMonitor о понижениях описаны в [11-monitoring-dpi.md](11-monitoring-dpi.md), учёт трафика — в [10-traffic-accounting.md](10-traffic-accounting.md).
 
 ## Схема: часть 1
@@ -136,6 +137,30 @@ flowchart TD
     class D11,D19,D22 ext
 ```
 
+## Схема: часть 5
+
+Дорога приложения к нашим адресам, пока VPN включён: обновление подписки и SOS.
+
+```mermaid
+flowchart TD
+    E1["VPN включён, приложению нужен наш адрес: обновление или SOS"] --> E2["Следующий адрес: свой у профиля, потом запасные"]
+    E2 --> E3{"Это хост entry?"}
+    E3 -->|да| E7["Напрямую, мимо VPN"]
+    E3 -->|"нет, зеркало"| E4["Скрытая группа Own: серверы Cascade и та же проверка"]
+    E4 --> E5{"Хоть один сервер отвечает?"}
+    E5 -->|да| E6["Через первый живой сервер"]
+    E5 -->|"нет, туннель мёртв"| E7
+    E7 --> E8["Имя адреса спрашивается мимо туннеля"]
+    E6 --> E9{"Ответ пришёл за 20 с?"}
+    E8 --> E9
+    E9 -->|да| E10["Новый профиль (часть 1) или SOS принят"]
+    E9 -->|нет| E11{"Адреса ещё есть?"}
+    E11 -->|да| E2
+    E11 -->|нет| E12["Отказ, прежний профиль остаётся"]
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    class E1,E2,E9,E11,E12 ext
+```
+
 ## Шаги и код
 
 | Шаг | Что происходит | Код |
@@ -184,12 +209,12 @@ flowchart TD
 | C11 | Профиль RU-зоны не собирается без uuid или адреса выхода. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C12 | 503: под адресом RU-зоны никогда не отдаётся домашний профиль. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C13 | Формат выбирается по `?format` и User-Agent. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
-| C14 | Clash (NekoVPN, FlClash, Clash Mi). Понижены протоколы DPIMonitor и ручные для сети плюс личные (клиент пользователя перестал через них проходить): их нет в Cascade и Auto, они остаются в ручном выборе VPN и уходят в конец Calls; понижение всех протоколов не убирает ничего. Ручной выбор в VPN — не голый сервер, а группа «сервер → Cascade» на каждый сервер: выбранный руками сервер работает, пока отвечает, потом трафик берёт Cascade; копий каналов в VPN нет (§79). xhr — только для NekoVPN. Двойники `-sf` (§62) — для NekoVPN не ниже NEKO_SF_MIN_VERSION, если заданы SF_REALITY_PORT или SF_STLS_PORT. Тестерам при `probe_big_testers` = 1 группы проверяются через /probe-big. DNS: российские имена — у Яндекса, остальные через туннель (§85). Локдаун или emergency=1: все имена через туннель, платящим в конце SSH-серверы exit. | `bot/services/subscription.py` · `SubscriptionService.build_clash_config`; `bot/services/subscription.py` · `SubscriptionService._clash_manual_picks`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_auto_demotions`; `bot/services/personal_demotion.py` · `personal_dark`; `bot/services/subscription.py` · `SubscriptionService.server_first_for`; `bot/core/web_server.py` · `WebAppServer._big_check_for` |
+| C14 | Clash (NekoVPN, FlClash, Clash Mi). Понижены протоколы DPIMonitor и ручные для сети плюс личные (клиент пользователя перестал через них проходить): их нет в Cascade и Auto, они остаются в ручном выборе VPN и уходят в конец Calls; понижение всех протоколов не убирает ничего. Ручной выбор в VPN — не голый сервер, а группа «сервер → Cascade» на каждый сервер: выбранный руками сервер работает, пока отвечает, потом трафик берёт Cascade; копий каналов в VPN нет (§79). xhr — только для NekoVPN. Двойники `-sf` (§62) — для NekoVPN не ниже NEKO_SF_MIN_VERSION, если заданы SF_REALITY_PORT или SF_STLS_PORT. Тестерам при `probe_big_testers` = 1 группы проверяются через /probe-big. DNS: российские имена — у Яндекса, остальные через туннель (§85). Наши адреса доступны и при мёртвом туннеле (часть 5). Локдаун или emergency=1: все имена через туннель, кроме серверов и наших адресов; платящим в конце SSH-серверы exit. | `bot/services/subscription.py` · `SubscriptionService.build_clash_config`; `bot/services/subscription.py` · `SubscriptionService._clash_manual_picks`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_auto_demotions`; `bot/services/personal_demotion.py` · `personal_dark`; `bot/services/subscription.py` · `SubscriptionService.server_first_for`; `bot/core/web_server.py` · `WebAppServer._big_check_for` |
 | C15 | `format=links`, либо без формата и с «happ» в User-Agent: ссылки vless://, hysteria2://, vmess://, ss:// построчно, text/plain; платящим, пока срок не прошёл, — ссылка на DE. Порядок из части 2, понижения и DNS локдауна здесь не применяются. | `bot/services/subscription.py` · `SubscriptionService.build_links` |
 | C16 | `format=xray`: Xray JSON из Reality, ws, xhr и DE для платящих до срока. hy2 и ShadowTLS xray не умеет, их нет. | `bot/services/subscription.py` · `SubscriptionService.build_xray_config` |
 | C17 | Всё остальное (без формата и не Happ, или неизвестный формат) — sing-box JSON. «hiddify» в User-Agent включает ветку Hiddify. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C18 | Hiddify выбрасывает группы профиля, поэтому пониженные серверы помечаются §hide§ (только пока видимыми остаются хотя бы два), фронт ShadowTLS помечается всегда. Только понижения сети: личная телеметрия пришла с другого устройства. | `bot/services/subscription.py` · `SubscriptionService.build_singbox_config`; `bot/handlers/callbacks/user.py` · `MyKeyAnswerHandler.get_auto_demotions` |
-| C19 | sing-box для остальных (Karing и др.): понижения сети и личные уходят из `auto`, остаются в ручном `proxy` и в конце `calls`. Серверов xhr в sing-box нет. DNS: российские имена — у местного резолвера, остальные через туннель (§85). Локдаун или emergency=1: все имена через туннель, платящим в конце SSH-серверы exit. | `bot/services/subscription.py` · `SubscriptionService.build_singbox_config`; `bot/services/personal_demotion.py` · `personal_dark` |
+| C19 | sing-box для остальных (Karing и др.): понижения сети и личные уходят из `auto`, остаются в ручном `proxy` и в конце `calls`. Серверов xhr в sing-box нет. DNS: российские имена — у местного резолвера, остальные через туннель (§85). Наши адреса доступны и при мёртвом туннеле (E3, E4). Локдаун или emergency=1: все имена через туннель, кроме серверов и наших адресов; платящим в конце SSH-серверы exit. | `bot/services/subscription.py` · `SubscriptionService.build_singbox_config`; `bot/services/personal_demotion.py` · `personal_dark` |
 | C20 | `profile-update-interval: 6` (часов). `profile-title`: «NekoVPN RU-zone» для RU-зоны, «NekoVPN SOS» для emergency=1, иначе «NekoVPN». | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C21 | Clash-профиль: `format=clash`, в том числе RU-зоны. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C22 | `content-disposition`: файл NekoVPN.yaml (NekoVPN-RU-zone.yaml, NekoVPN-SOS.yaml), по нему Clash называет профиль. `nekovpn-mirrors`: этот же профиль на каждом https-зеркале SUB_MIRROR_URLS (§39). `nekovpn-plan`: `plan=paid` или демо с обеими квотами (§46). | `bot/core/web_server.py` · `WebAppServer._profile_mirror_urls`; `bot/services/subscription.py` · `SubscriptionService.mirror_bases`; `bot/services/demo_tiers.py` · `plan_header` |
@@ -219,6 +244,18 @@ flowchart TD
 | D20 | Разделы Android (NekoVPN, FlClash), iPhone (Clash Mi), компьютер (NekoVPN для Windows, FlClash для macOS и Linux; пока установщика ни в одном выпуске нет — только FlClash); раздел устройства из User-Agent открыт. Заголовки как у /open, но без скриптов. | `bot/services/neko_client.py` · `render_download_page`; `bot/services/neko_client.py` · `platform_of`; `bot/core/web_server.py` · `WebAppServer._PAGE_HEADERS` |
 | D21 | `GET /apk?abi=…` — постоянная ссылка на свежий APK, `GET /neko/windows` — на установщик для Windows: 302 без кэша. | `bot/core/web_server.py` · `WebAppServer.handle_apk`; `bot/services/neko_client.py` · `apk_redirect`; `bot/core/web_server.py` · `WebAppServer.handle_windows`; `bot/services/neko_client.py` · `windows_redirect` |
 | D22 | APK нужной сборки (по умолчанию arm64-v8a), установщик `…-windows-x64-setup.exe` или, если GitHub не ответил, страница релизов. | `bot/services/neko_client.py` · `apk_redirect`; `bot/services/neko_client.py` · `RELEASES_URL` |
+| E1 | Обновление (по расписанию C20 или по кнопке) и SOS ([07](07-not-working-sos.md), B1). При включённом VPN приложение отдаёт такой запрос своему ядру, и дорогу выбирают правила профиля. | `bot/core/web_server.py` · `WebAppServer.handle_subscription`; `bot/core/web_server.py` · `WebAppServer.handle_neko_sos` |
+| E2 | Приложение берёт адреса по одному, до первого ответа: адрес самого профиля (с 23.12.2026 это зеркало за Cloudflare, §81), зеркала из `nekovpn-mirrors` (C22; среди них entry), а для SOS ещё адреса подписанных настроек (§40). | `bot/core/web_server.py` · `WebAppServer._profile_mirror_urls`; `bot/core/web_server.py` · `WebAppServer.handle_neko_settings` |
+| E3 | Наши хосты берутся из SUB_PUBLIC_URL и SUB_MIRROR_URLS. Правила для них стоят в профиле первыми: любое правило, которому нужен адрес, спросило бы имя через туннель и при мёртвом туннеле не дождалось бы. Хост entry (ENTRY_PUBLIC_HOST) — российский адрес, exit до него доходит не всегда (§59, §64), поэтому он всегда напрямую. Правила только для TCP: UDP идёт как раньше, в Calls. | `bot/services/subscription.py` · `SubscriptionService.own_hosts`; `bot/services/subscription.py` · `SubscriptionService._own_host_rules`; `bot/utils/public_url.py` · `entry_public_host` |
+| E4 | Clash: группа Own (`fallback`, `hidden` — в приложении не видна): `PASS`, за ним те же серверы и каналы, что в Cascade, и тот же адрес проверки. sing-box: urltest `own`, серверы по порядку, `direct` последним; проверяет, когда к нему обратились, а прошлой проверке больше 30 с. | `bot/services/subscription.py` · `SubscriptionService.build_clash_config`; `bot/services/subscription.py` · `SubscriptionService.build_singbox_config` |
+| E5 | Решает последняя проверка. `PASS` её не проходит никогда, поэтому группа отвечает `PASS`, только когда не отвечает никто. Замер 25.12.2026: Clash замечает смерть туннеля через 12–18 с, если приложения всё время открывают соединения, иначе при следующей проверке (до 3 минут); до этого, как и в первые 5 с после включения, запрос к зеркалу падает через 5 с, и приложение идёт на адрес entry. sing-box: первый запрос падает, через 20–45 с дорога уже прямая и остаётся такой до перезапуска. | `bot/services/subscription.py` · `SubscriptionService.build_clash_config` |
+| E6 | Провайдер видит только адрес сервера. Какой сервер выбран в VPN руками, здесь не важно. | `bot/services/subscription.py` · `SubscriptionService.build_clash_config` |
+| E7 | Clash: выбор `PASS` — это «правило не подошло», и следующее пускает хост DIRECT. Если сервера нет ни одного, остаётся только DIRECT. | `bot/services/subscription.py` · `SubscriptionService._own_host_rules` |
+| E8 | Clash: у `direct-nameserver` (Яндекс), в локдауне и при emergency=1 — у тех же резолверов, что имена серверов: 1.1.1.1 напрямую и системный. sing-box: у местного резолвера, при любом туннеле. | `bot/services/subscription.py` · `SubscriptionService.build_clash_config`; `bot/services/subscription.py` · `SubscriptionService.build_singbox_config` |
+| E9 | На каждый адрес у приложения 20 с и одна попытка. | `bot/core/web_server.py` · `WebAppServer._profile_mirror_urls` |
+| E10 | Ответ бота — часть 1 этой схемы, у SOS — часть 2 схемы [07](07-not-working-sos.md). | `bot/core/web_server.py` · `WebAppServer.handle_subscription`; `bot/core/web_server.py` · `WebAppServer.handle_neko_sos` |
+| E11 | Очередь адресов из E2. | `bot/core/web_server.py` · `WebAppServer._profile_mirror_urls` |
+| E12 | Обновление: профиль остаётся прежним, следующая попытка — по расписанию. SOS: приложение предлагает ссылку `t.me/<бот>?start=sos` и копию отчёта. | `bot/core/web_server.py` · `WebAppServer._profile_mirror_urls` |
 
 ## Как проверено
 
@@ -303,6 +340,18 @@ flowchart TD
 | D20 | `tests/integration/test_neko_download.py::TestPages::test_android_opens_its_section_with_its_apps`; `tests/integration/test_neko_download.py::TestPages::test_iphone_and_computer_open_their_sections`; `tests/integration/test_neko_download.py::TestPages::test_a_computer_gets_nekovpn_first`; `tests/integration/test_neko_download.py::TestPages::test_a_computer_without_a_windows_build`; `tests/integration/test_neko_download.py::TestLinks::test_platform`; `tests/integration/test_ios_clash_mi.py::TestNothingElseForApple::test_the_app_page_offers_clash_mi_alone_for_iphone` |
 | D21 | `tests/integration/test_neko_download.py::TestPages::test_apk_redirects_to_the_build`; `tests/integration/test_neko_download.py::TestPages::test_windows_redirects_to_the_installer`; `tests/integration/test_neko_download.py::TestPages::test_the_windows_link_passes_entrys_nginx` |
 | D22 | `tests/integration/test_neko_download.py::TestLinks::test_apk_redirect`; `tests/integration/test_neko_download.py::TestLinks::test_windows_redirect` |
+| E1 | `tests/integration/test_neko_app_sos.py::TestEndpoint`; `tests/integration/test_dns_names_stand.py::test_our_own_addresses_open_with_a_dead_tunnel` |
+| E2 | `tests/integration/test_clash_channels.py::TestMirrorsHeader` |
+| E3 | `tests/integration/test_own_hosts.py::TestOurHosts`; `tests/integration/test_own_hosts.py::TestClashRules`; `tests/integration/test_own_hosts.py::TestSingbox::test_the_route_comes_before_any_other_site_rule` |
+| E4 | `tests/integration/test_own_hosts.py::TestClashGroup`; `tests/integration/test_own_hosts.py::TestSingbox::test_the_mirror_takes_a_live_server_and_direct_last`; `tests/integration/test_dns_names_stand.py::test_our_mirror_goes_through_a_live_tunnel` |
+| E5 | `tests/integration/test_own_hosts.py::TestClashGroup::test_pass_is_the_answer_only_when_no_server_is`; `tests/integration/test_dns_names_stand.py::test_our_own_addresses_open_with_a_dead_tunnel` |
+| E6 | `tests/integration/test_dns_names_stand.py::test_our_mirror_goes_through_a_live_tunnel` |
+| E7 | `tests/integration/test_own_hosts.py::TestClashRules`; `tests/integration/test_own_hosts.py::TestNoServers`; `tests/integration/test_dns_names_stand.py::test_our_own_addresses_open_with_a_dead_tunnel` |
+| E8 | `tests/integration/test_own_hosts.py::TestNames`; `tests/integration/test_dns_names_stand.py::test_our_own_addresses_open_with_a_dead_tunnel` |
+| E9 | — |
+| E10 | `tests/integration/test_clash_profile.py::TestSubHandler::test_format_clash`; `tests/integration/test_neko_app_sos.py::TestEndpoint` |
+| E11 | — |
+| E12 | — |
 
 ## Пробелы в тестах
 
@@ -317,3 +366,5 @@ flowchart TD
 - C24 — значение `subscription-userinfo` (download, total, expire) нигде не проверено, только его отсутствие у clash-proxies.
 - D8 — 503 на /open без публичного адреса не проверен.
 - D11 — сторона приложения (диалог и загрузка профиля) проверяется в репозитории клиента, не здесь.
+- E9, E11, E12 — сторона приложения (20 с на адрес, порядок адресов, что показать при отказе) проверяется в репозитории клиента, не здесь.
+- E5 — за сколько ядро замечает смерть туннеля, измерено на стенде руками 25.12.2026; теста на само переключение нет, стенд в наборе проверяет туннель, который мёртв с запуска.

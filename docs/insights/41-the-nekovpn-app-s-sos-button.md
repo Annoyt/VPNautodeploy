@@ -13,6 +13,7 @@ The app posts what it measured. The bot reports it like `/sos` (§33): a `user_f
     - Settings v3 (2026-12-01) add entry's address, so these apps accept such profiles again. The first try still goes to exit's domain, which has been closed from Russia since 2026-11-18 (§59).
   - **From client PR #32 on.** A profile also counts on its own address once the bot named its plan (`nekovpn-plan`, §46), the rule network diagnostics use.
     - The report goes to the profile's own address first, then the mirrors its last answer named (`nekovpn-mirrors`, §39), then the settings endpoints, each origin once.
-    - A profile from entry tries `radar:8443` first, which needs neither exit nor the tunnel, then the CF mirror.
+    - A link issued on entry tries `radar:8443` first, which needs neither exit nor the tunnel, then the CF mirror. A link issued since 2026-12-23 (§81) names the mirror, and the order is the other way round.
+    - With the VPN on, the report goes through the core. With every server dead both addresses open past the tunnel (§85; `docs/flows/06-subscription-serving.md`, part 5). The DNS change of 2026-12-24 had closed that way, unless the core knew entry's address from before; fixed on 2026-12-25.
 - **`t.me/<bot>?start=sos`** (`/start sos`) runs `/sos`. The app offers this link when it reached no origin.
 - **Tests:** `tests/integration/test_neko_app_sos.py` (real sqlite); 16 mutants killed with a positional restore.

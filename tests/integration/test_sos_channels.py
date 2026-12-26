@@ -256,6 +256,7 @@ class TestEmergencySub:
         cfg = json.loads(self._get(server, {'emergency': '1'}).text)
         assert cfg['dns']['rules'] == [
             {'outbound': 'any', 'server': 'local'},        # our own servers (§85)
+            {'domain': ['dash.example.com'], 'server': 'local'},      # our own pages
             {'clash_mode': 'Direct', 'server': 'local'}]
         assert cfg['dns']['final'] == 'remote'
         selector = next(o for o in cfg['outbounds'] if o['tag'] == 'proxy')

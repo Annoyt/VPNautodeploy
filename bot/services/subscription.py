@@ -30,6 +30,7 @@ import logging
 import re
 from types import SimpleNamespace
 from typing import Iterable, Optional, Tuple, List, Any
+from urllib.parse import urlsplit
 
 from bot.config import Settings
 from bot.config.secret_store import sub_token_key
@@ -758,6 +759,29 @@ class SubscriptionService:
                 'tolerance': self._CALLS_URLTEST_TOLERANCE_MS,
             })
 
+        # Our own pages (§85): the first live server, ``direct`` when none
+        # is — the same trick. The group is checked while it is in use and
+        # for ``idle_timeout`` after that; with the usual 3 minutes a tunnel
+        # that has just died held the mirror for 195 s on the stand, with
+        # 30 s for 20 to 45. Once on ``direct`` it stays there until a
+        # restart: the tolerance that keeps the first server keeps it too.
+        own_hosts = self.own_hosts()
+        mirrors = self._own_mirrors(own_hosts) if proxy_tags else []
+        if mirrors:
+            outbounds.append({
+                'type': 'urltest',
+                'tag': 'own',
+                'outbounds': [t for t in proxy_tags if t not in excluded] + ['direct'],
+                'url': 'https://www.gstatic.com/generate_204',
+                'interval': '30s',
+                'idle_timeout': '30s',
+                'tolerance': self._CALLS_URLTEST_TOLERANCE_MS,
+            })
+        own_rules = [
+            {'domain': hosts, 'network': 'tcp', 'outbound': to}
+            for hosts, to in (([h for h in own_hosts if h not in mirrors], 'direct'),
+                              (mirrors, 'own')) if hosts]
+
         # Required system outbounds.
         outbounds.append({'type': 'direct', 'tag': 'direct'})
         outbounds.append({'type': 'block', 'tag': 'block'})
@@ -783,6 +807,11 @@ class SubscriptionService:
             {'outbound': 'any', 'server': 'local'},
             {'clash_mode': 'Direct', 'server': 'local'},
         ]
+        if own_hosts:
+            # Our own pages the same way (§85): with the tunnel dead nobody
+            # else would tell their address, and no route is tried without
+            # one.
+            dns_rules.insert(1, {'domain': own_hosts, 'server': 'local'})
         if not lockdown:
             dns_rules += [
                 {'clash_mode': 'Global', 'server': 'remote'},
@@ -823,7 +852,7 @@ class SubscriptionService:
             'outbounds': outbounds,
             'route': {
                 'rule_set': self._build_rule_sets(),
-                'rules': self._build_route_rules(lang, ru_exit_tag, calls_tag),
+                'rules': self._build_route_rules(lang, ru_exit_tag, calls_tag, own_rules),
                 'final': 'proxy',
                 'auto_detect_interface': True,
             },
@@ -1095,6 +1124,33 @@ class SubscriptionService:
                 continue
             out.append(base)
         return out
+
+    def own_hosts(self) -> List[str]:
+        """The hosts of our own pages: ``SUB_PUBLIC_URL``'s, then each
+        mirror's, as the cores compare them (lower case, no final dot), each
+        once. A refresh and the app's SOS go there through the core, so both
+        profiles open them with every server dead too (AGENTS.md §85).
+        Exit's domain belongs in neither setting: the app's diagnostics go
+        there, and may only go through the tunnel (§40)."""
+        out: List[str] = []
+        for base in (public_base_url(self.config), *self.mirror_bases()):
+            try:
+                host = (urlsplit(base).hostname or '').rstrip('.')
+            except ValueError:          # 'https://[…': the other lines still count
+                continue
+            if host and host not in out:
+                out.append(host)
+        return out
+
+    def _own_mirrors(self, own_hosts: List[str]) -> List[str]:
+        """``own_hosts`` without entry's own (``ENTRY_PUBLIC_HOST``): these go
+        through a live server while there is one, so the provider does not
+        see a refresh and a mirror it has closed still answers. entry's host
+        is a Russian address, exit does not always reach it (§59, §64), and
+        a profile fetched past the tunnel is how /sub learns the user's
+        network: it goes directly, always, as ``GEOIP,RU`` had it."""
+        entry = str(entry_public_host(self.config)).lower().rstrip('.')
+        return [host for host in own_hosts if host != entry]
 
     def probe_groups(self) -> frozenset:
         """Every ``/probe/<token>/<group>`` segment this deployment's
@@ -1432,6 +1488,8 @@ class SubscriptionService:
           * ``Calls`` (fallback, since 2026-11) — the servers that carry
             UDP, hy2 first, then Reality and the DE reserve (xudp inside
             TCP), Turbo last; the channels' copies after them.
+          * ``Own`` (fallback, hidden) — for our own pages alone
+            (``_own_host_rules``): PASS, then what ``Cascade`` holds.
           * the groups health-check gstatic, like the sing-box profile;
             our ``/probe/<token>/<provider>`` is the providers' health
             check only — telemetry, never a failover input.
@@ -1550,13 +1608,33 @@ class SubscriptionService:
                 )
             groups.append(calls_group)
 
+        own_hosts = self.own_hosts()
+        mirrors = self._own_mirrors(own_hosts) if names else []
+        if mirrors:
+            # The way to our own pages (§85). PASS never passes the check,
+            # so the group answers with it only when every server has
+            # failed; the core then skips the rule and takes the next one,
+            # DIRECT. The very members and address of Cascade: the core
+            # keeps one state for a server and an address, and whatever
+            # Cascade has found out is known here at once. [VPN, DIRECT]
+            # would learn it from its own check alone: on the stand it was
+            # still on the dead VPN after four minutes, and with gstatic
+            # closed outside the tunnel it never left it.
+            groups.append({**cascade, 'name': 'Own', 'hidden': True,
+                           'proxies': ['PASS'] + kept})
+
         if lockdown:
             # B5: every lookup through the tunnel; proxy hostnames still
-            # need a resolver that does not depend on the tunnel itself.
+            # need a resolver that does not depend on the tunnel itself. So
+            # do our own pages once they are let past it: there is no
+            # ``direct-nameserver`` here (§85).
+            outside = ['https://1.1.1.1/dns-query', 'system']
             dns_servers = {
                 'nameserver': ['https://1.1.1.1/dns-query#VPN'],
-                'proxy-server-nameserver': ['https://1.1.1.1/dns-query', 'system'],
+                'proxy-server-nameserver': outside,
             }
+            if own_hosts:
+                dns_servers['nameserver-policy'] = {host: outside for host in own_hosts}
         else:
             dns_servers = {
                 # The provider reads plain DNS, and GEOIP,RU needs the
@@ -1609,9 +1687,22 @@ class SubscriptionService:
         rule_providers = self._clash_rule_providers()
         if rule_providers:
             config['rule-providers'] = rule_providers
-        config['rules'] = self._clash_rules('Calls' if calls else 'VPN',
-                                            lists=bool(rule_providers))
+        config['rules'] = self._own_host_rules(own_hosts, mirrors) + self._clash_rules(
+            'Calls' if calls else 'VPN', lists=bool(rule_providers))
         return json.dumps(config, ensure_ascii=False, indent=1)
+
+    @staticmethod
+    def _own_host_rules(own_hosts: List[str], mirrors: List[str]) -> List[str]:
+        """The first rules of the profile: our own pages, ``mirrors``
+        through the group ``Own``, then all of them DIRECT (AGENTS.md §85).
+
+        First, because any rule that needs an address (``GEOIP``, inside an
+        ``AND`` too) makes the core ask for the name through the tunnel, and
+        a dead tunnel does not answer. TCP alone: a server without UDP would
+        skip the rule and let a browser's QUIC out past a live tunnel."""
+        return [f'AND,((NETWORK,TCP),(DOMAIN,{host})),{to}'
+                for host in own_hosts
+                for to in (('Own', 'DIRECT') if host in mirrors else ('DIRECT',))]
 
     def _clash_rule_providers(self) -> dict:
         """The bot's rule lists as http ``rule-providers`` (E1), or ``{}``
@@ -1862,14 +1953,16 @@ class SubscriptionService:
         return rs
 
     def _build_route_rules(
-        self, lang: str = 'ru', ru_exit_tag: str = None, calls_tag: str = None
+        self, lang: str = 'ru', ru_exit_tag: str = None, calls_tag: str = None,
+        own_rules: Iterable[dict] = (),
     ) -> list:
         """Route table evaluated top-to-bottom; first match wins.
 
         Order rationale:
         1. DNS protocol packets → dedicated dns outbound (sing-box requirement).
         2. clash_mode user overrides — explicit Direct/Global from the
-           Hiddify mode switch wins over the auto rules below.
+           Hiddify mode switch wins over the auto rules below. Then our own
+           pages (``own_rules``, §85): they open with every server dead.
         3. For lang='en': RU-geo content (VK/Yandex/etc) → ru-exit so foreign
            users can access RU-geo-blocked services from abroad.
         4. Telegram by IP — force calls (UDP media) + signaling through the
@@ -1887,6 +1980,7 @@ class SubscriptionService:
             ru_exit_tag: Tag of the RU-exit outbound (if lang='en' and it exists).
             calls_tag: Tag of the UDP-native 'calls' selector, or None if this
                 deployment has no UDP-native outbound (then UDP falls to proxy).
+            own_rules: The rules for our own pages, by name and for TCP alone.
         """
         # Telegram call media (and all UDP) prefers a UDP-native outbound
         # (Reality/Hy2); fall back to the general proxy selector when the
@@ -1903,6 +1997,7 @@ class SubscriptionService:
             {'protocol': 'dns', 'outbound': 'dns-out'},
             # Explicit Direct mode wins (user chose "no VPN").
             {'clash_mode': 'Direct', 'outbound': 'direct'},
+            *own_rules,
             # RU-domestic HTTP/3 (QUIC = UDP:443) must NOT ride the
             # blanket UDP rule below: VK sees the session's TCP from a
             # home IP but its QUIC probes from the exit IP and shows
