@@ -34,7 +34,9 @@ improvisation. It reads the THREE signals that actually distinguish
      (the 2026-07-20 outage: cert > 8192 bytes kills Reality for all),
      free RAM, and what a tunnel user can reach on exit itself: the
      hysteria ACLs, a listener on :2019 (Caddy's admin), the panel xray's
-     routing towards its own API (AGENTS.md §52; ``exit_guard()``).
+     routing towards its own API (AGENTS.md §52; ``exit_guard()``), and when DE
+     last took the list of people for its spare entrance of stls (§71;
+     ``exit_spare_verdict()``).
 
 Each layer is collected in isolation with its own timeout, so a dead
 exit link never hides a flow wipe and vice versa. A layer that could
@@ -471,6 +473,10 @@ try:
     out["users"]["sync"] = user_sync_facts(USER_SYNC_STATE)
 except Exception as ex:
     out["users"]["sync"] = {"looked_s": None, "error": "state file: " + str(ex)[:160], "lost_s": None}
+try:
+    out["spare"] = {"push": spare_push_facts(SPARE_PUSH_STATE)}
+except Exception as ex:
+    out["spare"] = {"push": {"error": "state file: " + str(ex)[:160]}}
 cfg = {}
 xcfg = None
 rc, o, e = sh("docker exec 3x-ui cat /app/bin/config.json", 15)
@@ -854,6 +860,7 @@ SELECT i.tag, c.email, c.password
 """
 PANEL_DB_MOUNT = '{{range .Mounts}}{{if eq .Destination "/etc/x-ui"}}{{.Source}}{{end}}{{end}}'
 USER_SYNC_STATE = _gos.environ.get("NEKO_USER_SYNC_STATE") or "/var/lib/nekovpn-user-sync/state.json"
+SPARE_PUSH_STATE = _gos.environ.get("NEKO_SPARE_PUSH_STATE") or "/var/lib/nekovpn-de-backup/state.json"
 
 
 def panel_db():
@@ -940,6 +947,20 @@ def user_sync_facts(path):
     return {"looked_s": int(now - doc["looked_at"]) if doc.get("looked_at") else None,
             "error": str(doc.get("error") or "")[:200],
             "lost_s": int(now - min(since)) if since else None}
+
+
+def spare_push_facts(path):
+    """What scripts/de_backup_push.py last wrote here (AGENTS.md 71), ages by
+    this host's clock: of its last run, of the last list DE took and of the
+    first run since it was installed. None where it was never installed."""
+    try:
+        doc = _gjson.loads(guard_read(path))
+    except FileNotFoundError:
+        return None
+    now = _gtime.time()
+    return {"ran_s": int(now - doc["at"]), "first_s": int(now - doc["first_at"]),
+            "sent_s": int(now - doc["sent_at"]) if doc.get("sent_at") else None,
+            "error": str(doc.get("error") or "")[:200]}
 '''
 
 # The certificate helpers serve entry too: the certificate the users' address
@@ -1032,7 +1053,7 @@ def parse_exit_json(text: str) -> dict:
             'accepted': {}, 'last_accepted': {}, 'nat_prerouting': [],
             'hy2_connections_1h': {}, 'cert_lines': [], 'cert_sni': None,
             'free_ram_mb': None, 'errors': {}, 'guard': {}, 'exit_servers': {},
-            'tls': {}, 'acme': {}, 'users': {}}
+            'tls': {}, 'acme': {}, 'users': {}, 'spare': {}}
     text = (text or '').strip()
     # ssh banners / MOTD may precede the blob: take the last line that parses.
     candidate = None
@@ -2207,6 +2228,10 @@ USERS_KEY = 'exit_users:lost'
 USER_SYNC_KEY = 'exit_users:sync'
 USER_SYNC_MAX_AGE_S = 300    # it looks every minute
 USERS_LOST_MIN_S = 180       # it brings a user back within about a minute
+# The list of people exit sends DE for its spare entrance of stls (§71).
+SPARE_KEY = 'exit_spare:push'
+SPARE_MAX_AGE_S = 3 * 3600   # it goes every five minutes; an hour or two is a passing fault
+SPARE_RUN_MAX_AGE_S = 900
 RESTART_XRAY = ('docker exec -e PYTHONPATH=/app vpn-bot python3 -c "import asyncio; from bot.config import Settings; '
                 'from bot.services.xui_service import XUIService; x=XUIService(Settings()); '
                 'print(asyncio.run(x.api.restart_xray()))"')
@@ -2646,6 +2671,38 @@ def exit_users_verdict(c: dict) -> Tuple[List[dict], List[str]]:
     return findings, unjudged
 
 
+def exit_spare_verdict(c: dict) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for the list of people exit sends DE every
+    five minutes (§71): while exit is down DE is stls's only way in, and it
+    lets in whoever was on the last list it took. A late list cuts nobody off
+    today and nothing else tells of it before that day, so it is critical (it
+    reaches Telegram) and said once per incident (``repeat``). Time exit
+    itself was off does not count: its first list has not gone yet."""
+    spare = c.get('spare') or {}
+    if 'push' not in spare:
+        return [], [SPARE_KEY]
+    push = spare['push']
+    if push is None:
+        return [], []                          # never installed, or taken off
+    sent = push.get('sent_s')
+    waits = [s for s in (push.get('first_s') if sent is None else sent, exit_uptime_s(c))
+             if s is not None]
+    if waits and min(waits) <= SPARE_MAX_AGE_S:
+        return [], []
+    ran = push.get('ran_s')
+    why = push.get('error') or ''
+    if ran is not None and ran > SPARE_RUN_MAX_AGE_S:
+        why = f'отправка не запускалась {_humanize(ran / 60)}'
+    ago = 'ни разу' if sent is None else f'последний раз {_humanize(sent / 60)} назад'
+    return [{
+        'key': SPARE_KEY, 'severity': 'critical', 'layer': 'c', 'repeat': False,
+        'title': f'запасной вход на DE не получает список людей (§71), {ago}: {why}'[:200],
+        'next': "ssh exit-node 'nekovpn-de-backup-push status; systemctl status "
+                "nekovpn-de-backup-push.timer --no-pager'  # DE переехал или не пускает "
+                '(Permission denied): docs/runbooks/de_backup.md. Пока так, при сбое exit в stls '
+                'войдут только люди из старого списка'}], []
+
+
 def exit_guard(c: dict) -> Tuple[List[dict], List[str]]:
     """(findings, unjudged keys) from layer C's ``guard`` facts. A key this
     run could not look at is ``unjudged``: the bot keeps its alert as it was
@@ -2816,6 +2873,14 @@ def _exit_server_state(name: str, info: dict, uptime_s: Optional[float]):
     return container, sync
 
 
+def exit_uptime_s(c: dict) -> Optional[float]:
+    """Seconds since exit started; None when it did not say."""
+    try:
+        return float(str((c.get('exit_servers') or {}).get('uptime') or '').split()[0])
+    except (ValueError, IndexError, AttributeError):
+        return None
+
+
 def exit_servers(c: dict, off) -> Tuple[List[dict], List[str]]:
     """(findings, unjudged keys) for the servers in ``EXIT_SERVERS``: the
     container (``exit_server:<name>``) and its user sync (``exit_sync:<name>``).
@@ -2829,10 +2894,7 @@ def exit_servers(c: dict, off) -> Tuple[List[dict], List[str]]:
     srv = c.get('exit_servers')
     if not isinstance(srv, dict):
         return [], keys                        # a collector without these facts
-    try:
-        uptime_s: Optional[float] = float(str(srv.get('uptime') or '').split()[0])
-    except (ValueError, IndexError):
-        uptime_s = None
+    uptime_s = exit_uptime_s(c)
     findings: List[dict] = []
     unjudged: List[str] = []
     for name, proto in EXIT_SERVERS.items():
@@ -3350,6 +3412,7 @@ def unjudged_for(layers: dict, now: Optional[datetime] = None) -> List[str]:
         out += exit_guard(c)[1] + exit_servers(c, _cascade_off(layers))[1]
         out += exit_tls_verdict(c, env, off, now)[1] + acme_verdict(c, env)[1]
         out += exit_front_verdict(c, env)[1] + exit_users_verdict(c)[1]
+        out += exit_spare_verdict(c)[1]
     return out
 
 
@@ -3365,6 +3428,7 @@ def findings_for(layers: dict, now: Optional[datetime] = None) -> List[dict]:
     """``[{key, severity, title, next, layer}]`` from the raw layers. Pure.
     ``layer`` is the one that looked ('a' bot db, 'b' entry, 'c' exit): the
     bot keeps a finding's alert as it is while its layer could not look.
+    ``repeat: False`` beside them: the bot says it once per incident.
     ``now`` (naive UTC) dates the certificates."""
     now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     a = layers.get('a') or {}
@@ -3415,6 +3479,7 @@ def findings_for(layers: dict, now: Optional[datetime] = None) -> List[dict]:
         out.extend(acme_verdict(c, env)[0])
         out.extend(exit_front_verdict(c, env)[0])
         out.extend(exit_users_verdict(c)[0])
+        out.extend(exit_spare_verdict(c)[0])
     # Their own looks, whatever entry's iptables answered (§78).
     out.extend(entry_tls_verdict(b, now)[0])
     out.extend(entry_fresh_verdict(b, off)[0])

@@ -245,6 +245,7 @@ EXIT_ITEMS: Tuple[Item, ...] = (
          required=True),
     Item('/var/lib/caddy/.local/share/caddy', 'Caddy: выпущенные сертификаты и ACME-аккаунт'),
     Item('/etc/nekovpn-hop', 'пин сертификата перегона exit → entry и hosts (§53)'),
+    Item('/etc/nekovpn-de-backup', 'запасной вход stls на DE (§71): адрес DE и закреплённый ключ её узла'),
     Item('/etc/xhr-exit', 'xhr-exit: ключи Reality, server.env, traffic.pending (§51)'),
     Item('/etc/xhr-exit.env', 'xhr-exit: BOT_URL, токен, XHR_SNI'),
     Item('/etc/ssh-exit', 'ssh-exit: ключ хоста (его пин — SSH_HOST_KEY у бота), users.plan (§51)'),
@@ -999,7 +1000,8 @@ RESTORE_ORDER = """\
    2. docker; `opt/vpn-bot/docker-compose.yml` и `.env`; 3x-ui остановлен →
       `x-ui.db` в том `vpn-bot_3xui-data` → `docker compose up -d 3x-ui` → сверка людей,
       `install_user_sync.sh --enable` (её программы в архиве нет, §87; образ 3x-ui — по digest из
-      compose; xray не новее 26.7.10, §51);
+      compose; xray не новее 26.7.10, §51) → отправка людей на DE,
+      `install_de_backup.sh --role exit --enable` (§71);
    3. hysteria: `etc/hysteria/*`, юниты и drop-in `entry-hop`, `etc/nekovpn-hop/*`, релей hy2
       (`install_hy2_auth_relay.sh`, `etc/hy2-auth-relay.env`);
    4. Caddy (`etc/caddy`, `var/lib/caddy/...`), acme.sh (`root/.acme.sh`, `etc/ssl/sub`,

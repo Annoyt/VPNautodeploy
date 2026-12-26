@@ -1,6 +1,8 @@
 # §71. DE as the stls backup: when exit's tunnel is down, stls goes to DE (2026-11-25)
 
-On 2026-11-25 the hosting powered exit off for 37 minutes (11:53–12:30 UTC), and nothing that goes through exit worked. The owner asked to send users through DE in such a case, all users and not only the paid ones: «давай в случае сбоя всех». This covers stls, the main protocol since 2026-11-19. Like §64 and §70 it was set up by hand on prod; this section describes it, with the two scripts in full.
+On 2026-11-25 the hosting powered exit off for 37 minutes (11:53–12:30 UTC), and nothing that goes through exit worked. The owner asked to send users through DE in such a case, all users and not only the paid ones: «давай в случае сбоя всех». This covers stls, the main protocol since 2026-11-19.
+
+It was set up by hand. Since 2026-12-26 its two scripts, their units and an installer are in the repo, and the list of people comes from the panel's database. How to install, move and take off: [the runbook](../runbooks/de_backup.md). The steps are drawn in part 12 of [flow 11](../flows/11-monitoring-dpi.md). Until the runbook has been gone through, the servers run what was set up by hand.
 
 ## Why a copy of the keys on DE
 
@@ -17,22 +19,33 @@ client -> entry :443 shadow-tls -> 127.0.0.1:19443 haproxy (frontend/backend stl
 ## On DE
 
 - `nekovpn-de-backup.service` runs `/usr/local/x-ui/bin/xray-linux-amd64 run -c /etc/nekovpn-de-backup/config.json`.
-  - It uses the panel's own xray 26.6.22 and `XRAY_LOCATION_ASSET=/usr/local/x-ui/bin`.
-  - The settings are `MemoryMax=200M` and `ConditionPathExists` on the config. It takes about 6 MB.
+  - It is the xray of DE's own panel (26.6.22).
+  - The settings are `MemoryMax=200M` and `ConditionPathExists` on the config.
   - The inbound listens on 127.0.0.1:18444 only. Users reach it through the tunnel and nothing else.
   - Its log level is `warning`, with no access log.
-- `/usr/local/sbin/nekovpn-de-backup-apply` (below) builds that config from the key list on stdin.
-  - It is the forced command of exit's push key, set in root's `authorized_keys`: `restrict,from="84.75.76.109",command="/usr/local/sbin/nekovpn-de-backup-apply"`.
-  - Only the keys come from exit. The inbound, the outbounds and the routing are fixed in the script, so a compromised exit cannot open anything but this loopback inbound.
-  - Its routing is the guards of DE's own xray (ports 62789/11111/8081, `geoip:private`, bittorrent) plus DE's public address.
-  - It checks every key's length and every email, runs `xray run -test`, and restarts the backup only when the config changed.
+- `scripts/de_backup_apply.py`, there as `/usr/local/sbin/nekovpn-de-backup-apply`, makes that config from the list on stdin.
+  - It is the forced command of exit's push key in root's `authorized_keys`: `restrict,from="<exit's address>",command="/usr/local/sbin/nekovpn-de-backup-apply"`.
+  - Only the people and the keys come from exit. The inbound, the outbounds and the routing are written in the script, so a compromised exit cannot open anything but this loopback inbound.
+  - One thing wrong with the list, and all of it is refused. The backup goes on with the list it has.
+  - It runs `xray run -test` before the swap, and restarts the backup only when the config changed: a restart cuts whoever is on it.
+- **People on the backup do not get to DE's own services.**
+  - Ports 62789, 11111 and 8081, private addresses and bittorrent are closed by routing, as in DE's own xray (§52).
+  - DE's public addresses are closed on the way out, by `finalRules` of the freedom outbound. A routing rule sees what the client asked for, and a name that points at DE gets past it; `finalRules` sees the address xray dials.
+  - The script asks the host for its addresses at every list, so a move of DE needs nothing here.
 - The tunnel (`nekovpn-revssh-de`, §70) got a fourth forward, `-R 172.17.0.1:19544:127.0.0.1:18444`.
 
 ## On exit
 
-- `nekovpn-de-backup-push.timer` runs every 5 minutes, and 3 minutes after boot. It starts `nekovpn-de-backup-push.service`, which runs `/usr/local/sbin/nekovpn-de-backup-push` (below).
-- The script reads the running config (`docker exec 3x-ui cat bin/config.json`). Disabled and expired clients are already out of it.
-- It sends DE the :8444 inbound's method and server key and each client's email and key: `ssh -T` with `/root/.ssh/de_backup_push`, DE's host key pinned in `/etc/nekovpn-de-backup/known_hosts`.
+`nekovpn-de-backup-push.timer` runs `scripts/de_backup_push.py`, there as `/usr/local/sbin/nekovpn-de-backup-push`, every 5 minutes and 3 minutes after boot.
+
+- **Who is on the list comes from the panel's database**, read-only, by the rule of the user sync (§87); a test keeps the two equal.
+  - Until December 2026 it came from `bin/config.json`, and the panel writes that file when xray starts, not on an edit. On the stand a new client is in the running xray 23 s after the edit and never in the file.
+  - Compared on 2026-12-26: DE did not know one person whose key is on, and knew one whose key is off.
+- **A key that does not fit** (not 16 bytes) is left out and counted. DE refuses a whole list for one such key.
+- **An empty list never goes:** it would put everybody out of DE.
+- **Names stay on exit.** To DE, in the log and in the state file a person is `n` and 12 hex of sha256 of the panel's name for the client.
+- **DE's address is in one file**, `/etc/nekovpn-de-backup/ssh_config`. DE's host key is pinned beside it in `known_hosts`, under the alias `de-node`. The installer writes both.
+- **What came of each run** is in `/var/lib/nekovpn-de-backup/state.json`; `nekovpn-de-backup-push status` prints it.
 - When exit is down nothing is sent, and DE keeps the last list.
 
 ## On entry
@@ -57,9 +70,21 @@ client -> entry :443 shadow-tls -> 127.0.0.1:19443 haproxy (frontend/backend stl
   - the SSH emergency path.
 - **During a failover:**
   - traffic through DE is not counted against quotas: exit's panel counts, DE's backup does not;
-  - users created since the last push cannot connect, and nobody would without the backup either.
+  - users created since the last push cannot connect: at most five minutes' worth.
 - **The stls probe goes the users' way,** so during a failover it reads OK through DE. Exit's outage shows on `reach:via:tun`, hy2 and the other protocols. The bot's alerts get out through DE's proxy (§70).
 - **DE is small:** 1 CPU, 925 MB, and other people's services on it. It carries everyone for a short outage, not for days.
+
+## When the list does not get there
+
+The healthcheck reads the state file every 15 minutes. `exit_spare:push` is critical when DE has taken no list for 3 hours, exit's own downtime not counted. A late list cuts nobody off today, and until exit goes down nothing else would tell. So it goes to Telegram, but once per incident: the finding carries `repeat: false`, and `check_healthcheck` passes it on. The text has the last error.
+
+It needed watching. DE has not had the right list, or not let anybody in, three times:
+
+| When | What happened | For how long |
+|---|---|---|
+| 18–19 December 2026 | Exit was down, and the backup let nobody in: DE's clock was 61 s off, and Shadowsocks-2022 takes 30 s. Nothing on DE set the clock; chrony does since. | the whole outage, 15 hours |
+| 19 December 2026 | Exit came back with another address, and `from=` on DE had the old one: «Permission denied». | 113 runs, almost 10 hours |
+| from 21 December 2026 | DE moved, and its address was written in the script. | five days when it was found |
 
 ## Checked on 2026-11-25
 
@@ -69,13 +94,30 @@ client -> entry :443 shadow-tls -> 127.0.0.1:19443 haproxy (frontend/backend stl
 - **Pushes:** 88 clients went to DE. The second push answered `unchanged`.
 - **No forced failover drill was run.** It needs either a dead exit or a runtime switch for haproxy (there is no stats socket).
 
+## Checked on 2026-12-26
+
+On the stand (`tests/integration/test_de_backup_stand.py`): the panel 3x-ui 3.4.0, a real sshd as DE with the script and the unit from the installer, xray 26.6.22 on both sides.
+
+- A person added in the panel gets through DE after the next push, and one turned off does not. Exit's xray is the same process, and `bin/config.json` still has the old list.
+- A push without news leaves the backup's process alone; a download through it is whole.
+- One key that does not fit is left out, and the rest get in. The same list with that key in it is refused.
+- DE's own service does not answer people on the backup: not by its address, not by a name that points at it, not with such a name in `Host`, not on loopback. Straight, it answers.
+- The push key runs the script and nothing else. From another address: «Permission denied». With another pinned host key: nothing is sent. The backup goes on with its list.
+
+The runbook, on two containers with a real systemd that started as the servers are today (the hand-made scripts and units, exit with DE's first address):
+
+- Its steps 1 and 2, word for word, leave the timer and the backup running, and DE's `authorized_keys` as it was.
+- `--disable` stops a run that hangs. A killed backup is back within 5 s. The old script and unit go back on DE and work.
+
 ## Rollback
 
 - entry: put back the shadow-tls backup (`--server 127.0.0.1:19442`), `systemctl daemon-reload && systemctl restart shadow-tls`.
 - entry: remove the `stls_out` block, `haproxy -c -f /etc/haproxy/haproxy.cfg && systemctl reload haproxy`.
-- exit: `systemctl disable --now nekovpn-de-backup-push.timer`.
-- DE: `systemctl disable --now nekovpn-de-backup`, and remove the `exit-de-backup-push` line from root's `authorized_keys` (backup `authorized_keys.bak-debackup-20261125-140348`).
+- exit: `install_de_backup.sh --role exit --disable`.
+- DE: `systemctl disable --now nekovpn-de-backup`, and remove the line with `nekovpn-de-backup-apply` from root's `authorized_keys`.
 - Drop the fourth `-R` from `nekovpn-revssh-de` and `172.17.0.1:19544` from `61-nekovpn-de.conf`.
+
+The scripts as they were set up by hand are in this section's text before 2026-12-26: `git show 912409b:docs/insights/71-de-as-the-stls-backup.md`.
 
 ## Troubleshooting
 
@@ -83,155 +125,8 @@ client -> entry :443 shadow-tls -> 127.0.0.1:19443 haproxy (frontend/backend stl
   - `ss -tn state established '( dport = :19442 )'` counts the connections to exit;
   - `ss -tn state established '( dport = :19544 )'` counts the connections to DE;
   - `grep stls_out /var/log/haproxy.log` shows the state changes.
-- Pushes, on exit: `journalctl -u nekovpn-de-backup-push`. Each run prints `sent N clients; DE: …`, and DE answers `installed`, `unchanged` or `refused: <reason>`.
+- The list, on exit: `nekovpn-de-backup-push status`, `journalctl -u nekovpn-de-backup-push`. What each error means is in [the runbook](../runbooks/de_backup.md).
 - The backup, on DE: `systemctl status nekovpn-de-backup`, and `/etc/nekovpn-de-backup/config.json` (root only, it holds the keys).
+- **The backup is up, has the list and lets nobody in:** compare the clocks. More than 30 s apart, and Shadowsocks-2022 refuses everybody.
 
-## `/usr/local/sbin/nekovpn-de-backup-apply` (DE)
-
-```python
-#!/usr/bin/python3 -I
-"""Forced command of exit's push key (2026-11-25): builds this host's stls backup,
-Shadowsocks-2022 on 127.0.0.1:18444, from the key list exit sends on stdin.
-
-stdin: {"method": ..., "password": <server key>, "clients": [{"email": ..., "password": ...}]}
-Only the keys come from exit. The inbound, outbounds and routing are fixed here, so a
-compromised exit cannot open anything but this loopback inbound. Users reach it only
-through the DE -> entry tunnel (nekovpn-revssh-de, 172.17.0.1:19544 on entry), when
-entry's haproxy finds exit's tunnel down.
-"""
-import base64
-import json
-import os
-import re
-import subprocess
-import sys
-import tempfile
-
-DIR = '/etc/nekovpn-de-backup'
-CFG = os.path.join(DIR, 'config.json')
-XRAY = '/usr/local/x-ui/bin/xray-linux-amd64'
-ENV = {'XRAY_LOCATION_ASSET': '/usr/local/x-ui/bin', 'PATH': '/usr/sbin:/usr/bin:/sbin:/bin'}
-UNIT = 'nekovpn-de-backup'
-METHODS = {'2022-blake3-aes-128-gcm': 16, '2022-blake3-aes-256-gcm': 32}
-EMAIL = re.compile(r'^[A-Za-z0-9_.@+-]{1,128}$')
-OWN_IPS = ['212.60.153.208']
-
-
-def fail(msg):
-    print('refused: ' + msg)
-    sys.exit(1)
-
-
-def key_ok(k, n):
-    try:
-        return isinstance(k, str) and len(base64.b64decode(k, validate=True)) == n
-    except Exception:
-        return False
-
-
-def unit_state():
-    return subprocess.run(['systemctl', 'is-active', UNIT], capture_output=True,
-                          text=True, env=ENV).stdout.strip()
-
-
-try:
-    d = json.loads(sys.stdin.buffer.read(4_000_000))
-except Exception:
-    fail('not json')
-method, server, clients = d.get('method'), d.get('password'), d.get('clients')
-if method not in METHODS:
-    fail('method')
-n = METHODS[method]
-if not key_ok(server, n):
-    fail('server key')
-if not isinstance(clients, list) or not 1 <= len(clients) <= 5000:
-    fail('client list')
-out, seen = [], set()
-for c in clients:
-    if not isinstance(c, dict):
-        fail('client')
-    email, key = c.get('email'), c.get('password')
-    if not isinstance(email, str) or not EMAIL.match(email) or email in seen:
-        fail('email')
-    if not key_ok(key, n):
-        fail('client key')
-    seen.add(email)
-    out.append({'email': email, 'password': key})
-
-cfg = {
-    'log': {'loglevel': 'warning', 'access': 'none'},
-    'inbounds': [{
-        'tag': 'stls-backup', 'listen': '127.0.0.1', 'port': 18444, 'protocol': 'shadowsocks',
-        'settings': {'method': method, 'password': server, 'network': 'tcp,udp', 'clients': out},
-        'sniffing': {'enabled': True, 'destOverride': ['http', 'tls']},
-    }],
-    'outbounds': [
-        {'tag': 'direct', 'protocol': 'freedom', 'settings': {'domainStrategy': 'AsIs'}},
-        {'tag': 'blocked', 'protocol': 'blackhole', 'settings': {}},
-    ],
-    # The same guards as DE's own xray, plus DE's public address: users of the
-    # backup have no business with this host's panel, proxy or other services.
-    'routing': {'domainStrategy': 'AsIs', 'rules': [
-        {'type': 'field', 'port': '62789,11111,8081', 'outboundTag': 'blocked'},
-        {'type': 'field', 'ip': ['geoip:private'] + OWN_IPS, 'outboundTag': 'blocked'},
-        {'type': 'field', 'protocol': ['bittorrent'], 'outboundTag': 'blocked'},
-    ]},
-}
-data = (json.dumps(cfg, indent=1) + '\n').encode()
-old = open(CFG, 'rb').read() if os.path.exists(CFG) else b''
-if old == data:
-    if unit_state() != 'active':
-        subprocess.run(['systemctl', 'restart', UNIT], env=ENV)
-    print('unchanged, %d clients, backup %s' % (len(out), unit_state()))
-    sys.exit(0)
-fd, tmp = tempfile.mkstemp(dir=DIR, prefix='.config.', suffix='.json')
-with os.fdopen(fd, 'wb') as f:
-    f.write(data)
-os.chmod(tmp, 0o600)
-r = subprocess.run([XRAY, 'run', '-test', '-c', tmp], capture_output=True, text=True, env=ENV)
-if r.returncode != 0:
-    os.unlink(tmp)
-    lines = (r.stdout + r.stderr).strip().splitlines()
-    fail('xray -test: ' + (lines[-1][:200] if lines else 'rc %d' % r.returncode))
-os.replace(tmp, CFG)
-subprocess.run(['systemctl', 'restart', UNIT], env=ENV)
-print('installed %d clients, backup %s' % (len(out), unit_state()))
-```
-
-## `/usr/local/sbin/nekovpn-de-backup-push` (exit)
-
-```python
-#!/usr/bin/python3 -I
-"""Every 5 minutes (nekovpn-de-backup-push.timer): send DE the keys of this exit's stls
-inbound (:8444, Shadowsocks-2022), so DE's backup (nekovpn-de-backup there) lets in the
-same users when this exit is down and entry's haproxy sends stls to DE (2026-11-25).
-
-Only the inbound's method and server key and each client's email and key leave this host.
-The config is the running one (3x-ui's bin/config.json), so disabled and expired clients
-are already out. DE builds its own config from the list and restarts only on a change.
-"""
-import json
-import subprocess
-import sys
-
-DE = 'root@212.60.153.208'
-SSH = ['ssh', '-T', '-i', '/root/.ssh/de_backup_push', '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
-       '-o', 'ConnectTimeout=15', '-o', 'UserKnownHostsFile=/etc/nekovpn-de-backup/known_hosts',
-       '-o', 'StrictHostKeyChecking=yes', DE]
-
-raw = subprocess.run(['docker', 'exec', '3x-ui', 'cat', 'bin/config.json'],
-                     capture_output=True, check=True, timeout=30).stdout
-inbound = next(i for i in json.loads(raw)['inbounds']
-               if i.get('port') == 8444 and i.get('protocol') == 'shadowsocks')
-st = inbound['settings']
-payload = {
-    'method': st['method'],
-    'password': st['password'],
-    'clients': [{'email': c['email'], 'password': c['password']} for c in st.get('clients', [])],
-}
-r = subprocess.run(SSH, input=json.dumps(payload).encode(), capture_output=True, timeout=120)
-out = r.stdout.decode(errors='replace').strip().splitlines()
-err = r.stderr.decode(errors='replace').strip().splitlines()
-print('sent %d clients; DE: %s' % (len(payload['clients']), (out or err or ['no answer'])[-1]))
-sys.exit(r.returncode)
-```
+**Tests:** `tests/integration/test_de_backup_stand.py` (`requires_docker`, 30 s, no internet once its image is built; CI skips it: run it by hand after a change), `tests/unit/test_de_backup_push.py`, `tests/unit/test_de_backup_apply.py`, `tests/unit/test_install_de_backup_sh.py`, `tests/unit/test_healthcheck_exit_spare.py`, `TestHealthcheckAlerts` in `tests/integration/test_adviser.py`.

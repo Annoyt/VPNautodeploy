@@ -1,0 +1,18 @@
+[Unit]
+Description=NekoVPN stls backup on DE: Shadowsocks-2022 with the people of exit's stls on 127.0.0.1:18444, reached through the DE -> entry tunnel while entry's haproxy finds exit's down (AGENTS.md §71)
+Documentation=https://github.com/Annoyt/VPNautodeploy/blob/main/docs/runbooks/de_backup.md
+After=network-online.target
+Wants=network-online.target
+# Written by nekovpn-de-backup-apply from the list exit sends.
+ConditionPathExists=/etc/nekovpn-de-backup/config.json
+
+[Service]
+# The xray of DE's own panel, with its geoip.dat beside it.
+ExecStart=/usr/local/x-ui/bin/xray-linux-amd64 run -c /etc/nekovpn-de-backup/config.json
+Restart=always
+RestartSec=3
+MemoryMax=200M
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

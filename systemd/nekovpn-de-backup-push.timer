@@ -1,0 +1,10 @@
+[Unit]
+Description=Send DE the people of exit's stls, every five minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
