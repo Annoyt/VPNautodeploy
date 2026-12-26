@@ -89,6 +89,11 @@ ssh entry 'docker restart probe-proxy probe-proxy-mihomo'
   ```bash
   printf 'nameserver 77.88.8.8\nnameserver 1.1.1.1\n' > /etc/resolv.conf
   ```
+  A container copies this list when it starts and never looks again (§78). After the change, restart the ones that look names up; the healthcheck names those that still ask the old servers (`entry_dns:containers`):
+  ```bash
+  ssh entry 'docker restart probe-proxy probe-proxy-mihomo ru-exit'
+  ```
+  The bot's container is one of them if it was made before the change: `docker restart vpn-bot`, or change the list before the commands above.
 
 ## 5. Elsewhere
 

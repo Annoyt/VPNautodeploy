@@ -30,7 +30,7 @@
 **A fresh hy2 session** (`collect_hy2_fresh`, run beside the three layers and kept in layer B). It makes a NEW session, as a user's next connection does.
 - **How.** A throwaway sing-box runs inside the `probe-proxy` container. It gets a copy of the outbound the probe's `probe-in-hy2` routes to (`fresh_config`: unchanged, detours included) behind an HTTP inbound on 127.0.0.1:189xx, and `route.final` sends everything through it. One request goes through it: busybox `wget` to a 204 page.
   - A second attempt runs only after a failure: a new process, the other target, 5 s later.
-  - Two failures: hy2 is DOWN whatever the probe rows say, and `entry_fresh:hy2` pages critical. The suspects name the certificate first when `exit_tls:hysteria` found it.
+  - Two failures: hy2 is DOWN whatever the probe rows say, and `entry_fresh:hy2` pages critical (not when both ended at the probe's own DNS: 2026-12-26, below). The suspects name the certificate first when `exit_tls:hysteria` found it.
   - A check that could not run (no container, a config it refused) changes no state and is `entry_fresh_unread:hy2` (warn).
   - Only a 2xx counts: on a failed dial sing-box's HTTP inbound answers 502 itself.
 - **Secrets.** The config goes in on stdin and lives in the container's /tmp only while `timeout 20 sing-box run` does: `mktemp`, a `trap … EXIT` removes it. What comes back is scrubbed (`scrub`): the outbound's own passwords by value, then any uuid, 32+ hex digits or 32+ base64 characters. Only one line of sing-box's log is kept: the first error, without its prefix (`_singbox_error`).
@@ -39,6 +39,24 @@
   - `udp_storm_asn` needs 30 in 2 h from one user and is far off.
   - On success sing-box logs «use of closed network connection»: that line is benign and is left out.
 - **The bot.** Every `entry_*` key is layer B (`_finding_layer`). Without that, entry's new keys would read as exit's, and a run where entry could not look would heal them.
+
+**The probe's DNS is not hy2 (2026-12-26).**
+- **What happened.** On 2026-12-19 entry got DNS servers that answer (§80). A container copies the node's list when it starts and never looks again, and `probe-proxy` had been running since 2026-11-19: it went on asking the dead server first. In the week that followed, 60 runs ended with `lookup radar.nekoweather.xyz: i/o timeout` and were reported as «hy2: новая сессия не устанавливается», critical, with hy2 DOWN. hy2 was fine: 571 runs of the same week made their session. Its real outages (19.12, 22.12) had other words: `timeout: no recent network activity`, `authentication failed, status code: 404`.
+- **The rule** (`_no_address`, `parse_fresh_output`, `collect_hy2_fresh`). An attempt that ended because sing-box had no address for its OWN server is `dns`, not `fail`. In the words of v1.11.15, the sidecar's version:
+  - `lookup <server>: i/o timeout`: prod;
+  - `lookup <server> on 127.0.0.11:53: server misbehaving`: the DNS is silent, broken or refuses;
+  - `open outbound connection: name error`: the name does not exist. No "lookup" in it.
+- **Only its own server's name counts.** When EXIT cannot look the site up, sing-box prints `remote error: resolve error: lookup www.gstatic.com …: no such host`. The session is there, but no site opens for anyone: that stays hy2's failure.
+- **What two attempts add up to.**
+  - Both `dns`: `entry_fresh_dns:hy2`, warn. hy2's state is what the probe rows say. `entry_fresh:hy2` is unjudged, so the bot neither opens nor closes it, as with `entry_fresh_unread:hy2`.
+  - One `dns`, one that hy2 failed: hy2's failure, and the title shows hy2's words.
+  - One `dns`, then a session: fine.
+- **`entry_dns:containers`, warn, layer B** (`collect_container_dns`, `entry_dns_verdict`): `probe-proxy`, `probe-proxy-mihomo` or `ru-exit` asks other DNS servers than the node has now, or the same ones in another order. The finding names them and the command, `docker restart …`.
+  - One `docker inspect` and the file Docker keeps on the node (`ResolvConfPath`): nothing runs inside a container.
+  - On a network of its own a container asks 127.0.0.11, and the servers behind it are in the file's comment `# ExtServers: […]`. On the default bridge they are plain `nameserver` lines.
+  - The file it was copied from is named there too: `/etc/resolv.conf`, or systemd-resolved's own on the default bridge. That one is compared.
+  - Left out: loopback and IPv6 servers (Docker does not hand them on), a container with its own `--dns`, a missing or stopped one, and the bot's, which every deploy makes anew.
+- **On the way:** sing-box colours its log even into a file, and the alert's title carried the codes and the connection's id. They are cut now.
 
 **Alerts about what the operator already acted on.** Read on prod (read-only, 2026-12-04): in 15 days `protocol_down:ws` fired 177 times (critical), `protocol_down:ssh` 177 (warn) and `inbound_drop:reality` 165 (critical).
 - **`inbound_drop` and a protocol switched off in the cascade** (`probe_rules.operator_disabled`).
@@ -83,6 +101,9 @@
    - First run: the report shows «Сертификаты: адрес подписок radar…:8443: radar… до 2027-01-04» and hy2's «свежая сессия … новое рукопожатие проходит». It should have no new findings.
 3. `./scripts/deploy_hermes_skills.sh`: `incident-response` gains the row «hy2 DOWN while its probe rows are 30/30».
 4. radar renews on 2026-12-05 around 10:47 UTC. The next run should show the new end date on both lines.
+5. The probe's DNS (2026-12-26): the script only, the bot is as it was. Deploy, then re-run `install_protocol_healthcheck.sh` on entry.
+   - The first run should warn `entry_dns:containers` with the three containers.
+   - `docker restart probe-proxy probe-proxy-mihomo ru-exit` closes it. ru-exit drops its users' open connections to Russian sites for a few seconds.
 
 **Tests.**
 - `tests/unit/test_healthcheck_certs.py`: names and dates, the verdicts on the 04.12 layers and today's, the throwaway config and its output, scrubbing, the collector with a fake `docker exec`.
@@ -94,4 +115,9 @@
   - nobody told, nobody is told;
   - a young incident behind a gap and a closed one are left alone;
   - after the close a new drop pages again.
+- The probe's DNS (2026-12-26):
+  - `tests/unit/test_healthcheck_probe_dns.py`: whose failure each of sing-box's lines is, two attempts together, the report, both kinds of resolv.conf, the containers' lists against the node's;
+  - `tests/integration/test_healthcheck_probe_dns.py`: the bot on real sqlite. A DNS run is a dashboard row and no message; an open `entry_fresh:hy2` outlives it and heals on a good run;
+  - `tests/integration/test_probe_dns_stand.py` (docker, CI skips it): `FRESH_SH` in the sidecar's own sing-box against a DNS that is silent, broken, refuses or does not know the name, a hysteria that is not there or never answers, and an exit that cannot look the site up. Run it when the sidecar's version changes;
+  - 49 mutants were killed, on copies.
 - 20 mutants were killed, and 9 more of the long-incident rule. Each was restored by a positional reverse replacement with a hash check (§28).

@@ -49,3 +49,14 @@ def test_the_ports_to_look_for_are_the_units_forwards():
         listen |= set(re.findall(r'-R (?:127\.0\.0\.1|172\.17\.0\.1):(\d+):', text))
     told = RUNBOOK.split('Expect:')[1].split("exit's own")[0]
     assert set(re.findall(r'\b(19\d{3})\b', told)) == listen
+
+
+def test_the_containers_to_restart_after_a_new_dns_list_are_the_healthchecks():
+    """A container keeps the list it started with (§78): the runbook restarts
+    the ones the healthcheck compares."""
+    script = (REPO / 'scripts' / 'protocol_healthcheck.py').read_text()
+    names = dict(re.findall(r"^(PROBE_SIDECAR|MIHOMO_SIDECAR) = '([\w-]+)'", script, re.M))
+    listed = re.search(r'^DNS_CONTAINERS = \((.+)\)$', script, re.M).group(1).split(', ')
+    step = RUNBOOK.split('> /etc/resolv.conf')[1].split('## 5.')[0]
+    told = re.search(r"docker restart ([\w -]+)'", step).group(1).split()
+    assert told == [names.get(n, n.strip("'")) for n in listed] and len(told) == 3
