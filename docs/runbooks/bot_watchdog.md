@@ -76,9 +76,11 @@ Expect `try (вторая сессия): отвечает, версия …` and
 - `соединение оборвано: порт туннеля открыт, порт бота за ним закрыт` — it logged in and the forward did not open. ssh's line above it says which: `administratively prohibited` is entry's refusal (step 1), `connect failed` is the bot's listener down. A missing step 1 never shows at login: ssh opens its local port either way.
 - `сертификат не тот` — the listener's certificate is not the pinned one (§53).
 
+After the verdict ssh may add `client_loop: send disconnect: Broken pipe`: that is the second session told to go, not the running tunnel.
+
 The trial reads the watchdog's installed script and pin (step 3). A rebuilt DE has no tunnel to lose: skip the trial there.
 
-On 2026-12-24, over the hand-made unit of §70, the trial ran with a copy of the settings the installer writes: the login passed at the first try, and both paths answered. The block as it is written here has run on a stand only (a real sshd, each of the four answers above), not on prod.
+On 2026-12-24, over the hand-made unit of §70, the trial ran with a copy of the settings the installer writes: the login passed at the first try, and both paths answered. The block as it is written here has run only on a stand, `tests/integration/test_bot_watchdog_runbook_stand.py` (a real ssh and sshd, each of the answers above), not on prod.
 
 **Install:**
 
@@ -175,6 +177,7 @@ nekovpn-bot-watchdog say-test
 
 ## After a change
 
+- **A block of this runbook, an installer or the tunnel's unit changed:** run the stand, `python3 -m pytest tests/integration/test_bot_watchdog_runbook_stand.py`. It needs docker and takes half a minute; CI does not run it.
 - **The script changed:** re-run `install_bot_watchdog.sh` on DE with no arguments. The config, the pin and the key stay.
 - **Entry's address changed:** `install_revssh.sh --role de` (`entry_new_address.md`). The watchdog's config names no address of entry.
 - **The hop's certificate changed** (`hop_tls.py init --force`): re-run with `--exit-url` and the new `--pin`.
@@ -189,6 +192,6 @@ nekovpn-bot-watchdog say-test
   B=/root/nekovpn-backups/revssh-de-STAMP   # the directory step 2 made
   $DE "cp -a $B/nekovpn-revssh-de.service /etc/systemd/system/ && cp -a $B/etc-nekovpn-revssh/. /etc/nekovpn-revssh/ && cp -a $B/lib-nekovpn-revssh/. /usr/local/lib/nekovpn-revssh/ && systemctl daemon-reload && systemctl restart nekovpn-revssh-de"
   ```
-  - The set from before the watchdog is `/root/nekovpn-backups/revssh-de-20261224-231714`. It was never put back: this block ran on a stand (a real sshd, a unit of the hand-made shape) and is untried on prod. On the same stand the unit put back alone ended in ssh's `Host key verification failed`.
+  - The set from before the watchdog is `/root/nekovpn-backups/revssh-de-20261224-231714`. It was never put back: this block runs on the same stand (a unit of the hand-made shape) and is untried on prod. There the unit put back alone ends in ssh's `Host key verification failed`.
   - A unit without the `-L` leaves the watchdog's path through DE reading `порт закрыт`. Stop the watchdog first, or it pages that one path is down.
 - **entry:** put the backup of step 1 back, `sshd -t && systemctl reload ssh`.
