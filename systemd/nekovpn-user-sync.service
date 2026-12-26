@@ -1,0 +1,15 @@
+[Unit]
+Description=Bring back the users the panel's xray on exit lost (oneshot, timer-driven)
+Documentation=https://github.com/Annoyt/VPNautodeploy/blob/main/docs/runbooks/user_sync.md
+After=docker.service
+
+[Service]
+Type=oneshot
+# A root-owned copy (install_user_sync.sh), never the rsync target.
+ExecStart=/usr/bin/python3 -I /usr/local/lib/nekovpn-user-sync/xray_user_sync.py sync
+StateDirectory=nekovpn-user-sync
+StateDirectoryMode=0700
+TimeoutStartSec=120
+MemoryMax=128M
+CPUQuota=30%
+NoNewPrivileges=true

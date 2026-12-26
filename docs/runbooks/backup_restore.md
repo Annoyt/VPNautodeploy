@@ -286,6 +286,8 @@ ssh vpn-exit 'rm -f /root/restore-exit.tar'
 2. docker, затем `opt/vpn-bot/docker-compose.yml` и `.env`. x-ui.db — шагом выше. После этого
    `docker compose up -d 3x-ui`, только этот сервис. Образ взять по digest из compose: xray не
    новее 26.7.10, иначе отвалится Reality в NekoVPN (§51).
+   Затем сверка людей (§87): `install_user_sync.sh --enable`, по `docs/runbooks/user_sync.md`.
+   Таймер в архиве есть, а самой программы нет.
 3. hysteria той же версии (`nekovpn-facts/hysteria-version.txt`):
    - `etc/hysteria/*`;
    - юниты `hysteria*` с drop-in `entry-hop`;

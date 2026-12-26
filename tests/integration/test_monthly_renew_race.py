@@ -132,6 +132,10 @@ class RacePanel:
         self.tick()
         return True
 
+    async def restart_xray(self):
+        self.calls.append(('restart', None))
+        return True
+
     # --- what the panel shows ---
 
     def state(self, email):

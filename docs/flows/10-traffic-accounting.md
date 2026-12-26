@@ -84,9 +84,12 @@ flowchart TD
     B20 --> B21["«🔄 Тестовый трафик N ГБ обновлён»"]
     B21 --> B26
     B26 -.-> B28
+    B1 -->|"в конце, чем бы ни кончилось"| B31{"Сверка людей на exit живая?"}
+    B31 -->|да| B32["Выпавших из Shadowsocks вернёт она (11, часть 11)"]
+    B31 -->|нет| B33["Один перезапуск xray на exit, сообщение админам"]
     classDef ext fill:#eef3ff,stroke:#7a8cc0
     classDef timer fill:#fff5e0,stroke:#c9a14a
-    class B5,B15,B16,B19,B22,B24 ext
+    class B5,B15,B16,B19,B22,B24,B33 ext
     class B1,B27 timer
 ```
 
@@ -211,6 +214,9 @@ flowchart TD
 | B28 | Две настройки app_settings: quota_reset_month (продление месяца прошло, B26) и quota_reset_catch_up (месяц последнего догоняющего). Догнать, когда ни одна не этот месяц (UTC). | `bot/services/monthly_renewal.py` · `catch_up_due`; `bot/services/monthly_renewal.py` · `CATCH_UP_KEY`; `bot/services/notifications.py` · `NotificationService._plan_monthly_catch_up` |
 | B29 | Ничего до 1-го. Первый старт с этим кодом записей не находит: записывает свой месяц как догнанный и ничего не запускает — продление этого месяца прошло до записи. | `bot/services/notifications.py` · `NotificationService._plan_monthly_catch_up` |
 | B30 | Через CATCH_UP_DELAY_S (2 мин) после старта, под замком cron (_renewal_lock): спросить ещё раз (cron 1-го мог только что пройти), записать quota_reset_catch_up = месяц — не больше одного догоняющего в месяц, каждый запуск снова обнуляет счётчики платных. Админам «⏰ … Запускаю», тот же сброс (B1), в конце «✅ прошло» или «⚠️ не прошло». Повторить вручную — §74. | `bot/services/notifications.py` · `NotificationService._catch_up_monthly_renewal_sync`; `bot/services/notifications.py` · `NotificationService._tell_admins` |
+| B31 | После обоих проходов, даже если сброс оборвался: панель при каждой правке клиента теряет его из работающего Shadowsocks (§87), а сброс правит всех. Жива ли сверка на exit, бот знает из новейшего отчёта скрипта проверки, который смог посмотреть на exit (поле user_sync), не старше 35 мин; нет такого отчёта — «нет». Без API панели (B15) шага нет: там xray перезагружает сам сброс. | `bot/services/notifications.py` · `NotificationService._renew_month_sync`; `bot/services/notifications.py` · `NotificationService._after_renewal_sync`; `bot/services/exit_users.py` · `user_sync_alive` |
+| B32 | Бот xray не трогает: сверка вернёт людей за минуту-две, ничья связь не рвётся. | `bot/services/notifications.py` · `NotificationService._after_renewal_sync` |
+| B33 | Через API панели, до 3 попыток с паузой 20 с. Панель собирает конфиг xray заново из своей базы, и внутри снова все; связь у всех рвётся на пару секунд. Админам — «♻️ … перезапущен» или «⚠️ … не перезапустился» с тем, что сделать руками. | `bot/services/notifications.py` · `NotificationService._after_renewal_sync`; `bot/services/xui_api/client.py` · `XUIAPIClient.restart_xray`; `bot/services/notifications.py` · `NotificationService._tell_admins` |
 | C1 | Клиент (NekoVPN, FlClash, Clash Mi, Hiddify) забирает профиль: по заголовку profile-update-interval раз в 6 ч. Неизвестный токен — 404. | `bot/core/web_server.py` · `WebAppServer.handle_subscription`; `bot/services/subscription.py` · `SubscriptionService.find_user_by_token` |
 | C2 | Профиль отдаётся только статусам demo, paid, support_topic. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
 | C3 | 410: клиент перестаёт обновлять. | `bot/core/web_server.py` · `WebAppServer.handle_subscription` |
@@ -314,6 +320,9 @@ flowchart TD
 | B28 | `tests/unit/test_monthly_renewal.py::TestCatchUpDue`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_a_bot_down_at_midnight_renews_the_month_at_start` |
 | B29 | `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_a_month_that_went_through_is_left_alone`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_the_first_start_records_its_month` |
 | B30 | `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_a_bot_down_at_midnight_renews_the_month_at_start`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_a_bot_down_for_a_week_turns_the_keys_back_on`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_one_catch_up_a_month`; `tests/integration/test_demo_expiry.py::TestMissedRenewal::test_the_catch_up_waits_for_a_run_under_way` |
+| B31 | `tests/integration/test_renewal_exit_users.py::TestTheSyncIsAlive`; `tests/integration/test_renewal_exit_users.py::TestAfterTheRenewal::test_a_sync_not_seen_alive_is_not_counted_on`; `tests/integration/test_renewal_exit_users.py::TestAfterTheRenewal::test_a_renewal_that_broke_off_halfway`; `tests/integration/test_renewal_exit_users.py::TestAfterTheRenewal::test_the_catch_up_does_the_same`; `tests/integration/test_renewal_exit_users.py::TestAfterTheRenewal::test_a_local_panel_is_not_this_ones_business` |
+| B32 | `tests/integration/test_renewal_exit_users.py::TestAfterTheRenewal::test_a_live_sync_is_left_to_bring_them_back` |
+| B33 | `tests/integration/test_renewal_exit_users.py::TestAfterTheRenewal::test_without_the_sync_xray_is_restarted_after_the_last_edit`; `tests/integration/test_renewal_exit_users.py::TestAfterTheRenewal::test_a_panel_that_refuses_twice`; `tests/integration/test_renewal_exit_users.py::TestAfterTheRenewal::test_a_restart_that_did_not_happen_is_told` |
 | C1 | `tests/integration/test_demo_tiers.py::TestProfileFetch` |
 | C2 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_same_gates_as_sub` |
 | C3 | `tests/integration/test_clash_channels.py::TestClashProxiesFormat::test_same_gates_as_sub` |
