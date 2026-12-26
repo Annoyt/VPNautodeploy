@@ -83,6 +83,7 @@ ssh entry 'cd /opt/vpn-bot && ./scripts/deploy_entry_bot.sh'          # --no-dep
 ssh entry 'docker restart probe-proxy probe-proxy-mihomo'
 ```
 
+- The site at `https://radar.nekoweather.xyz/` needs nothing here: nginx listens on 127.0.0.1 and the site goes by name, so it moves with the DNS records. A new machine is another matter: section 7.
 - `HOP_TLS_IP` stays 130.49.146.10: it is the address on the hop's certificate. Exit's REDIRECT takes that address into the tunnel (§53, §63).
 - `/etc/hosts` maps the host name to entry's address. Change that line if the hoster did not.
 - DNS on entry: after a reboot, `/etc/resolv.conf` comes back from `/etc/network/interfaces` with 195.208.5.1 and 8.8.4.4. 195.208.5.1 stopped answering on 2026-12-15, so every lookup waited 5 s and the probes' lookup of `radar` timed out. If `getent hosts ya.ru` is slow, put resolvers that answer first:
@@ -105,7 +106,71 @@ ssh entry 'docker restart probe-proxy probe-proxy-mihomo'
   ```bash
   ssh vpn-exit 'curl -sS -o /dev/null -w "%{http_code}\n" --cacert /etc/nekovpn-hop/entry-hop.pem --capath /dev/null --resolve entry-hop.invalid:8448:130.49.146.10 https://entry-hop.invalid:8448/health'
   ```
+- The site, at both of its addresses: 200 twice. Ask on entry itself: from a home network in Russia curl may hang although browsers pass (§86).
+  ```bash
+  ssh entry 'curl -sS -o /dev/null -o /dev/null -w "%{http_code} %{url_effective}\n" https://radar.nekoweather.xyz/ https://radar.nekoweather.xyz:8443/'
+  ```
 - Within hours: `inbound_drop` closes, hy2 logins and stls connections return to their usual counts.
+
+## 7. The site, when entry is a new machine
+
+Skip this when only the address changed.
+
+A browser or a probe that opens `radar.nekoweather.xyz` sees a site, Cloud Kittens: live weather with cats. Until 2026-12-24 it was a proxy to wttr.in. On :443 shadow-tls hands whoever asks for this name to nginx; on :8443 haproxy hands nginx every name it does not know. The site is static files. The only thing it asks of ours is the weather (`docs/flows/13-site-weather.md`), and it works without that too.
+
+**Copy its settings from the old machine while that one still runs.** The nightly backup holds neither `/etc/nginx`, nor `/etc/ssl/decoy`, nor `/var/www` (checked 2026-12-26). `/etc/nginx` matters beyond the site: `decoy.conf` also sends what users fetch (`/sub`, `/lists`, `/open`, `/app`, `/apk`, `/neko`; §60) to the bot, and without it :8443 gives no subscriptions.
+
+| On entry | What it does | Where to take it |
+|---|---|---|
+| `--tls` in `/etc/systemd/system/shadow-tls.service` | The site at the plain address: the list starts with `radar.nekoweather.xyz:127.0.0.1:18444;`. The names after it stay as they are; the last one answers for any name not in the list. | the unit, in the backup |
+| `/etc/nginx/sites-available/cloud-kittens.conf`, linked in `sites-enabled` | nginx's server for the plain address, 127.0.0.1:18444 | the text below |
+| `/etc/nginx/sites-available/decoy.conf`, linked in `sites-enabled` | nginx's server for :8443, 127.0.0.1:18443. The site is its line `include snippets/cloud-kittens.conf;` | the old machine; §60 describes the rest |
+| `/etc/nginx/conf.d/cloud-kittens.conf` | the site's limits and caches | the site's project, `deploy/nginx-static/http.conf` |
+| `/etc/nginx/snippets/cloud-kittens.conf` | the page, `/health` and the planes at `/air/` | the site's project, `deploy/nginx-static/site.conf` |
+| `/etc/nginx/snippets/cloud-kittens-weather.conf` | the weather at `/weather/`, from the bot at 127.0.0.1:8080 | the site's project, `deploy/nginx-static/weather.conf` |
+| `/etc/ssl/decoy/fullchain.pem`, `key.pem` | the certificate of `radar.nekoweather.xyz` | exit renews it and pushes it here: `nekovpn-push-certs.path` on exit, `/usr/local/sbin/nekovpn-install-cert` on entry (§60) |
+| `/var/www/cloud-kittens` | the site's files | the site's project, step 2 below |
+
+The OpenWeather key is in the bot's volume, which the backup holds.
+
+`/etc/nginx/sites-available/cloud-kittens.conf`:
+
+```nginx
+server {
+    listen 127.0.0.1:18444 ssl http2;
+    server_name radar.nekoweather.xyz;
+
+    ssl_certificate     /etc/ssl/decoy/fullchain.pem;
+    ssl_certificate_key /etc/ssl/decoy/key.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+
+    include snippets/cloud-kittens.conf;
+}
+```
+
+Every visitor reaches this server from 127.0.0.1, so it has the site only. What the bot serves to users stays at :8443, where nginx sees the visitors' addresses.
+
+In this order, so that shadow-tls never names a server that does not answer:
+
+1. The certificate and nginx's files, then:
+   ```bash
+   ssh entry 'nginx -t && systemctl reload nginx'
+   ```
+2. The files, from the folder of the site's project on the dev machine:
+   ```bash
+   SITE_URL=https://radar.nekoweather.xyz deploy/push-static.sh entry
+   ```
+3. The site answers inside the machine:
+   ```bash
+   ssh entry 'curl -sS -o /dev/null -w "%{http_code}\n" --resolve radar.nekoweather.xyz:18444:127.0.0.1 https://radar.nekoweather.xyz:18444/'
+   ```
+4. Only now the name in `--tls`. The restart drops the stls users' connections; their clients reconnect in seconds.
+   ```bash
+   ssh entry 'systemctl daemon-reload && systemctl restart shadow-tls && systemctl is-active shadow-tls'
+   ```
+
+To take the site off the plain address, go backwards: first the name out of `--tls` and the restart, then the link out of `sites-enabled` and nginx's reload.
 
 ## Roll back
 

@@ -599,6 +599,37 @@
         <div class="plans-actions">
             <span id="watchdog-result" class="plans-status"></span>
         </div>
+
+        <!-- The OpenWeather key for the site on entry:
+             bot/services/site_weather.py. Sealed like the bot's token; the
+             site's visitors get the weather, never the key (AGENTS.md §90). -->
+        <div class="section-title" style="margin-top:14px">
+            Погода для сайта
+            <span class="title-controls">
+                <button id="openweather-reload" class="btn-chip" title="Обновить">⟳</button>
+            </span>
+        </div>
+        <div id="openweather-status" class="bottoken-status">
+            <div class="placeholder-text">Загрузка…</div>
+        </div>
+        <div class="cascade-hint">
+            Ключ OpenWeather для сайта radar.nekoweather.xyz. Хранится у бота, гостям сайта не виден. Без ключа сайт берёт погоду из Open-Meteo.<br>
+            1. openweathermap.org → войди → My API keys → скопируй ключ.<br>
+            2. Вставь его сюда → «Сохранить ключ». Новый ключ OpenWeather включает до двух часов, бот дождётся сам.<br>
+            3. Штормовые предупреждения — только с подпиской One Call by Call (там же, нужна карта). Первые 1000 вызовов в сутки бесплатны, бот останавливается на 900.
+        </div>
+        <div class="manual-row">
+            <input id="openweather-key" type="password" class="search-input"
+                   autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+                   placeholder="ключ OpenWeather, 32 знака">
+            <button id="openweather-apply" class="btn btn-primary">Сохранить ключ</button>
+        </div>
+        <div class="plans-actions">
+            <span id="openweather-result" class="plans-status"></span>
+        </div>
+        <div class="manual-row">
+            <button id="openweather-clear" class="btn btn-secondary hidden">Убрать ключ</button>
+        </div>
     </section>
 
     <!-- User detail modal (separate from confirm modal) -->

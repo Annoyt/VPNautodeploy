@@ -54,6 +54,7 @@
         setupPlansHandlers();
         setupBotTokenHandlers();
         setupWatchdogHandlers();
+        setupOpenweatherHandlers();
         setupRemindersHandlers();
         setupDpiHeatmapHandlers();
         setupProtoStatsHandlers();
@@ -978,6 +979,7 @@
         fetchReminders().catch(e => console.error('reminders fetch:', e));
         fetchBotToken().catch(e => console.error('bot token fetch:', e));
         fetchWatchdog().catch(e => console.error('watchdog fetch:', e));
+        fetchOpenweather().catch(e => console.error('openweather fetch:', e));
     }
 
     // ==================== Cascade order editor ====================
@@ -1790,6 +1792,149 @@
         if (apply) apply.addEventListener('click', applyWatchdog);
         const reload = document.getElementById('watchdog-reload');
         if (reload) reload.addEventListener('click', fetchWatchdog);
+    }
+
+    // ==================== The site's weather ====================
+    // Settings → «Погода для сайта» (bot/services/site_weather.py). The
+    // OpenWeather key is sealed like the bot's token (sealBotToken) and stays
+    // with the bot: the site on entry gets the weather, never the key.
+    const OPENWEATHER_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
+    // OpenWeather switches a new key on within two hours; a key it refuses
+    // for longer is rather a typo.
+    const OPENWEATHER_WAIT_S = 3 * 3600;
+
+    async function fetchOpenweather() {
+        const box = document.getElementById('openweather-status');
+        if (!box) return;
+        let d;
+        try {
+            d = await apiFetch('/api/admin/openweather');
+        } catch (e) {
+            box.innerHTML = `<div class="placeholder-text">⚠️ ${esc(e.message)}</div>`;
+            return;
+        }
+        renderOpenweather(d);
+    }
+
+    function openweatherKeyLine(d) {
+        const key = `ключ ${esc(d.key)}…`;
+        if (d.state === 'ok') return ['ok', `✅ OpenWeather принимает ${key}`];
+        if (d.state !== 'refused') {
+            return ['warn', `⚠️ OpenWeather сейчас не даёт погоду (${esc(d.detail)}). Сайт пока берёт её из Open-Meteo`];
+        }
+        if (d.accepted_at) {
+            return ['err', `❌ OpenWeather больше не принимает ${key} — удалён или отключён? Вставь новый`];
+        }
+        const age = Math.round((Date.now() - Date.parse(d.set_at)) / 1000);
+        return age > OPENWEATHER_WAIT_S
+            ? ['err', `❌ OpenWeather не принимает ${key} уже ${esc(agoText(age))} — проверь, нет ли опечатки, и вставь его ещё раз`]
+            : ['warn', `⏳ OpenWeather пока не принимает ${key}: новый включают до двух часов. Бот проверяет сам, вставлять ещё раз не нужно`];
+    }
+
+    function openweatherOneCallLine(d) {
+        if (d.calls_today >= d.calls_cap) {
+            return ['warn', `One Call: истрачены все ${esc(d.calls_cap)} вызовов на сегодня, до 00:00 UTC погода бесплатная, без предупреждений`];
+        }
+        return {
+            ok: ['ok', `✅ One Call подключён: погода по часам и штормовые предупреждения. Вызовов за сутки: ${esc(d.calls_today)} из ${esc(d.calls_cap)}`],
+            refused: ['', 'One Call не подключён: погода бесплатная, без штормовых предупреждений'],
+            limit: ['warn', '⚠️ One Call: лимит вызовов исчерпан, пока идёт бесплатная погода'],
+            error: ['warn', '⚠️ One Call сейчас не отвечает, пока идёт бесплатная погода'],
+        }[d.one_call];
+    }
+
+    function renderOpenweather(d) {
+        const box = document.getElementById('openweather-status');
+        if (!box) return;
+        const lines = [];
+        if (!d.configured) {
+            lines.push(['', 'Ключа нет: сайт берёт погоду из Open-Meteo']);
+        } else {
+            lines.push(openweatherKeyLine(d));
+            const oneCall = d.state === 'ok' && openweatherOneCallLine(d);
+            if (oneCall) lines.push(oneCall);
+            lines.push(['', `Ключ задан ${esc(utcStamp(d.set_at))} (админ ${esc(d.set_by || '?')})`]);
+            lines.push(['', d.asked_age_s == null
+                ? 'Сайт ещё не спрашивал о погоде (с запуска бота)'
+                : `Сайт спрашивал о погоде ${d.asked_age_s < 5 ? 'только что' : esc(agoText(d.asked_age_s)) + ' назад'}`]);
+        }
+        box.innerHTML = lines.map(([kind, text]) =>
+            `<div class="bottoken-line${kind ? ' ' + kind : ''}">${text}</div>`).join('');
+        document.getElementById('openweather-clear').classList.toggle('hidden', !d.configured);
+    }
+
+    function setOpenweatherResult(text, kind) {
+        const el = document.getElementById('openweather-result');
+        if (!el) return;
+        el.textContent = text;
+        el.className = 'plans-status' + (kind ? ' ' + kind : '');
+    }
+
+    async function applyOpenweather() {
+        const input = document.getElementById('openweather-key');
+        const btn = document.getElementById('openweather-apply');
+        const key = (input.value || '').trim();
+        if (BOT_TOKEN_RE.test(key)) {
+            setOpenweatherResult('⚠️ Это токен бота, а нужен ключ OpenWeather', 'err');
+            return;
+        }
+        if (!OPENWEATHER_KEY_RE.test(key)) {
+            setOpenweatherResult('⚠️ Это не похоже на ключ OpenWeather: обычно это 32 знака, цифры и буквы a–f', 'err');
+            return;
+        }
+        btn.disabled = true;
+        try {
+            setOpenweatherResult('шифрую…');
+            const challenge = await apiPost('/api/admin/openweather/challenge', {});
+            const envelope = await sealBotToken(challenge, key);
+            setOpenweatherResult('проверяю ключ в OpenWeather…');
+            const res = await fetch(`${API_BASE}/api/admin/openweather/apply`, withAuth({
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(envelope),
+            }));
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+                setOpenweatherResult('⚠️ ' + (data.message || data.error || `HTTP ${res.status}`), 'err');
+                return;
+            }
+            input.value = '';
+            setOpenweatherResult(data.accepted
+                ? '✅ Ключ принят'
+                : 'Ключ сохранён, но OpenWeather его ещё не включил', data.accepted ? 'ok' : '');
+            await fetchOpenweather();
+        } catch (e) {
+            setOpenweatherResult('⚠️ ' + e.message, 'err');
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function clearOpenweather() {
+        showModal('Убрать ключ OpenWeather?',
+            '<p>Бот удалит ключ. Сайт вернётся к погоде из Open-Meteo.</p>'
+            + '<p>В кабинете OpenWeather ключ останется, его можно вставить снова.</p>',
+            async () => {
+                try {
+                    await apiPost('/api/admin/openweather/clear', {});
+                    setOpenweatherResult('Ключ убран', 'ok');
+                    await fetchOpenweather();
+                } catch (e) {
+                    setOpenweatherResult('⚠️ ' + e.message, 'err');
+                }
+            });
+    }
+
+    function setupOpenweatherHandlers() {
+        const apply = document.getElementById('openweather-apply');
+        if (apply) apply.addEventListener('click', applyOpenweather);
+        const clear = document.getElementById('openweather-clear');
+        if (clear) clear.addEventListener('click', clearOpenweather);
+        const reload = document.getElementById('openweather-reload');
+        if (reload) reload.addEventListener('click', () => {
+            setOpenweatherResult('');
+            fetchOpenweather();
+        });
     }
 
     // ==================== Reminders (settings + manual send) ====================
