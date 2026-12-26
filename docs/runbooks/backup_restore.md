@@ -42,7 +42,7 @@
 
 Не входят: логи, кэши, venv, образы, бинарники из `/usr/local/bin` (только их список), файлы
 больше 20 МБ (только в списке; это GeoIP City, 127 МБ, — бот скачает его сам), резервная DE-нода
-(бот сам переустанавливает её клиентов).
+(её клиентов бот ставит заново сам, список людей для запасного входа stls присылает exit, §71).
 
 Не входит и таблица `netstat_events` из bot.db — диагностика сети из приложения NekoVPN
 (AGENTS.md §67). Эти записи живут 14 дней только в живой базе. Копия bot.db снимается в контейнере,
@@ -288,6 +288,9 @@ ssh vpn-exit 'rm -f /root/restore-exit.tar'
    новее 26.7.10, иначе отвалится Reality в NekoVPN (§51).
    Затем сверка людей (§87): `install_user_sync.sh --enable`, по `docs/runbooks/user_sync.md`.
    Таймер в архиве есть, а самой программы нет.
+   Затем отправка людей на DE (§71): `install_de_backup.sh --role exit --enable`, по
+   `docs/runbooks/de_backup.md`. Адрес DE и ключ её узла — в `etc/nekovpn-de-backup`, ключ для входа —
+   в `root/.ssh`. У exit новый адрес — поменять его и на DE, в `from=` (там же, «Exit moved»).
 3. hysteria той же версии (`nekovpn-facts/hysteria-version.txt`):
    - `etc/hysteria/*`;
    - юниты `hysteria*` с drop-in `entry-hop`;

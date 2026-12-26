@@ -354,6 +354,31 @@ class TestHealthcheckAlerts:
         assert any('cert 8100' in t and 'Восстановилось' not in t for t in texts)
         assert any('Восстановилось' in t and 'cert 8100' in t for t in texts)
 
+    @pytest.mark.parametrize('extra, pages', [({}, 2), ({'repeat': True}, 2), ({'repeat': False}, 1)])
+    def test_a_finding_may_ask_to_be_said_once(self, db, extra, pages):
+        """The spare entrance on DE without its list of people (§71): nobody is
+        cut off yet, a message every two hours for five days helps nobody.
+        Its recovery is said, and the next incident is a new one."""
+        from bot.services.alert_manager import RECOVERY_TICKS, REPEAT_COOLDOWN_S
+        spare = dict({'key': 'exit_spare:push', 'severity': 'critical', 'layer': 'c',
+                      'title': 'no list', 'next': 'look'}, **extra)
+        mgr = _manager(db)
+
+        def said(word):
+            return sum(word in t for t in _texts(mgr))
+        _report(db, findings=[spare])
+        mgr.run_once()
+        mgr._state['healthcheck:exit_spare:push'].last_fired_ts -= REPEAT_COOLDOWN_S + 1
+        mgr.run_once()
+        assert said('no list') == pages
+        _report(db, minutes_ago=0, findings=[])
+        for _ in range(RECOVERY_TICKS):
+            mgr.run_once()
+        assert said('Восстановилось') == 1
+        _report(db, minutes_ago=0, findings=[spare])
+        mgr.run_once()
+        assert said('no list') == pages + 2             # the recovery names it too
+
     def test_retention_keeps_the_newest_report(self, db):
         from bot.services.notifications import NotificationService
         _report(db, minutes_ago=60 * 24 * 9)

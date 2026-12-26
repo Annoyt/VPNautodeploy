@@ -1,10 +1,11 @@
 # 11. Мониторинг и блокировки
 
-Как сервис замечает, что протокол заблокирован или что-то легло, и что с этим делает. Запускают таймеры (пробы — 15 мин, тик тревог — 60 с, DPIMonitor — 10 мин, скрипт проверки на entry — 15 мин, репортёр на exit — 5 мин, сверка людей на exit — раз в минуту, сводка DPI — 09:00 UTC) и клиенты со своей телеметрией.
+Как сервис замечает, что протокол заблокирован или что-то легло, и что с этим делает. Запускают таймеры (пробы — 15 мин, тик тревог — 60 с, DPIMonitor — 10 мин, скрипт проверки на entry — 15 мин, репортёр на exit — 5 мин, сверка людей на exit — раз в минуту, отправка людей на DE — 5 мин, сводка DPI — 09:00 UTC) и клиенты со своей телеметрией.
 Кончается тревогой в топике `TOPIC_AI` с ACK и разбором агента, понижением протокола в каскаде (`cascade_auto`), режимом lockdown или сообщением пользователям сети (обратный SOS).
 Как понижение и lockdown меняют профиль пользователя — в [06-subscription-serving.md](06-subscription-serving.md).
 Пейджер стоит на entry и говорит через бота. Молчит ли сам бот, смотрит сторож на DE — часть 9; как к сторожу попадает токен его бота — часть 10. Код обеих в репозитории с 2026-12-24; с того же дня сторож стоит на DE и ходит раз в минуту (§83).
 Панель на exit при правке клиента теряет его из работающего Shadowsocks (stls); возвращает его сверка на exit — часть 11 (§87). Код в репозитории с 2026-12-24; на exit сверка ещё не стоит.
+Пока exit лежит, stls уходит на DE (§71). Кого туда пускать, DE узнаёт от exit заранее: список людей приносит отправка — часть 12. Скрипты в репозитории с 2026-12-26; на серверах пока прежние, поставленные руками.
 
 ## Схема: часть 1 — пробы протоколов и пейджер
 
@@ -385,6 +386,45 @@ flowchart TD
     class U2,U7,U9,U10 ext
 ```
 
+## Схема: часть 12 — список людей для запасного входа на DE
+
+```mermaid
+flowchart TD
+    S1["Каждые 5 мин на exit: отправка людей на DE"] --> S2["Вход stls и кто на нём включён — из базы панели, только чтение"]
+    S2 --> S3{"База прочиталась, вход включён, люди есть?"}
+    S3 -->|нет| S4["Не отправлено: на DE остаётся прошлый список"]
+    S3 -->|да| S5{"Ключ человека той длины, что нужна?"}
+    S5 -->|нет| S6["Этого человека не шлём, только считаем"]
+    S5 -->|да| S7["В список: метка вместо имени и ключ"]
+    S7 --> S8["ssh на DE: адрес и ключ узла — из файла настроек"]
+    S8 --> S9{"DE пустил?"}
+    S9 -->|нет| S4
+    S9 -->|да| S10{"DE проверяет весь список: всё верно?"}
+    S10 -->|нет| S4
+    S10 -->|да| S11["Настройки запасного входа: люди из списка, остальное — своё, адреса DE под запретом"]
+    S11 --> S12{"Настройки изменились?"}
+    S12 -->|нет| S13["Работающий вход не трогаем"]
+    S12 -->|да| S14{"xray принимает новые?"}
+    S14 -->|нет| S4
+    S14 -->|да| S15["Заменить и перезапустить запасной вход"]
+    S13 --> S16{"Запасной вход принимает соединения?"}
+    S15 --> S16
+    S16 -->|нет| S18["Файл состояния: когда DE последний раз принял список и почему не вышло"]
+    S16 -->|да| S17["Список на DE: время и число людей"]
+    S4 --> S18
+    S17 --> S18
+    S6 -.-> S18
+    S19["Каждые 15 мин: скрипт проверки (C2) читает файл состояния"] --> S20{"DE принимал список за последние 3 ч?"}
+    S18 -.-> S19
+    S20 -->|"да, или отправку не ставили"| S21["Находки нет"]
+    S20 -->|нет| S22["🔴 «Запасной вход на DE не получает список людей»"]
+    S22 --> S23["Тревога healthcheck:‹key› (C16), одно сообщение на сбой"]
+    classDef ext fill:#eef3ff,stroke:#7a8cc0
+    classDef timer fill:#fff5e0,stroke:#c9a14a
+    class S1,S19 timer
+    class S2,S8,S15 ext
+```
+
 ## Шаги и код
 
 | Шаг | Что происходит | Код |
@@ -452,7 +492,7 @@ flowchart TD
 | C13 | «Скрипт проверки не присылал отчёт …», critical, после 2 тиков; находки не проверяются и остаются как были. | `bot/services/alert_manager.py` · `check_healthcheck` |
 | C14 | Слой не был `ok` ни в одном из 3 последних отчётов, какой бы ни был код выхода. | `bot/services/alert_manager.py` · `check_healthcheck` |
 | C15 | «Скрипт проверки 3 раза подряд не смог посмотреть слой …», critical. | `bot/services/alert_manager.py` · `check_healthcheck` |
-| C16 | Каждая находка — тревога `healthcheck:<key>` (critical или warn, с первого тика, в деталях — следующая команда), без хода агента. Находки слоя, который в этот раз не смотрел, и ключи из списка «не смог посмотреть» остаются как были. Ключи `entry_*` — слой B (entry), панели — A, прочие — C. | `bot/services/alert_manager.py` · `check_healthcheck`; `bot/services/alert_manager.py` · `_finding_layer` |
+| C16 | Каждая находка — тревога `healthcheck:<key>` (critical или warn, с первого тика, в деталях — следующая команда), без хода агента. Находка с `repeat: false` — одно сообщение на инцидент (S23). Находки слоя, который в этот раз не смотрел, и ключи из списка «не смог посмотреть» остаются как были. Ключи `entry_*` — слой B (entry), панели — A, прочие — C. | `bot/services/alert_manager.py` · `check_healthcheck`; `bot/services/alert_manager.py` · `_finding_layer` |
 | C17 | Открытая `healthcheck:entry_tunnel:*` (или закрытая внутри окна читателя) — затор нашего туннеля: DPI-тревоги по рукопожатиям становятся warn без агента (F15), R3 DPIMonitor замирает (D9). `reach:exit` затором не считается. | `bot/services/tunnel_jam.py` · `jams` |
 | C18 | Проверка в том же 60-секундном тике (§61): цели — `EXIT_NODE_IP:443` и каждый транзит из `EXIT_TRANSITS` (`имя=ip:порт`, только IP-адреса). | `bot/services/alert_manager.py` · `check_exit_reach`; `bot/services/exit_reach.py` · `targets`; `bot/services/exit_reach.py` · `parse_transits` |
 | C19 | Нет ни `EXIT_NODE_IP`, ни транзитов. | `bot/services/alert_manager.py` · `check_exit_reach` |
@@ -628,6 +668,28 @@ flowchart TD
 | U20 | Находки `exit_users:sync` нет. | `scripts/protocol_healthcheck.py` · `exit_users_verdict` |
 | U21 | `exit_users:sync`, warn: пока все на месте, но следующая правка в панели оставит человека без stls. | `scripts/protocol_healthcheck.py` · `exit_users_verdict` |
 | U22 | Как любая находка скрипта проверки: critical — в Telegram, warn — только в дашборде. | `bot/services/alert_manager.py` · `check_healthcheck` |
+| S1 | Таймер `nekovpn-de-backup-push` (systemd, раз в 5 минут, root на exit; ставит `scripts/install_de_backup.sh --role exit`). Один прогон за раз: второй, застав замок, выходит (§71). | `scripts/de_backup_push.py` · `main` |
+| S2 | Метод и ключ сервера — из настроек входа панели на порту 8444, где кончается stls; люди — все, кого панель кладёт в конфиг xray: привязан к входу, включён, не на квоте, не просрочен. Правило то же, что в U2, тест держит их равными. База открывается только на чтение и там, откуда её берёт контейнер панели. `bin/config.json` не годится: панель пишет его при старте xray, а не при правке, и новый человек попадал на DE только после перезапуска. | `scripts/de_backup_push.py` · `people`; `scripts/de_backup_push.py` · `WANTED_SQL`; `scripts/de_backup_push.py` · `database` |
+| S3 | На порту 8444 включён один вход Shadowsocks-2022, и на нём есть хоть один человек с годным ключом. Пустой список не шлём никогда: он выгнал бы с DE всех. | `scripts/de_backup_push.py` · `people`; `scripts/de_backup_push.py` · `Trouble` |
+| S4 | DE продолжает пускать тех, кого пускал. Прогон кончается ошибкой: причина — в журнале и в файле состояния. | `scripts/de_backup_push.py` · `push` |
+| S5 | Ровно 16 байт (`aes-128`) или 32 (`aes-256`) в base64. | `scripts/de_backup_push.py` · `fits` |
+| S6 | Из-за одного негодного ключа DE отвергает весь список, поэтому такой ключ не уходит. Сколько людей пропущено, пишем в журнал; кто они, скажет `nekovpn-de-backup-push status --names`. | `scripts/de_backup_push.py` · `people`; `scripts/de_backup_push.py` · `status` |
+| S7 | Метка — `n` и 12 знаков sha256 от имени в панели, как в U12: имена и почты людей на DE не попадают, и ни одно имя не может оказаться таким, что DE отвергнет список. Порядок всегда один и тот же: другой порядок — это перезапуск запасного входа. | `scripts/de_backup_push.py` · `label_for`; `scripts/de_backup_push.py` · `people` |
+| S8 | Настройки ssh — `/etc/nekovpn-de-backup/ssh_config` на exit: адрес DE записан только там, ключ узла DE закреплён рядом. Переезд DE — это `install_de_backup.sh --role exit --de ‹новый адрес›`. Список идёт через stdin. | `scripts/de_backup_push.py` · `send` |
+| S9 | DE пускает этот ключ только с адреса exit (`from=` в `authorized_keys`) и запускает по нему одну команду — приём списка. У exit новый адрес — `from=` надо поменять, иначе «Permission denied», как 19.12.2026. | `scripts/de_backup_push.py` · `send` |
+| S10 | Метод, ключ сервера, 1–5000 человек, у каждого годный ключ и своё имя. Одна ошибка — отказ всему списку: `refused: ‹причина›`, без имён и ключей. | `scripts/de_backup_apply.py` · `read_list` |
+| S11 | От exit приходят только люди и ключи. Вход на 127.0.0.1:18444, выходы и запреты записаны в самом скрипте: порты служб DE, частные адреса, BitTorrent. Публичные адреса DE тоже под запретом: файрвол DE не видит соединений узла с самим собой. Запрет стоит на адресе, по которому xray соединяется, поэтому имя, указывающее на DE, его не обходит. Адреса скрипт спрашивает у самого узла, поэтому переезд DE запрета не портит. | `scripts/de_backup_apply.py` · `spare_config`; `scripts/de_backup_apply.py` · `own_addresses` |
+| S12, S13 | Сравнение с тем, что лежит в `/etc/nekovpn-de-backup/config.json`. Перезапуск рвёт соединения тех, кто сейчас идёт через DE, поэтому без перемен его нет. Вход, который не принимает соединений, перезапускается и без перемен: рвать там нечего. | `scripts/de_backup_apply.py` · `main` |
+| S14 | `xray run -test` на новом файле, до замены. | `scripts/de_backup_apply.py` · `main` |
+| S15 | Файл подменяется целиком, затем `systemctl restart nekovpn-de-backup`. | `scripts/de_backup_apply.py` · `main` |
+| S16 | Порт 18444 на самом DE принял соединение, после перезапуска — за 10 с. Состоянию юнита верить нельзя: systemd зовёт работающим и тот процесс, который падает сразу после старта. | `scripts/de_backup_apply.py` · `listens` |
+| S17 | Ответ DE: `installed N clients` или `unchanged, N clients`, затем `backup active`. | `scripts/de_backup_push.py` · `push` |
+| S18 | `/var/lib/nekovpn-de-backup/state.json` на exit, читает только root: когда был последний прогон, когда DE последний раз принял список, сколько людей ушло и пропущено, последняя ошибка. Имён и ключей нет. | `scripts/de_backup_push.py` · `save_state` |
+| S19 | Слой C скрипта проверки (C2) присылает с exit возраст последней удачной отправки и ошибку, по часам exit. | `scripts/protocol_healthcheck.py` · `spare_push_facts` |
+| S20 | Время простоя самого exit не считается: отправка молчит не дольше, чем exit включён. Файла нет — отправку не ставили или сняли (`install_de_backup.sh --role exit --disable`). Файл не прочитался — это находка, а не «всё хорошо». | `scripts/protocol_healthcheck.py` · `exit_spare_verdict`; `scripts/protocol_healthcheck.py` · `SPARE_MAX_AGE_S` |
+| S21 | Находки `exit_spare:push` нет. | `scripts/protocol_healthcheck.py` · `exit_spare_verdict` |
+| S22 | `exit_spare:push`, critical: сейчас никому не мешает, но другого запаса у stls нет, и до дня, когда exit ляжет, об этом больше никто не скажет. С 21 декабря 2026 отправка молча падала, и нашли это через пять дней. В тексте — последняя ошибка и что делать. | `scripts/protocol_healthcheck.py` · `exit_spare_verdict` |
+| S23 | Как любая критичная находка — в Telegram, но без повторов раз в 2 часа: в находке стоит `repeat: false`. «Восстановилось» придёт. | `bot/services/alert_manager.py` · `check_healthcheck` |
 
 ## Как проверено
 
@@ -864,6 +926,23 @@ flowchart TD
 | U15–U18 | `tests/unit/test_healthcheck_exit_users.py::TestTheVerdict` |
 | U19–U21 | `tests/unit/test_healthcheck_exit_users.py::TestTheSyncsState`; `tests/unit/test_healthcheck_exit_users.py::TestTheVerdict::test_what_the_bot_reads`; `tests/unit/test_healthcheck_exit_users.py::TestTheVerdict::test_a_sync_that_stopped_is_a_warning_of_its_own`; `tests/unit/test_install_user_sync_sh.py::test_taken_off_is_not_broken` |
 | U22 | `tests/integration/test_adviser.py::TestHealthcheckAlerts`; `tests/unit/test_healthcheck_exit_users.py::TestTheVerdict::test_what_the_admin_reads_fits_the_alert` |
+| S1 | `tests/unit/test_install_de_backup_sh.py::TestTheUnits::test_the_job`; `tests/unit/test_install_de_backup_sh.py::TestOnExit`; `tests/unit/test_de_backup_push.py::test_as_the_timer_runs_it`; `tests/unit/test_de_backup_push.py::TestTheState::test_one_run_at_a_time` |
+| S2 | `tests/unit/test_de_backup_push.py::TestTheList`; `tests/integration/test_de_backup_stand.py::test_an_edit_in_the_panel_gets_to_de_without_a_restart` |
+| S3, S4 | `tests/unit/test_de_backup_push.py::TestWhatFails`; `tests/unit/test_de_backup_push.py::TestAKeyThatDoesNotFit::test_nobody_is_left` |
+| S5, S6 | `tests/unit/test_de_backup_push.py::TestAKeyThatDoesNotFit`; `tests/integration/test_de_backup_stand.py::test_one_key_that_does_not_fit_holds_nobody_up` |
+| S7 | `tests/unit/test_de_backup_push.py::TestTheList::test_one_order_whatever_the_panels`; `tests/unit/test_de_backup_push.py::TestTheState::test_no_name_and_no_key_in_the_log_or_the_state` |
+| S8 | `tests/unit/test_install_de_backup_sh.py::TestOnExit::test_what_ssh_makes_of_the_config`; `tests/unit/test_install_de_backup_sh.py::TestOnExit::test_de_moved`; `tests/unit/test_install_de_backup_sh.py::TestOnExit::test_nothing_is_trusted_on_first_use`; `tests/integration/test_de_backup_stand.py::test_the_push_key_opens_one_door` |
+| S9 | `tests/integration/test_de_backup_stand.py::test_the_push_key_opens_one_door`; `tests/unit/test_install_de_backup_sh.py::TestOnDe::test_who_may_bring_the_list_is_only_read` |
+| S10 | `tests/unit/test_de_backup_apply.py::TestARefusal`; `tests/unit/test_de_backup_apply.py::test_what_exit_sends_de_takes` |
+| S11 | `tests/unit/test_de_backup_apply.py::TestTheList::test_what_exit_does_not_decide`; `tests/unit/test_de_backup_apply.py::TestItsOwnAddresses`; `tests/integration/test_de_backup_stand.py::test_people_on_the_spare_do_not_get_to_des_own_services` |
+| S12, S13 | `tests/unit/test_de_backup_apply.py::TestTheList::test_the_same_list_restarts_nothing`; `tests/unit/test_de_backup_apply.py::TestItsOwnAddresses::test_other_peoples_containers_restart_nothing`; `tests/integration/test_de_backup_stand.py::test_an_edit_in_the_panel_gets_to_de_without_a_restart` |
+| S14 | `tests/unit/test_de_backup_apply.py::TestARefusal::test_xray_does_not_take_the_config` |
+| S15 | `tests/unit/test_de_backup_apply.py::TestTheList::test_an_edit_is_taken`; `tests/integration/test_de_backup_stand.py::test_an_edit_in_the_panel_gets_to_de_without_a_restart` |
+| S16 | `tests/unit/test_de_backup_apply.py::TestTheSpareItself` |
+| S17, S18 | `tests/unit/test_de_backup_push.py::TestTheState`; `tests/unit/test_de_backup_push.py::TestWhatFails::test_the_next_one_that_works_clears_it` |
+| S19 | `tests/unit/test_healthcheck_exit_spare.py::TestTheFacts`; `tests/unit/test_healthcheck_exit_spare.py::TestTheExitScript` |
+| S20–S22 | `tests/unit/test_healthcheck_exit_spare.py::TestTheVerdict`; `tests/unit/test_healthcheck_exit_spare.py::TestTheReport` |
+| S23 | `tests/integration/test_adviser.py::TestHealthcheckAlerts::test_a_finding_may_ask_to_be_said_once` |
 
 ## Пробелы в тестах
 
@@ -885,3 +964,6 @@ flowchart TD
 - X9 — тревоги «сторож молчит» нет: строку в блоке надо увидеть глазами.
 - U1 — тесты читают файлы юнита и таймера и запускают скрипт так же (`python3 -I`). Под настоящим systemd установка, прогон по таймеру и снятие посреди прогона проверены один раз руками, в контейнере (2026-12-24). На exit сверка ещё не стоит.
 - U2, U9 — что делают настоящие панель и xray, проверяет только стенд `tests/integration/test_user_sync_stand.py` (docker): CI его пропускает, запускать руками.
+- S2, S9, S11, S15 — настоящие панель, sshd и xray есть только в стенде `tests/integration/test_de_backup_stand.py` (docker): CI его пропускает, запускать руками.
+- S1, S15 — под настоящим systemd установка на оба узла по `docs/runbooks/de_backup.md` поверх прежних скриптов, прогон по таймеру, подъём упавшего входа и снятие посреди прогона проверены один раз руками, в контейнерах (2026-12-26). На серверах пока прежние скрипты.
+- S16, S20 — никто не проверяет сам, что запасной вход и правда пускает людей: порт отвечает и при ушедших часах DE, и при лежащем туннеле DE → entry. 18–19 декабря 2026 вход так и молчал, со списком и открытым портом. Пока это смотрят руками, по `docs/runbooks/de_backup.md`, шаг 3.

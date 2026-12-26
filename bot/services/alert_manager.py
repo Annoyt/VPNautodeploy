@@ -2384,7 +2384,8 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
         ``healthcheck:blind``. Both are critical: a dead adviser is the one
         thing nobody would otherwise notice. No report ever = the timer is
         not installed: nothing to say. A failed read judges nothing. No
-        agent turn: the findings are the script's own."""
+        agent turn: the findings are the script's own. One with ``repeat:
+        False`` cuts nobody off yet and is said once per incident (§71)."""
         try:
             db_path = getattr(config, 'DB_PATH', None) or '/var/lib/vpn-bot/bot.db'
             import json as _json
@@ -2450,6 +2451,7 @@ def build_default_checks(config, bot) -> List[Callable[[], Optional[Alert]]]:
                 key=f"healthcheck:{str(f['key'])[:60]}", severity=severity, min_cycles=1,
                 title=str(f.get('title') or f['key'])[:200],
                 detail=f"Следующая команда: {str(f.get('next') or '—')[:400]}",
+                repeat=f.get('repeat') is not False,
             ))
 
         # Keys the script could not look at although their layer did (one

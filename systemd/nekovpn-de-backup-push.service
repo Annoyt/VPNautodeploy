@@ -1,0 +1,17 @@
+[Unit]
+Description=Send DE the people of exit's stls, whom it lets in while exit is down (oneshot, timer-driven)
+Documentation=https://github.com/Annoyt/VPNautodeploy/blob/main/docs/runbooks/de_backup.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# A root-owned copy of scripts/de_backup_push.py (install_de_backup.sh --role exit).
+ExecStart=/usr/local/sbin/nekovpn-de-backup-push push
+StateDirectory=nekovpn-de-backup
+StateDirectoryMode=0700
+# More than the script's own limits add up to.
+TimeoutStartSec=180
+MemoryMax=128M
+CPUQuota=30%
+NoNewPrivileges=true

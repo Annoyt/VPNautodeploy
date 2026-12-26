@@ -48,7 +48,8 @@ class PanelDb:
         with self.open() as db:
             db.executescript('''
                 CREATE TABLE inbounds (id INTEGER PRIMARY KEY, enable NUMERIC, tag TEXT,
-                                       protocol TEXT, settings TEXT, node_id INTEGER);
+                                       protocol TEXT, settings TEXT, node_id INTEGER,
+                                       port INTEGER);
                 CREATE TABLE clients (id INTEGER PRIMARY KEY, email TEXT, password TEXT,
                                       enable NUMERIC, total_gb INTEGER, expiry_time INTEGER);
                 CREATE TABLE client_inbounds (client_id INTEGER, inbound_id INTEGER);
@@ -56,8 +57,8 @@ class PanelDb:
                                               up INTEGER, down INTEGER, expiry_time INTEGER,
                                               total INTEGER);
             ''')
-        self.inbound(1, 'inbound-443', 'vless', {'decryption': 'none'})
-        self.inbound(5, SS, 'shadowsocks', {'method': AES128, 'password': key(255)})
+        self.inbound(1, 'inbound-443', 'vless', {'decryption': 'none'}, port=443)
+        self.inbound(5, SS, 'shadowsocks', {'method': AES128, 'password': key(255)}, port=8444)
 
     def open(self):
         return sqlite3.connect(self.path)
@@ -66,9 +67,9 @@ class PanelDb:
         with self.open() as db:
             db.execute(sql, args)
 
-    def inbound(self, id_, tag, protocol, settings, enable=1, node_id=None):
-        self.run('INSERT INTO inbounds VALUES (?,?,?,?,?,?)', id_, enable, tag, protocol,
-                 json.dumps(settings), node_id)
+    def inbound(self, id_, tag, protocol, settings, enable=1, node_id=None, port=None):
+        self.run('INSERT INTO inbounds VALUES (?,?,?,?,?,?,?)', id_, enable, tag, protocol,
+                 json.dumps(settings), node_id, port)
 
     def client(self, n, *, inbounds=(1, 5), enable=1, on=1, up=0, down=0, total=0,
                expiry=0, password=None, traffic=True):
