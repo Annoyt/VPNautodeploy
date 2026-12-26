@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§84: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§87: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -173,6 +173,7 @@ fixed, the test counts its own times from the same moment, and one test puts tha
 1. **Do not change `StateMachine` to use `UserRepository`** without updating all tests that mock `db.get_user` / `db.update_status`.
 2. **XUI_DB_PATH must match the Docker volume** used by the `3x-ui` container. Current correct path: `/var/lib/docker/volumes/vpn-bot_3xui-data/_data/x-ui.db`.
 3. **Always run `validate_db_path_sync()` before DB operations** to detect path mismatches early.
+4. **Any edit of a client in exit's panel drops that client from stls** while the panel shows the key on. After an edit check the running xray (`nekovpn-user-sync status` on exit), not the panel. Delete clients through the bot: the panel's own page leaves them in the running xray on all their inbounds but the last (§87).
 
 ---
 
@@ -211,6 +212,7 @@ fixed, the test counts its own times from the same moment, and one test puts tha
 | The `dns` section or the RU-direct rules in `build_clash_config` / `_clash_rules` / `build_singbox_config` | `tests/integration/test_dns_names_stand.py` (docker; run it by hand, CI skips it), `tests/integration/test_clash_profile.py::TestRulesAndDns`, `tests/integration/test_subscription_service.py` (its DNS tests); a rule that needs an address makes the core ask for the name, §85 |
 | `bot/services/hop_tls.py`, `scripts/caddy_entry_hop.py`, `systemd/hysteria-entry-hop.conf` | `tests/integration/test_hop_tls.py`, `tests/integration/test_hop_tls_stand.py`, `docs/runbooks/entry_hop_tls.md` (its blocks run in the tests) |
 | `bot/services/hy2_keys.py`, the hy2 callback in `bot/core/web_server.py`, `scripts/hy2_auth_relay.py`, `scripts/install_hy2_auth_relay.sh`, `systemd/hy2-auth-relay.service` | `tests/integration/test_hy2_auth_relay.py` (the key list must equal what the live callback lets in), `tests/unit/test_hy2_auth_relay.py`, `tests/unit/test_install_hy2_auth_relay_sh.py`, `tests/integration/test_hy2_auth_relay_stand.py`, `docs/runbooks/hy2_auth_relay.md` (its blocks run in the tests) |
+| `scripts/xray_user_sync.py`, `scripts/install_user_sync.sh`, `systemd/nekovpn-user-sync.{service,timer}` (the users exit's panel drops from the running Shadowsocks); the look at the same thing in `scripts/protocol_healthcheck.py` (`PANEL_USERS_SQL`, `users_lost`, `unfit_keys`, `user_sync_facts`, `user_sync_state`, `exit_users_verdict`); `bot/services/exit_users.py` and `_after_renewal_sync` in `bot/services/notifications.py` | `tests/unit/test_xray_user_sync.py`, `tests/unit/test_healthcheck_exit_users.py` (who must be let in and which key fits are written twice, tests keep the two equal), `tests/unit/test_install_user_sync_sh.py`, `tests/integration/test_renewal_exit_users.py`, `tests/integration/test_user_sync_stand.py` (`requires_docker`, the real panel; run it by hand after a change and before a panel update), `docs/runbooks/user_sync.md`, U1–U22 in `docs/flows/11-monitoring-dpi.md`, B31–B33 in `docs/flows/10-traffic-accounting.md`; re-run `install_user_sync.sh` on exit and `install_protocol_healthcheck.sh` on entry after the scripts change; §87 |
 | `scripts/unit_agent.py`, `scripts/install_unit_agent.sh`, `systemd/nekovpn-unit-agent.{service,timer}`, `bot/services/units.py` and the `/api/units/*` routes in `bot/core/web_server.py` (the users a unit carries, the report) | `tests/unit/test_unit_agent.py` (the label equals `ssh_exit.username_for`), `tests/integration/test_unit_agent_stand.py` (`requires_docker`), `tests/unit/test_install_unit_agent_sh.py`, `tests/integration/test_units_api.py`, `tests/integration/test_units_contract.py` (the agent's `sync` against the bot's routes), `docs/runbooks/unit_agent.md` (its move to the bridge runs in the tests); re-run `install_unit_agent.sh` on exit after the script changes (§77); `SYSCTLS` are in the static hash, so a change recreates every unit |
 | What the bot shows of a unit's users: `units.counted` / `month_traffic` / `seen_since` / `health`, `AlertManager`'s `check_exit_unit`, the 80 % warning | `tests/integration/test_unit_visibility.py`, C24–C25 in `docs/flows/06-subscription-serving.md`, C9 and A7 in `07-not-working-sos.md`, A14–A16, D2 and E13 in `10-traffic-accounting.md`, C30–C33 in `11-monitoring-dpi.md`; §81 |
 | A unit file in `systemd/` or a config a service reads on entry or exit | the item tables in `scripts/service_backup.py`: `tests/unit/test_service_backup.py` fails when a setting our units read is in no item (§58) |
@@ -386,3 +388,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §84. NekoVPN for Windows: what the bot does for it (2026-12-23) — [docs/insights/84-nekovpn-for-windows.md](docs/insights/84-nekovpn-for-windows.md)
 - §85. The names the provider reads: DNS in the profiles (2026-12-24) — [docs/insights/85-the-names-the-provider-reads.md](docs/insights/85-the-names-the-provider-reads.md)
 - §86. The server speaks first to ordinary clients: what the filter looks at, and the waiting front on entry (2026-12-24) — [docs/insights/86-the-server-speaks-first-to-ordinary-clients.md](docs/insights/86-the-server-speaks-first-to-ordinary-clients.md)
+- §87. An edit in the panel drops the user from stls; the user sync brings them back (2026-12-24) — [docs/insights/87-an-edit-in-the-panel-drops-the-user-from-stls.md](docs/insights/87-an-edit-in-the-panel-drops-the-user-from-stls.md)

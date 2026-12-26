@@ -707,6 +707,8 @@ class NotificationService:
     # clients off from its traffic job, every ~10 s.
     RENEW_SETTLE_S = 20
     RENEW_RECHECKS = 2
+    XRAY_RESTART_TRIES = 3
+    XRAY_RESTART_PAUSE_S = 20
     # app_settings: the month whose renewal went through. Quota alerts
     # wait for it in the first hours of a month (_quota_counters_current).
     QUOTA_RESET_KEY = 'quota_reset_month'
@@ -813,7 +815,51 @@ class NotificationService:
         """The cron job of the 1st (``demo_quota_reset``): the renewal,
         never at the same time as a catch-up run."""
         with self._renewal_lock:
-            self._reset_demo_quota_sync()
+            self._renew_month_sync()
+
+    def _renew_month_sync(self, now=None) -> None:
+        """The month's renewal, and stls for everybody after it, however the
+        renewal ended. Called under ``_renewal_lock``."""
+        try:
+            self._reset_demo_quota_sync(now)
+        finally:
+            self._after_renewal_sync()
+
+    def _after_renewal_sync(self) -> None:
+        """The panel on exit drops a client from the running Shadowsocks
+        inbound on every edit, and the renewal edits them all: on 2026-12-24
+        the stand lost 90 of 90 (§87). The user sync on exit brings them back
+        within about a minute. Where the healthcheck does not show it alive,
+        xray is restarted once through the panel: everybody's connections
+        break for a moment, and everybody is let in."""
+        import time as _time
+        from bot.services.exit_users import user_sync_alive
+        from bot.services.xui_service import XUIService
+
+        try:
+            xui = XUIService(self.config)
+            if not xui.api:
+                return              # a local panel: the renewal reloads xray itself
+            if user_sync_alive(getattr(self.config, 'DB_PATH', None) or ''):
+                logger.info("monthly renewal: the user sync on exit is alive, xray is left alone")
+                return
+            for attempt in range(self.XRAY_RESTART_TRIES):
+                if attempt:
+                    _time.sleep(self.XRAY_RESTART_PAUSE_S)
+                if xui._run_sync(xui.api.restart_xray()):
+                    logger.warning("monthly renewal: xray on exit restarted (no live user sync)")
+                    self._tell_admins(
+                        "♻️ <b>После месячного продления xray на exit перезапущен.</b> "
+                        "Панель при каждой правке выкидывает человека из stls, а "
+                        "живой сверки людей на exit, которая их возвращает, бот "
+                        "не видит (§87). Связь у всех прервалась на пару секунд.")
+                    return
+        except Exception as e:
+            logger.exception(f"monthly renewal: xray restart failed: {e}")
+        self._tell_admins(
+            "⚠️ <b>После месячного продления xray на exit не перезапустился.</b> "
+            "У тех, кого бот продлил, может не работать stls, а живой сверки "
+            "людей на exit бот не видит (§87). Перезапустите Xray в панели.")
 
     def _plan_monthly_catch_up(self, now=None) -> bool:
         """At start: when this month's renewal did not go through and no
@@ -876,7 +922,7 @@ class NotificationService:
                 f"{done or 'нет записи'}): бот не работал или панель "
                 f"никого не продлила. Запускаю его один раз сейчас.")
             try:
-                self._reset_demo_quota_sync(now)
+                self._renew_month_sync(now)
             except Exception as e:
                 logger.exception(f"monthly renewal: catch-up failed: {e}")
             went = self.db.get_setting(self.QUOTA_RESET_KEY) == month
@@ -913,7 +959,8 @@ class NotificationService:
         mode once a re-read of the panel shows it (``_recheck_renewed_sync``).
 
         ``now``: the run's time (UTC), the real clock by default. The
-        cron job and the catch-up call this under ``_renewal_lock``.
+        cron job and the catch-up call this through ``_renew_month_sync``,
+        under ``_renewal_lock``.
         """
         import sqlite3
         import time as _time

@@ -1008,7 +1008,8 @@ RESTORE_ORDER = """\
 2. **exit** (сервер за рубежом), если пропал он:
    1. ключи хоста `etc/ssh/ssh_host_*` до первого входа — тот же отпечаток;
    2. docker; `opt/vpn-bot/docker-compose.yml` и `.env`; 3x-ui остановлен →
-      `x-ui.db` в том `vpn-bot_3xui-data` → `docker compose up -d 3x-ui` (образ — по digest из
+      `x-ui.db` в том `vpn-bot_3xui-data` → `docker compose up -d 3x-ui` → сверка людей,
+      `install_user_sync.sh --enable` (её программы в архиве нет, §87; образ 3x-ui — по digest из
       compose; xray не новее 26.7.10, §51);
    3. hysteria: `etc/hysteria/*`, `etc/ssl/hy2`, юниты и drop-in `entry-hop`,
       `etc/nekovpn-hop/*`, релей hy2 (`install_hy2_auth_relay.sh`, `etc/hy2-auth-relay.env`);

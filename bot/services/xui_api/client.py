@@ -696,7 +696,9 @@ class XUIAPIClient:
         2026-09-01 wipe — first seen 2026-08-19. Net effect: every client
         edit drops that client from the RUNNING shadowsocks inbound while
         the database still lists it, and only a restart — which makes the
-        panel regenerate config.json from the DB — resyncs them.
+        panel regenerate config.json from the DB — resyncs them. Where
+        scripts/xray_user_sync.py runs on exit, it brings them back within
+        a minute without one (AGENTS.md §87).
 
         Costs every live TCP session on the xray inbounds (Reality, WS,
         SS); clients reconnect. Hysteria runs as a separate daemon and

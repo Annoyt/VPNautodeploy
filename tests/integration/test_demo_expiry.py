@@ -163,8 +163,9 @@ class TestMissedRenewal:
             assert 'обновлён' in user_texts(svc)[chat_id]
         assert db.get_setting('quota_reset_month') == '2027-01'
         assert db.get_setting(mr.CATCH_UP_KEY) == '2027-01'
-        started, went = admin_texts(svc)
+        started, xray, went = admin_texts(svc)
         assert '2027-01' in started and '2026-12' in started
+        assert '§87' in xray        # test_renewal_exit_users.py
         assert went.startswith('✅')
 
     def test_a_bot_down_for_a_week_turns_the_keys_back_on(self, db):
@@ -255,7 +256,7 @@ class TestMissedRenewal:
     def test_the_cron_run_waits_for_a_catch_up_under_way(self, db):
         svc = service(db)
         ran = []
-        svc._reset_demo_quota_sync = lambda now=None: ran.append(now)
+        svc._renew_month_sync = lambda now=None: ran.append(now)
 
         with svc._renewal_lock:
             waiting = threading.Thread(target=svc._monthly_renewal_job_sync)
