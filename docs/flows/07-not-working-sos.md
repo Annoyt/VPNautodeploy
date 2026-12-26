@@ -187,7 +187,7 @@ flowchart TD
 | B7 | Факты C9–C10 плюс замеры приложения (версия, платформа, сеть, VPN включён, возраст профиля, до 30 задержек); строка `sos_app`. | `bot/services/sos.py` · `SosService._facts`; `bot/services/sos.py` · `app_report_lines`; `bot/services/sos.py` · `SosService._record` |
 | B8 | Как A11–A14: агент и «🆘 SOS #N · приложение NekoVPN» в TOPIC_SUPPORT. | `bot/services/sos.py` · `SosService._kick_agent`; `bot/services/sos.py` · `SosService._report_lines`; `bot/services/sos.py` · `SosService._post_report` |
 | B9 | JSON: `status` (reported или repeat), `lines`, `emergency`, `report_id`; без кэша. | `bot/core/web_server.py` · `WebAppServer.handle_neko_sos` |
-| B10 | Задание раз в 3 минуты читает INBOX по IMAP (те же учётные данные, что SMTP); первый запуск только запоминает, с какого письма начинать. | `bot/services/notifications.py` · `NotificationService._mail_intake_sync`; `bot/services/mail_intake.py` · `MailIntakeService.poll_once` |
+| B10 | Задание раз в 3 минуты читает INBOX по IMAP (те же учётные данные, что SMTP); первый запуск только запоминает, с какого письма начинать. Ящик, который перестал отвечать, запуск не держит, а непрочитанное письмо ждёт следующего запуска (схема 12, C29–C30). | `bot/services/notifications.py` · `NotificationService._mail_intake_sync`; `bot/services/mail_intake.py` · `MailIntakeService.poll_once` |
 | B11 | Письмо от человека: не от себя и не от no-reply. Приложение NekoVPN предлагает тему «SOS NekoVPN». | `bot/services/mail_intake.py` · `MailIntakeService._process_message` |
 | B12 | Адрес — `contact_email` пользователя с ключом (demo, paid, support_topic и uuid); в теме или в тексте без цитат — sos, help, «не работает», «не подключается». | `bot/services/mail_intake.py` · `MailIntakeService._handle_sos_letter`; `bot/services/mail_intake.py` · `MailIntakeService._sos_user`; `bot/services/sos.py` · `match_sos_keywords`; `bot/services/sos.py` · `letter_text` |
 | B13 | Карточка «📨 Заявка на ключ с почты» с «✅ Выдать» / «❌ Отклонить» в теме заявок — другой поток. | `bot/services/mail_intake.py` · `MailIntakeService._notify_admin` |
@@ -346,6 +346,7 @@ flowchart TD
 - B10 — регистрация задания почты раз в 3 минуты (`_mail_intake_sync`); проверен сам опрос `poll_once`.
 - C1–C3 — нажатие старой кнопки `report_failure`: ни один тест не вызывает `MyKeyAnswerHandler.handle` с ней (ни выбор, ни отказ без ключа), ответ на `mykey_yes` тоже. Тесты C1 проверяют только, что на новых карточке и меню кнопки нет.
 - C5 — кнопка категории без ключа (строка и сигнал без проверки ключа), неизвестная категория, старые `banks`, `games_streaming`, `other`.
+- A13, B8, B17 — отчёт шлётся один раз: если Telegram его не принял, остаётся только строка `user_failure_reports` на вкладке «Сигналы», второй раз он не уходит. Проверено запуском 26.12.2026, не исправлено (§92).
 - A13, C15 — без форума отчёт не публикуется: все тесты SOS и жалоб задают FORUM_GROUP_ID и TOPIC_SUPPORT.
 - B16 — строка `email_requests` до письма держит лимит и после сбоя SMTP: тест сбоя не шлёт второго письма.
 - C6 (ветка «нет»), C8 — «⏳ Мы уже получили твой сигнал» (лимит для «🏦» и для нажатий в группе) не проверен; «🚫» в группе с подсказкой вместо ответа /sos тоже.

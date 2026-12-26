@@ -153,9 +153,16 @@ flowchart TD
     C26{"Платная подписка закончилась?"}
     C27["Свой ключ юзера, тариф не трогается"]
     C28["На карточке — почему, письма нет"]
+    C29{"Ящик отвечает?"}
+    C30["Запуск окончен: запись в журнал, письма ждут следующего запуска"]
+    C31["Заявка записана, карточки у неё ещё нет"]
+    C32{"Telegram принял карточку?"}
+    C33["Заявка ждёт: карточку шлёт следующий запуск"]
 
     C1 --> C2
-    C2 --> C3
+    C2 --> C29
+    C29 -->|"нет: шаг дольше 20 с или запуск дольше 90 с"| C30
+    C29 -->|да| C3
     C3 -->|да, запомнить место в ящике| C4
     C3 -->|нет, новые письма| C5
     C5 -->|нет| C4
@@ -163,8 +170,12 @@ flowchart TD
     C6 -->|да| C7
     C6 -->|нет| C8
     C8 -->|да| C4
-    C8 -->|нет| C9
-    C9 --> C10
+    C8 -->|нет| C31
+    C31 -->|ящик закрыт| C9
+    C9 --> C32
+    C32 -->|нет| C33
+    C33 -->|"через 3 минуты, даже если ящик молчит"| C9
+    C32 -->|да, отметка в заявке| C10
     C10 -->|нет| C11
     C10 -->|«❌ Отклонить»| C12
     C10 -->|«✅ Выдать»| C25
@@ -245,14 +256,14 @@ flowchart TD
 | B20 | «✉️ Ключ отправлен на адрес. Если письма нет — загляни в «Спам».». | `bot/handlers/callbacks/user.py` · `EmailKeyHandler.send_letter` |
 | B21 | «⚠️ Не получилось отправить письмо, попробуй позже.» — десять минут ожидания снимаются. | `bot/handlers/callbacks/user.py` · `EmailKeyHandler.send_letter` |
 | C1 | Задача `mail_intake` каждые 3 минуты. Работает, если `MAIL_INTAKE_ENABLED` не выключен и заданы `SMTP_USER` и `SMTP_PASSWORD`. | `bot/services/notifications.py` · `NotificationService._mail_intake_sync`; `bot/services/mail_intake.py` · `MailIntakeService.poll_once`; `bot/services/mail_intake.py` · `MailIntakeService.is_configured` |
-| C2 | INBOX по IMAP (`IMAP_HOST`, по умолчанию imap.gmail.com) только на чтение; письма не помечаются прочитанными. | `bot/services/mail_intake.py` · `MailIntakeService._connect` |
+| C2 | INBOX по IMAP (`IMAP_HOST`, по умолчанию imap.gmail.com, порт `IMAP_PORT`, по умолчанию 993) только на чтение; письма не помечаются прочитанными. | `bot/services/mail_intake.py` · `MailIntakeService._connect` |
 | C3 | Первый запуск (нет `mail_intake_last_uid`): запоминается UIDNEXT, письма до него не разбираются никогда. Дальше — письма с UID не меньше запомненного. | `bot/services/mail_intake.py` · `MailIntakeService.poll_once`; `bot/services/mail_intake.py` · `MailIntakeService._uidnext` |
 | C4 | Письмо пропускается, ничего не создаётся. | `bot/services/mail_intake.py` · `MailIntakeService._process_message` |
 | C5 | Адрес отправителя валиден, это не наш ящик и не робот (no-reply, mailer-daemon, postmaster, bounce, notification). | `bot/services/mail_intake.py` · `MailIntakeService._process_message`; `bot/services/mail_intake.py` · `_MACHINE_SENDER` |
 | C6 | Отправитель — `contact_email` владельца ключа (demo, paid или support_topic с uuid), и в теме или в тексте без цитат есть sos, help, «не работает», «не подключается». | `bot/services/mail_intake.py` · `MailIntakeService._handle_sos_letter`; `bot/services/mail_intake.py` · `MailIntakeService._sos_user`; `bot/services/sos.py` · `match_sos_keywords` |
 | C7 | Ответ с аварийной подпиской в ту же переписку (не чаще раза в час на адрес), строка `email_requests` со статусом `sos`, отчёт в топик, как у /sos. | `bot/services/sos.py` · `SosService.handle_mail_sos`; `bot/services/sos.py` · `mail_sos_letter` |
-| C8 | Тот же Message-ID уже был, или у адреса уже есть открытая заявка: второй карточки нет. | `bot/services/mail_intake.py` · `MailIntakeService._process_message` |
-| C9 | Строка `email_requests` (pending) и карточка «📨 Заявка на ключ с почты» в топик заявок (без форума — в личку): «От», «Тема» и что сделает «Выдать» (по C25 и C26). Адрес ничей — ««Выдать» = демо N ГБ/мес письмом.»; владелец ключа — «⚠️ Уже есть юзер со статусом … — «Выдать» перешлёт его ключ заново, тариф не изменится.»; у него кончилась платная подписка — «⚠️ Уже есть юзер со статусом …: платная подписка закончилась, ключ выключен — «Выдать» ничего не перешлёт. Продлить — /expire.»; платный без ключа — «… ключа нет — демо платному «Выдать» не даст. Ключ — /addmail.»; другой известный — «… ключа нет — «Выдать» = демо N ГБ/мес письмом.». Кнопки «✅ Выдать» (`mailreq:ok:<id>`) · «❌ Отклонить» (`mailreq:no:<id>`). | `bot/services/mail_intake.py` · `MailIntakeService._process_message`; `bot/services/mail_intake.py` · `MailIntakeService._notify_admin`; `bot/services/mail_intake.py` · `address_owner` |
+| C8 | Тот же Message-ID уже был, или у адреса уже есть открытая заявка: второй заявки и второй карточки нет. Если карточка открытой заявки ещё не дошла, она в пути (C33). | `bot/services/mail_intake.py` · `MailIntakeService._process_message` |
+| C9 | Карточка «📨 Заявка на ключ с почты» в топик заявок (без форума — в личку). В конце каждого запуска, когда ящик уже закрыт, её получает каждая открытая заявка, у которой карточки ещё нет: старые первыми, не больше 10 за запуск (Telegram берёт от бота 20 сообщений в минуту на группу, туда же идут алерты). На карточке «От», «Тема» и что сделает «Выдать» (по C25 и C26, на момент отправки карточки); заявке больше 10 минут — ещё «🕓 Заявка ждёт с ДД.ММ ЧЧ:ММ UTC.». Адрес ничей — ««Выдать» = демо N ГБ/мес письмом.»; владелец ключа — «⚠️ Уже есть юзер со статусом … — «Выдать» перешлёт его ключ заново, тариф не изменится.»; у него кончилась платная подписка — «⚠️ Уже есть юзер со статусом …: платная подписка закончилась, ключ выключен — «Выдать» ничего не перешлёт. Продлить — /expire.»; платный без ключа — «… ключа нет — демо платному «Выдать» не даст. Ключ — /addmail.»; другой известный — «… ключа нет — «Выдать» = демо N ГБ/мес письмом.». Кнопки «✅ Выдать» (`mailreq:ok:<id>`) · «❌ Отклонить» (`mailreq:no:<id>`). | `bot/services/mail_intake.py` · `MailIntakeService._send_cards`; `bot/services/mail_intake.py` · `MailIntakeService._notify_admin`; `bot/services/mail_intake.py` · `address_owner` |
 | C10 | Только админ. Заявка должна быть pending; ей ставится approved или rejected, кто и когда решил. | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle` |
 | C11 | Всплывающее «Уже обработано: статус» (или «Заявка не найдена»). Но на нажатие уже ответил пустым ответом CallbackHandler, а Telegram принимает один ответ на нажатие, так что надпись, вероятно, не видна. | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle`; `bot/handlers/callbacks/handler.py` · `CallbackHandler.handle` |
 | C12 | К карточке дописывается «❌ Отклонена.»; автору письма ничего не уходит. | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle` |
@@ -272,6 +283,11 @@ flowchart TD
 | C26 | Платная подписка закончилась (paid после даты или тикет с прошедшей датой): ключ включит только оплата. | `bot/services/billing.py` · `tier_client_values`; `bot/handlers/callbacks/admin.py` · `MailRequestHandler._own_key_url` |
 | C27 | Свой ключ юзера; статус, квота и даты не трогаются. Ключ, который панель держит, остаётся как есть; потерянный возвращается под тем же uuid с тарифом юзера, как по «🔑 Мой ключ» (§44). | `bot/handlers/callbacks/admin.py` · `MailRequestHandler._own_key_url`; `bot/services/billing.py` · `readd_client`; `bot/services/subscription.py` · `SubscriptionService.build_subscription_url` |
 | C28 | Ничего не выдаётся, письма нет, на карточке — почему: «⚠️ Не выдана: адрес платного юзера (статус) без ключа, демо платному не выдаю. Ключ — /addmail.» или «⚠️ Не переслан: платная подписка закончилась, ключ выключен. Продлить — /expire.». Не вышло с C27: потерянный ключ не вернулся на панель — «❌ Ключ не вернулся на панель — письмо не отправлено. Проверь панель.»; юзер исчез между проверкой и выдачей — «❌ Юзер не найден — письмо не отправлено.»; не собралась ссылка — «❌ Ключ есть, но ссылка не собралась (проверь SUB_PUBLIC_URL / WEBAPP_URL).». | `bot/handlers/callbacks/admin.py` · `MailRequestHandler.handle`; `bot/handlers/callbacks/admin.py` · `MailRequestHandler._own_key_url` |
+| C29 | Ящик должен отвечать на каждом шаге: соединение, TLS, приветствие, вход, поиск новых писем, чтение каждого письма, выход. На один шаг — 20 с; через 90 с от начала запуска соединение закрывается, даже если ящик отвечает по байту. Свои пределы у поиска имени ящика (их задаёт система) и у ответа на SOS-письмо, который в этот момент уже отправляется. Карточки заявок шлются после того, как ящик закрыт (C9). До исправления 26.12.2026 предела не было: запуск, которому ящик перестал отвечать, не возвращался, а планировщик пропускал все следующие, пока бота не перезапустят (на entry так шло с 15.12, §89). | `bot/services/mail_intake.py` · `MailIntakeService.OP_TIMEOUT_S`; `bot/services/mail_intake.py` · `MailIntakeService.RUN_DEADLINE_S`; `bot/services/mail_intake.py` · `_RunLimit`; `bot/services/mail_intake.py` · `_Mailbox`; `bot/services/mail_intake.py` · `MailIntakeService._connect` |
+| C30 | Запуск кончается предупреждением в журнале `run cut short`: на чём остановился, почему, сколько писем ждёт и который это запуск подряд. Место в ящике (`mail_intake_last_uid`) сдвигается только за разобранные письма; остальные читает следующий запуск, каждое один раз. По оборванному соединению больше ничего не читается и LOGOUT не шлётся. Так же кончается запуск, которому соединение закрыли посреди разбора: до исправления 26.12.2026 место в ящике сдвигалось за все письма, и непрочитанные пропадали. SOS-письмо, текст которого не прочитался, заявкой на ключ не становится. Когда ящик снова ответил, в журнале `the mailbox answers again after N run(s) cut short`. Письмо, которое не разобралось не из-за ящика (например, ошибка базы), по-прежнему пропускается с предупреждением `uid N failed`. | `bot/services/mail_intake.py` · `MailIntakeService._poll_mailbox`; `bot/services/mail_intake.py` · `MailIntakeService._read_mailbox`; `bot/services/mail_intake.py` · `MailIntakeService._fetch`; `bot/services/mail_intake.py` · `MailIntakeService._letter_body`; `bot/services/mail_intake.py` · `_close` |
+| C31 | Письмо даёт строку `email_requests` (pending) без отметки о карточке: `card_at` пуст. Telegram для этого не нужен: пока он недоступен, письма читаются, а заявки ждут. | `bot/services/mail_intake.py` · `MailIntakeService._process_message`; `bot/services/mail_intake.py` · `MailIntakeService._ensure_table` |
+| C32 | Telegram ответил на отправку — в заявке ставится `card_at`. Не принял — отметки нет: клиент бота после трёх попыток пишет ошибку в журнал и возвращает None, исключения не бывает. Карточку, которая ушла, но которую не дала отметить база, тот же процесс второй раз не шлёт, а только дописывает отметку. | `bot/services/mail_intake.py` · `MailIntakeService._send_cards`; `bot/services/mail_intake.py` · `MailIntakeService._record_card`; `bot/core/telegram_client.py` · `TelegramClient.send_message` |
+| C33 | Заявка остаётся открытой без отметки, и карточку шлёт следующий запуск, и так, пока она не уйдёт: и после перезапуска бота, и когда ящик не отвечает. Первая карточка запуска пробуется всегда, следующие начинаются не позже 20 с после неё: недоступный Telegram держит одну отправку до минуты, а запуск должен кончиться раньше, чем начнётся следующий. Карточка, которую Telegram уже не принимал, идёт после тех, что пробовали меньше, и не держит их. В журнале `request card(s) did not go` с номерами заявок. До исправления 26.12.2026 (§92) карточка слалась один раз, и её потерю никто не замечал: заявка висела открытой, а новые письма с того же адреса глотало правило C8. Вторая карточка у заявки бывает в двух случаях: Telegram принял первую, а его ответ потерялся; заявка открыта ещё до этого исправления, отметки у неё нет, и карточку она получит один раз заново. Кнопки у обеих одни и те же, решает первая нажатая (C10). | `bot/services/mail_intake.py` · `MailIntakeService._send_cards`; `bot/services/mail_intake.py` · `MailIntakeService.CARDS_S`; `bot/services/mail_intake.py` · `MailIntakeService.CARDS_PER_RUN` |
 
 ## Как проверено
 
@@ -319,19 +335,19 @@ flowchart TD
 | B15 | `tests/integration/test_ios_clash_mi.py::TestTheLetter`; `tests/unit/test_email_service.py::TestEmailKeyCallback::test_sends_and_confirms` |
 | B16 | `tests/integration/test_ios_clash_mi.py::TestTheLetter::test_the_iphone_letter` |
 | B17 | `tests/integration/test_ios_clash_mi.py::TestTheLetter::test_the_general_letter_gives_iphone_its_own_link`; `tests/unit/test_email_service.py::TestEmailServiceSend::test_letter_contains_url_both_langs`; `tests/unit/test_email_service.py::TestEmailServiceSend::test_the_letter_sends_windows_to_the_app_page` |
-| B18 | `tests/unit/test_email_service.py::TestEmailServiceSend::test_send_starttls_path`; `tests/unit/test_email_service.py::TestEmailServiceSend::test_send_implicit_tls_on_465` |
+| B18 | `tests/unit/test_email_service.py::TestEmailServiceSend::test_send_starttls_path`; `tests/unit/test_email_service.py::TestEmailServiceSend::test_send_implicit_tls_on_465`; `tests/integration/test_mail_intake_stall.py::TestTheRelay::test_a_silent_relay_fails_the_send` |
 | B19 | `tests/unit/test_email_service.py::TestEmailServiceSend::test_send_failure_returns_false` |
 | B20 | `tests/unit/test_email_service.py::TestEmailKeyCallback::test_sends_and_confirms` |
 | B21 | — |
 | C1 | `tests/unit/test_mail_intake.py::TestMailIntake::test_disabled_by_env` |
-| C2 | `tests/unit/test_mail_intake.py::TestMailIntake::test_new_mail_becomes_request_card` |
+| C2 | `tests/unit/test_mail_intake.py::TestMailIntake::test_new_mail_becomes_request_card`; `tests/integration/test_mail_intake_stall.py::TestAnswering::test_the_stand_is_a_mailbox` |
 | C3 | `tests/unit/test_mail_intake.py::TestMailIntake::test_first_run_sets_baseline_and_touches_nothing` |
 | C4 | `tests/unit/test_mail_intake.py::TestMailIntake::test_machinery_and_own_mail_skipped`; `tests/unit/test_mail_intake.py::TestMailIntake::test_duplicate_message_id_and_open_request_skipped` |
 | C5 | `tests/unit/test_mail_intake.py::TestMailIntake::test_machinery_and_own_mail_skipped`; `tests/unit/test_mail_intake.py::test_fully_encoded_from_header_still_parses` |
 | C6 | `tests/integration/test_sos_mail.py::TestSosLetter::test_trigger_in_subject_or_body`; `tests/integration/test_sos_mail.py::TestOldPathUnchanged`; `tests/integration/test_sos_mail.py::TestKeywordsAndQuotes` |
 | C7 | `tests/integration/test_sos_mail.py::TestSosLetter::test_key_holder_with_trigger_word_gets_the_emergency_links`; `tests/integration/test_sos_mail.py::TestSosLetter::test_once_an_hour_per_address` |
 | C8 | `tests/unit/test_mail_intake.py::TestMailIntake::test_duplicate_message_id_and_open_request_skipped`; `tests/integration/test_sos_mail.py::TestSosLetter::test_pending_key_request_does_not_swallow_an_sos` |
-| C9 | `tests/unit/test_mail_intake.py::TestMailIntake::test_new_mail_becomes_request_card`; `tests/unit/test_mail_intake.py::TestMailIntake::test_known_user_flagged_on_card`; `tests/unit/test_mail_intake.py::TestMailIntake::test_pm_fallback_without_forum`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_the_card_says_what_the_button_does` |
+| C9 | `tests/unit/test_mail_intake.py::TestMailIntake::test_new_mail_becomes_request_card`; `tests/unit/test_mail_intake.py::TestMailIntake::test_known_user_flagged_on_card`; `tests/unit/test_mail_intake.py::TestMailIntake::test_pm_fallback_without_forum`; `tests/unit/test_mail_intake.py::TestCards::test_no_more_than_ten_in_a_run`; `tests/unit/test_mail_intake.py::TestCards::test_a_late_card_says_since_when`; `tests/unit/test_mail_intake.py::TestCards::test_the_card_says_what_the_button_does_now`; `tests/integration/test_mail_intake_stall.py::TestDrip::test_the_cards_go_once_the_mailbox_is_closed`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_the_card_says_what_the_button_does` |
 | C10 | `tests/unit/test_mail_intake.py::TestMailRequestCallback` |
 | C11 | `tests/unit/test_mail_intake.py::TestMailRequestCallback::test_already_processed_answered_without_side_effects` |
 | C12 | `tests/unit/test_mail_intake.py::TestMailRequestCallback::test_reject_marks_and_does_not_provision` |
@@ -351,6 +367,11 @@ flowchart TD
 | C26 | `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_lapsed_payer_gets_nothing`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_the_card_says_what_the_button_does` |
 | C27 | `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_payer_gets_their_own_key_again`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_lost_payer_key_comes_back_with_the_paid_tier` |
 | C28 | `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_payer_without_a_key_is_not_made_demo`; `tests/integration/test_admin_request_handlers.py::TestMailRequest::test_a_lapsed_payer_gets_nothing` |
+| C29 | `tests/integration/test_mail_intake_stall.py::TestSilence::test_the_run_returns_and_the_next_one_reads_the_rest`; `tests/integration/test_mail_intake_stall.py::TestDrip`; `tests/integration/test_mail_intake_stall.py::TestTheJob`; `tests/unit/test_mail_intake.py::TestRunLimit`; `tests/unit/test_mail_intake.py::TestLostConnection::test_the_port_and_the_limits_reach_the_connection` |
+| C30 | `tests/integration/test_mail_intake_stall.py::TestSilence::test_the_run_returns_and_the_next_one_reads_the_rest`; `tests/integration/test_mail_intake_stall.py::TestSilence::test_silence_between_two_letters`; `tests/integration/test_mail_intake_stall.py::TestSilence::test_the_log_counts_the_runs_and_says_when_it_is_over`; `tests/integration/test_mail_intake_stall.py::TestSosLetter::test_silence_on_the_text_leaves_the_letter_for_the_next_run`; `tests/integration/test_mail_intake_stall.py::TestDrop::test_the_letters_after_it_wait`; `tests/integration/test_mail_intake_stall.py::TestAnswering::test_a_letter_that_cannot_be_handled_is_still_skipped`; `tests/unit/test_mail_intake.py::TestLostConnection` |
+| C31 | `tests/integration/test_mail_intake_stall.py::TestCardNotTaken::test_it_goes_when_telegram_is_back`; `tests/integration/test_mail_intake_stall.py::TestCardNotTaken::test_open_requests_from_before_get_a_card_once` |
+| C32 | `tests/integration/test_mail_intake_stall.py::TestCardNotTaken::test_what_the_bots_own_client_says`; `tests/integration/test_mail_intake_stall.py::TestCardNotTaken::test_a_card_that_cannot_be_recorded_does_not_repeat`; `tests/unit/test_mail_intake.py::TestCards::test_a_send_that_raises_is_a_card_that_did_not_go`; `tests/unit/test_mail_intake.py::TestCards::test_without_a_forum_the_same` |
+| C33 | `tests/integration/test_mail_intake_stall.py::TestCardNotTaken`; `tests/unit/test_mail_intake.py::TestCards` |
 
 ## Пробелы в тестах
 
@@ -360,5 +381,10 @@ flowchart TD
 - B13, B14 — нет ссылки подписки: не проверено.
 - B21 — неудачная отправка письма с ключом (ответ и снятие десятиминутного ограничения) не проверена.
 - C11 — тест вызывает обработчик напрямую и не видит, что на нажатие уже ответил CallbackHandler.
+- C29 — ящик, до которого не доходит само соединение, на стенде не воспроизвести: предел на соединение задан тем же числом, что проверено на TLS и на чтении. Поиск имени ящика ограничен только настройками системы.
+- C29 — пределы проверены уменьшенными (1 с на шаг, 3 с на запуск).
+- C30 — письмо, которое не читается ни в одном запуске, держит за собой все следующие; в журнале растёт счётчик запусков, алерта нет.
+- C32 — ответ Telegram, который потерялся после того, как карточка дошла, бот от отказа не отличает: придёт вторая. Проверено, что она не приходит, если по первой уже решили.
+- C33 — карточка, которую Telegram не берёт, видна только в журнале, алерта нет.
 - C19, C28 — ответ на `/addmail` (тесты смотрят только вызов `send_key`), «ссылка не собралась» и «Юзер не найден» не проверены.
 - C21, C24 — письмо `ext_`-пользователю из `_deliver_user_notice` не проверено: тесты уведомлений идут только по Telegram.

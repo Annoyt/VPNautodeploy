@@ -101,7 +101,7 @@ bot/
 |---|---|---|
 | `users` | профиль+статус+квота | `email` = синтетический панельный id (`user_…@nekovo.ru`), реальная почта — **`contact_email`**; email-only юзеры имеют `chat_id = ext_<crc32>` |
 | `subscriptions` | биллинг-периоды | колонки в проде `started_at`/`expires_at` (НЕ start_date/end_date) |
-| `email_requests` | входящие заявки с почты | дедуп по Message-ID |
+| `email_requests` | входящие заявки с почты | дедуп по Message-ID; `card_at` — когда Telegram принял карточку, пусто — её шлёт следующий запуск (§92) |
 | `ai_sessions` | сессии /ai | ключи `pm:<id>` / `topic:<id>:<thread>` |
 | `dpi_metrics` | 5-мин срезы DPI-сигналов | `asn` с префиксом `AS`; country `*GLOBAL*`/`*TUNNEL*` |
 | `app_settings` | key/value тюнинги | `cascade_protocol_order` / `cascade_by_asn` / `cascade_by_country` — операторские; `cascade_auto` + `dpi_monitor_state` пишет ТОЛЬКО DPIMonitor — руками не править, откат одной командой `/cascade reset`; `lockdown_mode` (режим/active/since/by/стрики детектора) пишут детектор внутри DPIMonitor и `/lockdown` — руками не править, откат `/cascade reset` его НЕ трогает, снимать `/lockdown off`; `cascade_lockdown` — операторский порядок под lockdown (JSON-список) |
