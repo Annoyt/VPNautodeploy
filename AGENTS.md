@@ -1,7 +1,7 @@
 # AGENTS.md — VPN Bot
 
 > Agent-focused guidance. For project overview, see `docs/PROJECT.md`.
-> Operational insights §1–§87, §89, §90: index at the end of this file, text in `docs/insights/`.
+> Operational insights §1–§87, §89, §90, §92: index at the end of this file, text in `docs/insights/`.
 
 ---
 
@@ -175,6 +175,7 @@ fixed, the test counts its own times from the same moment, and one test puts tha
 3. **Always run `validate_db_path_sync()` before DB operations** to detect path mismatches early.
 4. **Any edit of a client in exit's panel drops that client from stls** while the panel shows the key on. After an edit check the running xray (`nekovpn-user-sync status` on exit), not the panel. Delete clients through the bot: the panel's own page leaves them in the running xray on all their inbounds but the last (§87).
 5. **A network call in a scheduler job needs a time limit of its own.** A job that never returns is skipped from then on (`maximum number of running instances reached`), and nothing but the log says so: from 2026-12-15 the mail job ran only in the first minutes after each start of the bot (§89).
+6. **`send_message` returns None when Telegram did not take the message, and raises nothing.** A caller that marks something as sent, or never comes back to it, has to look at the result: key requests by mail lost their cards that way, and SOS reports still can (§92).
 
 ---
 
@@ -230,6 +231,7 @@ fixed, the test counts its own times from the same moment, and one test puts tha
 | `bot/services/client_mode.py` (the NekoVPN app's `neko_mode`, kept per user), `WebAppServer._schedule_neko_app`, the «Выбор сервера» row of the dashboard's user card | `tests/integration/test_client_mode.py`; the client's `nekoModeOf` (lib/neko/zones.dart) sends the same values; `docs/flows/06-subscription-serving.md` (C6); §79 |
 | `SubscriptionService.SERVER_FIRST_MARKER` / the `-sf` twins | the client repo's `nekoServerFirstMarker` (core/neko_server_first.go, the same string), `tests/integration/test_server_first_profile.py` |
 | The mailbox's time limits and what a run does with a connection that is gone: `OP_TIMEOUT_S`, `RUN_DEADLINE_S`, `_RunLimit`, `_Mailbox`, `MailIntakeService._read_mailbox` / `_fetch` / `_letter_body` in `bot/services/mail_intake.py`; `SMTP_TIMEOUT_S` in `bot/services/email_service.py` | `tests/integration/test_mail_intake_stall.py` (a mailbox on loopback that goes silent, answers a byte at a time or closes at a named step; the job on a real scheduler), `TestLostConnection` and `TestRunLimit` in `tests/unit/test_mail_intake.py`, C29–C30 in `docs/flows/12-email-channels.md`; a new read of the mailbox goes through `_fetch`, and before the letter's first effect: a lost connection must leave the letter for the next run, not skip it; §89 |
+| How a mail request's card reaches the admins: `email_requests.card_at`, `MailIntakeService._send_cards` / `_record_card` / `_notify_admin`, `CARDS_PER_RUN`, `CARDS_S` in `bot/services/mail_intake.py`; the period of the `mail_intake` job in `bot/services/notifications.py` | `TestCardNotTaken` and `TestTheJob` in `tests/integration/test_mail_intake_stall.py`, `TestCards` in `tests/unit/test_mail_intake.py`, C9 and C31–C33 in `docs/flows/12-email-channels.md`; a run has to end before the next is due, and `card_at` is set only once Telegram answered; §92 |
 | `bot/services/email_link.py` (codes, the link rules), the email prompts in `bot/handlers/messages.py`, `EmailLoginHandler` / `EmailCodeFlowHandler` / `arm_email_prompt` | `tests/integration/test_email_link.py`, `tests/unit/test_pending_email.py`; its table stays in `BOT_DB_LEFT_OUT` in `scripts/service_backup.py` (a test keeps them equal); §68 |
 | A route with a token in its path or a credential in its query | `_TOKEN_AFTER` / `SECRET_PARAMS` in `bot/utils/access_log.py` (the access log redacts them, §65), `tests/unit/test_access_log.py`, `tests/integration/test_access_log_redaction.py` |
 | `WebAppServer._validate_admin_with_rate_limit` (the credentials first, then the budget of the admin they proved), `bot/utils/rate_limit.py`, an admin route put under the limit or taken out | `tests/integration/test_admin_rate_limit.py` (`LIMITED` lists the routes under the limit); a test that needs a whole budget takes a new limiter, never a reset of one key: `_fresh_admin_budget` in `tests/e2e/conftest.py`, the `fresh_admin_rate_limit` fixtures; §82 |
@@ -391,3 +393,4 @@ A new insight goes into `docs/insights/NN-<slug>.md` under the next free number,
 - §87. An edit in the panel drops the user from stls; the user sync brings them back (2026-12-24) — [docs/insights/87-an-edit-in-the-panel-drops-the-user-from-stls.md](docs/insights/87-an-edit-in-the-panel-drops-the-user-from-stls.md)
 - §89. A mailbox that stops answering no longer stops the mail job (2026-12-26) — [docs/insights/89-a-mailbox-that-stops-answering.md](docs/insights/89-a-mailbox-that-stops-answering.md)
 - §90. The site's weather: an OpenWeather key in the dashboard (2026-12-26) — [docs/insights/90-the-site-s-weather-an-openweather-key-in-the-dashboard.md](docs/insights/90-the-site-s-weather-an-openweather-key-in-the-dashboard.md)
+- §92. A mail request's card goes until Telegram takes it (2026-12-26) — [docs/insights/92-a-request-card-telegram-did-not-take.md](docs/insights/92-a-request-card-telegram-did-not-take.md)

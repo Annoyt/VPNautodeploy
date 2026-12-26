@@ -14,6 +14,9 @@ Database and the real scheduler; only Telegram and the SMTP relay are mocks.
 What a run owes whatever the mailbox does: it returns, it says in the log
 what it could not do, and every letter is handled once, by this run or by a
 later one.
+
+And whatever Telegram does (§92): every open request has its card in the
+end, and one card.
 """
 
 import logging
@@ -28,6 +31,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+import requests
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 from cryptography import x509
@@ -35,7 +39,9 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
+from bot.core import telegram_client
 from bot.core.database import Database
+from bot.core.telegram_client import TelegramClient
 from bot.models.user import User
 from bot.services import email_service
 from bot.services.email_service import EmailService
@@ -441,14 +447,15 @@ def three_letters():
             802: letter('c@mail.ru', '<c@x>')}
 
 
+def addresses(messages):
+    """Whose key request cards are among ``messages``, in order."""
+    return [m['text'].split('<code>')[1].split('</code>')[0] for m in messages
+            if 'Заявка на ключ с почты' in m.get('text', '')]
+
+
 def cards(bot):
     """The addresses of the key request cards the admins got, in order."""
-    out = []
-    for call in bot.send_message.call_args_list:
-        text = call.kwargs.get('text', '')
-        if 'Заявка на ключ с почты' in text:
-            out.append(text.split('<code>')[1].split('</code>')[0])
-    return out
+    return addresses(call.kwargs for call in bot.send_message.call_args_list)
 
 
 def cursor(db):
@@ -640,28 +647,24 @@ class TestDrip:
         assert took < RUN_S + STEP_S + 5
         assert len(warnings(caplog)) == 1
 
-    def test_a_slow_card_does_not_repeat_a_letter(self, box, bot, db, caplog):
-        """The run's limit passes while a card is on its way to Telegram: that
-        letter is done, the rest wait."""
+    def test_the_cards_go_once_the_mailbox_is_closed(self, box, bot, db, caplog):
+        """A card can take a minute; it spends none of the mailbox's time."""
         box.letters = three_letters()
-        slow = {'left': 1}
+        telegram, closed = Telegram(bot), []
 
-        def send(**kwargs):
-            if slow['left']:
-                slow['left'] -= 1
-                time.sleep(RUN_S + 0.5)
+        def refuses(message):
+            closed.append(box.left_alone())
+            return False
 
-        bot.send_message.side_effect = send
+        telegram.refuses = refuses
         caplog.set_level(logging.INFO, logger=LOG)
 
-        created, _ = returns(service(bot, db, box.port).poll_once)
+        created, _ = returns(service(bot, db, box.port, stalls=False).poll_once)
 
-        assert created == 1 and cursor(db) == '801'
-        said = warnings(caplog)
-        assert len(said) == 1 and 'out of time' in said[0], said
-
-        returns(service(bot, db, box.port, stalls=False).poll_once)
-        assert cards(bot) == ['a@mail.ru', 'b@mail.ru', 'c@mail.ru']
+        assert created == 3 and cursor(db) == '803'
+        assert closed == [True, True, True]
+        assert telegram.cards() == ['a@mail.ru', 'b@mail.ru', 'c@mail.ru']
+        assert warnings(caplog) == []
 
 
 # ---- the connection is closed under the run ----
@@ -714,15 +717,198 @@ class TestAnswering:
 
     def test_a_letter_that_cannot_be_handled_is_still_skipped(self, box, bot, db, caplog):
         """Not the mailbox's fault: such a letter would fail every run, so the
-        place moves past it, as before."""
+        place moves past it, as before. Here the subject decodes to half of a
+        surrogate pair, which the database does not take."""
         box.letters = three_letters()
-        bot.send_message.side_effect = [RuntimeError('no card for this one'), None, None]
+        box.letters[800] = letter('a@mail.ru', '<a@x>',
+                                  subject='=?raw-unicode-escape?q?=5Cud800?=')
         caplog.set_level(logging.INFO, logger=LOG)
 
         created, _ = returns(service(bot, db, box.port, stalls=False).poll_once)
 
         assert created == 2 and cursor(db) == '803'
+        assert cards(bot) == ['b@mail.ru', 'c@mail.ru']
         assert any('uid 800 failed' in s for s in warnings(caplog))
+
+
+# ---- Telegram does not take the card ----
+
+class Telegram:
+    """Telegram behind the bot's ``send_message``. A message it ``refuses``
+    gets None, which is all the bot's client says when its tries are over."""
+
+    def __init__(self, bot):
+        self.took = []              # what the admins see, in order
+        self.up()
+        bot.send_message.side_effect = self._send
+
+    def up(self):
+        self.refuses = lambda message: False
+
+    def down(self):
+        self.refuses = lambda message: True
+
+    def _send(self, **message):
+        if self.refuses(message):
+            return None
+        self.took.append(message)
+        return {'message_id': 1000 + len(self.took)}
+
+    def cards(self):
+        return addresses(self.took)
+
+
+# The table as it was made from 2026-08-19 on: nothing says whether a request's
+# card went.
+TABLE_BEFORE = """
+    CREATE TABLE email_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT DEFAULT CURRENT_TIMESTAMP,
+        from_addr TEXT NOT NULL,
+        subject TEXT,
+        message_id TEXT,
+        imap_uid INTEGER,
+        known_user TEXT,
+        status TEXT DEFAULT 'pending',
+        decided_by TEXT,
+        decided_at TEXT
+    );
+    INSERT INTO email_requests (from_addr, message_id, status) VALUES
+        ('open@mail.ru', '<1@x>', 'pending'), ('done@mail.ru', '<2@x>', 'approved'),
+        ('no@mail.ru', '<3@x>', 'rejected'), ('sos@mail.ru', '<4@x>', 'sos');
+"""
+
+
+class TestCardNotTaken:
+    """The request is in the table, its card is not in the chat (§92). The
+    place in the mailbox is past the letter, and a later letter from the
+    address falls under the one-open-request rule: before the fix nobody
+    ever saw such a request."""
+
+    def test_it_goes_when_telegram_is_back(self, box, bot, db):
+        telegram = Telegram(bot)
+        svc = service(bot, db, box.port, stalls=False)
+        box.letters = {800: letter('a@mail.ru', '<a@x>')}
+        telegram.down()
+
+        created, _ = returns(svc.poll_once)
+
+        assert created == 1 and cursor(db) == '801'
+        assert telegram.cards() == []
+
+        # The person hears nothing and writes again.
+        box.letters[801] = letter('a@mail.ru', '<a2@x>', subject='Вы получили моё письмо?')
+        telegram.up()
+        returns(svc.poll_once)
+        returns(svc.poll_once)
+
+        assert telegram.cards() == ['a@mail.ru'], 'one request, one card'
+
+    def test_not_the_mailbox_nor_a_restart_holds_it(self, box, bot, db):
+        """The request remembers that it has no card, not the poller; and a
+        mailbox that does not open is no reason to keep a card back."""
+        telegram = Telegram(bot)
+        box.letters = {800: letter('a@mail.ru', '<a@x>')}
+        telegram.down()
+        returns(service(bot, db, box.port, stalls=False).poll_once)
+
+        telegram.up()
+        box.drop_at = 'tls'
+        returns(service(bot, db, box.port).poll_once)
+        returns(service(bot, db, box.port).poll_once)
+
+        assert telegram.cards() == ['a@mail.ru']
+
+    def test_what_the_bots_own_client_says(self, box, bot, db, monkeypatch):
+        """The real client whose way to Telegram is down raises nothing: None
+        is all it says, and all the poller has to go by."""
+        monkeypatch.setattr(TelegramClient, 'RETRY_DELAY_BASE', 0)
+        monkeypatch.setattr(telegram_client, 'TG_API_OUTAGE',
+                            dict(telegram_client.TG_API_OUTAGE))
+        client = TelegramClient('stand')
+        client.session = Mock()
+        client.session.post.side_effect = requests.ConnectionError('no way to Telegram')
+        bot.send_message = client.send_message
+        box.letters = {800: letter('a@mail.ru', '<a@x>')}
+        svc = service(bot, db, box.port, stalls=False)
+
+        created, _ = returns(svc.poll_once)
+
+        assert created == 1 and client.session.post.call_count == client.MAX_RETRIES
+
+        client.session.post.reset_mock(side_effect=True)
+        client.session.post.return_value.json.return_value = {
+            'ok': True, 'result': {'message_id': 1001}}
+        returns(svc.poll_once)
+        returns(svc.poll_once)
+
+        (sent,) = client.session.post.call_args_list
+        assert addresses([sent.kwargs['json']]) == ['a@mail.ru']
+
+    def test_an_outage_costs_a_run_one_card(self, box, bot, db):
+        """A send nobody answers takes up to a minute. The run reads every
+        letter, tries one card and leaves the rest to the next run; the job
+        is not held for a minute a card."""
+        telegram, tries = Telegram(bot), []
+
+        def slow(message):
+            tries.append(message)
+            time.sleep(0.3)
+            return True
+
+        box.letters = three_letters()
+        telegram.refuses = slow
+        svc = service(bot, db, box.port, stalls=False)
+        svc.CARDS_S = 0.2
+
+        created, _ = returns(svc.poll_once)
+
+        assert created == 3 and cursor(db) == '803'
+        assert len(tries) == 1
+
+        telegram.up()
+        svc.CARDS_S = MailIntakeService.CARDS_S
+        returns(svc.poll_once)
+        returns(svc.poll_once)
+        assert sorted(telegram.cards()) == ['a@mail.ru', 'b@mail.ru', 'c@mail.ru']
+
+    def test_open_requests_from_before_get_a_card_once(self, box, bot, db):
+        """The table said of no request whether its card went. An open one
+        gets a card: a second card costs a glance, none costs the person."""
+        with db._connect() as conn:
+            conn.executescript(TABLE_BEFORE)
+        telegram = Telegram(bot)
+
+        for _ in range(3):
+            returns(service(bot, db, box.port, stalls=False).poll_once)
+
+        assert telegram.cards() == ['open@mail.ru']
+
+    def test_a_card_that_cannot_be_recorded_does_not_repeat(self, box, bot, db, caplog):
+        """A database that takes no writes must not fill the chat with one
+        card every three minutes."""
+        telegram = Telegram(bot)
+        box.letters = {800: letter('a@mail.ru', '<a@x>')}
+        svc = service(bot, db, box.port, stalls=False)
+        svc._ensure_table()
+        with db._connect() as conn:
+            conn.execute("CREATE TRIGGER full BEFORE UPDATE ON email_requests "
+                         "BEGIN SELECT RAISE(ABORT, 'the disk is full'); END")
+        caplog.set_level(logging.INFO, logger=LOG)
+
+        returns(svc.poll_once)
+        returns(svc.poll_once)
+
+        assert telegram.cards() == ['a@mail.ru']
+        said = warnings(caplog)
+        assert len(said) == 2 and all('not recorded' in s for s in said), said
+
+        # Once it can be recorded, it is: a restart does not repeat it either.
+        with db._connect() as conn:
+            conn.execute('DROP TRIGGER full')
+        returns(svc.poll_once)
+        returns(service(bot, db, box.port, stalls=False).poll_once)
+        assert telegram.cards() == ['a@mail.ru']
 
 
 # ---- the job on the scheduler ----
@@ -761,6 +947,24 @@ class TestTheJob:
         notifications._mail_intake = service(bot, db, box.port, stalls=False)
         notifications._mail_intake_sync()
         assert cards(bot) == ['a@mail.ru', 'b@mail.ru', 'c@mail.ru']
+
+    def test_a_run_ends_before_the_next_is_due(self, bot, db):
+        """The most a run takes: the mailbox's limit, the cards begun in time,
+        and a last one Telegram does not answer for. Each try of that one
+        waits for the connection and for the answer, with a pause between."""
+        notifications = NotificationService(bot, db, make_config(993))
+        notifications.start_scheduler()
+        try:
+            job = notifications.scheduler.get_job('mail_intake')
+        finally:
+            notifications.scheduler.shutdown(wait=False)
+        tries = TelegramClient.MAX_RETRIES
+        pauses = sum(TelegramClient.RETRY_DELAY_BASE * 2 ** n for n in range(tries - 1))
+        one_card = tries * 2 * TelegramClient.DEFAULT_TIMEOUT + pauses
+
+        assert job.func == notifications._mail_intake_sync
+        assert (MailIntakeService.RUN_DEADLINE_S + MailIntakeService.CARDS_S
+                + one_card) < job.trigger.interval.total_seconds()
 
 
 # ---- the relay ----

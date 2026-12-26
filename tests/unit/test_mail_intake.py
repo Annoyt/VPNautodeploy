@@ -8,8 +8,10 @@ touched, and machinery senders never become requests.
 """
 
 import imaplib
+import re
 import socket
 import sqlite3
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -309,6 +311,205 @@ class TestLostConnection:
         assert made[3] == ('imap.test', 1993, 20, None)
         assert MailIntakeService.OP_TIMEOUT_S < MailIntakeService.RUN_DEADLINE_S < 180, \
             'a run ends before the next is due: start_scheduler runs the job every 3 minutes'
+
+
+class TestCards:
+    """One open request, one card (§92): it is sent until Telegram takes it,
+    and not again after that. The same with a mailbox and the bot's own
+    client: tests/integration/test_mail_intake_stall.py."""
+
+    def _svc(self, tmp_path, *addrs, **cfg_over):
+        """An open request per address, and nothing new in the mailbox."""
+        svc = MailIntakeService(Mock(), _FakeDB(tmp_path), _config(**cfg_over))
+        svc._connect = Mock(side_effect=lambda limit: _imap())
+        svc.db.set_setting('mail_intake_last_uid', '800')
+        svc._ensure_table()
+        with svc.db._connect() as c:
+            c.executemany("INSERT INTO email_requests (from_addr) VALUES (?)",
+                          [(a,) for a in addrs])
+        return svc
+
+    @staticmethod
+    def _telegram(svc, refuses=()):
+        """The admins' chat, as the addresses on its cards. Telegram takes no
+        card of an address in ``refuses``."""
+        sent = []
+
+        def send(**message):
+            addr = re.search('От: <code>(.+?)</code>', message['text']).group(1)
+            if addr in refuses:
+                return None
+            sent.append(addr)
+            return {'message_id': len(sent)}
+
+        svc.bot.send_message.side_effect = send
+        return sent
+
+    @staticmethod
+    def _warnings(caplog):
+        return [r.getMessage() for r in caplog.records if r.levelname == 'WARNING']
+
+    def test_a_refused_card_does_not_hold_the_others(self, tmp_path, caplog):
+        svc = self._svc(tmp_path, 'a@mail.ru', 'b@mail.ru', 'c@mail.ru')
+        refuses = {'b@mail.ru'}
+        sent = self._telegram(svc, refuses)
+
+        svc.poll_once()
+
+        assert sent == ['a@mail.ru', 'c@mail.ru']
+        (said,) = self._warnings(caplog)
+        assert '1 request card(s) did not go (2)' in said
+
+        refuses.clear()
+        svc.poll_once()
+        svc.poll_once()
+        assert sent == ['a@mail.ru', 'c@mail.ru', 'b@mail.ru']
+
+    def test_a_send_that_raises_is_a_card_that_did_not_go(self, tmp_path, caplog):
+        svc = self._svc(tmp_path, 'a@mail.ru', 'b@mail.ru')
+        svc.bot.send_message.side_effect = [RuntimeError('no such thing'), {'message_id': 1}]
+
+        svc.poll_once()
+
+        said = self._warnings(caplog)
+        assert 'card of request 1: RuntimeError: no such thing' in said[0], said
+        assert '1 request card(s) did not go (1)' in said[1], said
+
+        sent = self._telegram(svc)
+        svc.poll_once()
+        assert sent == ['a@mail.ru']
+
+    def test_cards_never_taken_do_not_hold_the_rest(self, tmp_path):
+        """As many of them as a run sends, and older than the one that can
+        go. It gets its turn, after an outage that refused it too."""
+        per_run = MailIntakeService.CARDS_PER_RUN
+        addrs = [f'u{i}@mail.ru' for i in range(per_run + 1)]
+        svc = self._svc(tmp_path, *addrs)
+        refuses = set(addrs)
+        sent = self._telegram(svc, refuses)
+        for _ in range(3):
+            svc.poll_once()
+        assert sent == []
+
+        refuses.discard(addrs[-1])
+        svc.poll_once()
+        svc.poll_once()
+
+        assert sent == [addrs[-1]]
+
+    def test_no_more_than_ten_in_a_run(self, tmp_path):
+        """Telegram lets a bot send 20 messages a minute into one group, and
+        the alerts go there too. The oldest go first."""
+        addrs = [f'u{i:02}@mail.ru' for i in range(12)]
+        svc = self._svc(tmp_path, *addrs)
+        sent = self._telegram(svc)
+
+        svc.poll_once()
+        assert sent == addrs[:10]
+        svc.poll_once()
+        assert sent == addrs
+
+    def test_no_card_is_begun_late(self, tmp_path, monkeypatch):
+        """Telegram takes 8 s a card: the cards at 0, 8 and 16 s go, the one
+        at 24 s is the next run's."""
+        now = [1000.0]
+        monkeypatch.setattr('bot.services.mail_intake.time',
+                            SimpleNamespace(monotonic=lambda: now[0]))
+        addrs = [f'u{i}@mail.ru' for i in range(4)]
+        svc = self._svc(tmp_path, *addrs)
+        sent = self._telegram(svc)
+        send = svc.bot.send_message.side_effect
+
+        def slow(**message):
+            now[0] += 8
+            return send(**message)
+
+        svc.bot.send_message.side_effect = slow
+        svc.poll_once()
+        assert sent == addrs[:3]
+        svc.poll_once()
+        assert sent == addrs
+
+    @pytest.mark.parametrize('status', ['approved', 'rejected'])
+    def test_a_decided_request_gets_no_second_card(self, tmp_path, status):
+        """Telegram took the card and its answer was lost: the next run would
+        send it again, but an admin has pressed a button on it by then."""
+        svc = self._svc(tmp_path, 'a@mail.ru')
+        self._telegram(svc, {'a@mail.ru'})
+        svc.poll_once()
+        with svc.db._connect() as c:
+            c.execute("UPDATE email_requests SET status = ?", (status,))
+        sent = self._telegram(svc)
+
+        svc.poll_once()
+
+        assert sent == []
+
+    def test_a_late_card_says_since_when(self, tmp_path, caplog):
+        caplog.set_level('INFO', logger='bot.services.mail_intake')
+        svc = self._svc(tmp_path, 'late@mail.ru', 'fresh@mail.ru')
+        with svc.db._connect() as c:
+            c.execute("UPDATE email_requests SET ts = '2026-12-03 04:05:06' WHERE id = 1")
+            c.execute("UPDATE email_requests SET ts = datetime('now', '-9 minutes') "
+                      "WHERE id = 2")
+
+        svc.poll_once()
+
+        late, fresh = [c.kwargs['text'] for c in svc.bot.send_message.call_args_list]
+        assert '🕓 Заявка ждёт с 03.12 04:05 UTC.' in late.split('\n')
+        assert 'ждёт' not in fresh
+        said = [r.getMessage() for r in caplog.records]
+        assert said == ['mail_intake: card of request 1 went, waiting since 03.12 04:05 UTC']
+
+    def test_the_card_says_what_the_button_does_now(self, tmp_path):
+        """Not what it did when the letter came: while the card waited, the
+        person got a key in Telegram."""
+        svc = self._svc(tmp_path, 'ivan@mail.ru')
+        refuses = {'ivan@mail.ru'}
+        self._telegram(svc, refuses)
+        svc.poll_once()
+        assert '= демо' in svc.bot.send_message.call_args.kwargs['text']
+
+        with svc.db._connect() as c:
+            c.execute("INSERT INTO users (chat_id, contact_email, status, uuid) "
+                      "VALUES ('55', 'ivan@mail.ru', 'demo', 'u-1')")
+        refuses.clear()
+        svc.poll_once()
+        assert 'перешлёт его ключ заново' in svc.bot.send_message.call_args.kwargs['text']
+
+    def test_without_a_forum_the_same(self, tmp_path):
+        svc = self._svc(tmp_path, 'a@mail.ru', FORUM_ENABLED=False)
+        svc.bot.send_message.side_effect = [None, {'message_id': 1}]
+
+        for _ in range(3):
+            svc.poll_once()
+
+        assert [c.kwargs['chat_id'] for c in svc.bot.send_message.call_args_list] == \
+            ['1652899', '1652899']
+
+    def test_a_run_that_fails_sends_the_waiting_cards(self, tmp_path):
+        svc = self._svc(tmp_path, 'a@mail.ru')
+        sent = self._telegram(svc)
+        svc.db.get_setting = Mock(side_effect=sqlite3.OperationalError('database is locked'))
+
+        with pytest.raises(sqlite3.OperationalError):
+            svc.poll_once()
+
+        assert sent == ['a@mail.ru']
+
+    def test_requests_that_cannot_be_read_wait(self, tmp_path, caplog):
+        svc = self._svc(tmp_path, 'a@mail.ru')
+        sent = self._telegram(svc)
+        connect = svc.db._connect
+        svc.db._connect = Mock(side_effect=sqlite3.OperationalError('database is locked'))
+
+        svc._send_cards()
+
+        (said,) = self._warnings(caplog)
+        assert 'request cards not looked up' in said
+        svc.db._connect = connect
+        svc.poll_once()
+        assert sent == ['a@mail.ru']
 
 
 class TestRunLimit:

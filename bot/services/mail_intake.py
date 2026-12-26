@@ -10,9 +10,11 @@ and typed /addmail by hand. This poller closes the loop:
      the first run records UIDNEXT as a baseline and touches nothing —
      the historical backlog stays untouched and unread.
   3. Each new letter from a plausible human address becomes a row in
-     ``email_requests`` plus a card in the admin forum (requests topic)
-     with «✅ Выдать» / «❌ Отклонить» buttons. Approval provisions a
-     DEMO-tier key (user's decision 2026-08-19) and emails it back via
+     ``email_requests``.
+  4. Each open request gets a card in the admin forum (requests topic)
+     with «✅ Выдать» / «❌ Отклонить» buttons. A card Telegram did not
+     take goes with a later run, until it goes (§92). Approval provisions
+     a DEMO-tier key (user's decision 2026-08-19) and emails it back via
      the existing /addmail machinery.
 
 Nothing is ever issued automatically — the button is the gate, spam
@@ -39,6 +41,7 @@ import re
 import socket
 import threading
 import time
+from collections import Counter
 from typing import NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
@@ -74,6 +77,16 @@ _OWNER_SQL = (
     "uuid, subscription_expiry, previous_state "
     "FROM users WHERE LOWER(TRIM(contact_email)) = ? "
     "ORDER BY has_key DESC, payer DESC LIMIT 1"
+)
+
+
+# The open requests that have no card yet, the oldest first; the last
+# column is since when a request waits, for one that waits long.
+_NO_CARD_SQL = (
+    "SELECT id, from_addr, subject, "
+    "CASE WHEN ts <= datetime('now', ?) THEN strftime('%d.%m %H:%M', ts) END "
+    "FROM email_requests WHERE status = 'pending' AND card_at IS NULL "
+    "ORDER BY id"
 )
 
 
@@ -213,10 +226,19 @@ class MailIntakeService:
     # One connect, TLS handshake, read or write on the mailbox's connection.
     # The relay's SMTP has the same (email_service.SMTP_TIMEOUT_S).
     OP_TIMEOUT_S = 20
-    # A whole run, from its start; the job runs every 180 s. The limit acts
-    # on the mailbox's connection: a name being looked up, or a card or a
-    # reply already on its way, end by their own limits.
+    # The mailbox's part of a run, from its start; the job runs every 180 s.
+    # The limit acts on the mailbox's connection: a name being looked up, or
+    # the reply to an SOS already on its way, end by their own limits.
     RUN_DEADLINE_S = 90
+    # The cards of one run. Telegram takes 20 messages a minute from a bot
+    # into one group, and the alerts go to the same group.
+    CARDS_PER_RUN = 10
+    # No card is begun this long after the run's first. One that Telegram does
+    # not answer for takes a minute (three tries), and a run should end before
+    # the next is due: 90 + 20 + 63 s at the most.
+    CARDS_S = 20
+    # A request older than this gets a card that says since when it waits.
+    LATE_CARD_S = 600
 
     def __init__(self, bot, db, config):
         self.bot = bot
@@ -232,6 +254,11 @@ class MailIntakeService:
         self.password = getattr(config, 'SMTP_PASSWORD', '') or ''
         # Runs in a row that were cut short, for the log.
         self._cut_short = 0
+        # Requests whose card went. The table says so too (card_at); this is
+        # for when the database does not take that.
+        self._carded = set()
+        # How many times Telegram did not take a request's card.
+        self._refused = Counter()
 
     def is_configured(self) -> bool:
         if str(getattr(self.config, 'MAIL_INTAKE_ENABLED', '1')
@@ -254,9 +281,16 @@ class MailIntakeService:
                     known_user TEXT,
                     status TEXT DEFAULT 'pending',
                     decided_by TEXT,
-                    decided_at TEXT
+                    decided_at TEXT,
+                    card_at TEXT
                 )
             ''')
+            # When Telegram took the request's card; NULL while it has none.
+            # A request from before the column has no mark either: whether its
+            # one card went is not known, so an open one gets a card (§92).
+            have = {r[1] for r in conn.execute("PRAGMA table_info(email_requests)")}
+            if 'card_at' not in have:
+                conn.execute("ALTER TABLE email_requests ADD COLUMN card_at TEXT")
             conn.commit()
 
     # ---- imap plumbing (separate for testability) ----
@@ -283,17 +317,26 @@ class MailIntakeService:
     # ---- main entry, called from the scheduler ----
 
     def poll_once(self) -> int:
-        """Process new mail; returns the number of requests created.
+        """Process new mail, then send the cards that have not gone; returns
+        the number of requests created."""
+        if not self.is_configured():
+            return 0
+        self._ensure_table()
+        try:
+            return self._poll_mailbox()
+        finally:
+            # Whatever the mailbox did: a request an earlier run recorded may
+            # still have no card.
+            self._send_cards()
+
+    def _poll_mailbox(self) -> int:
+        """Record the requests among the new letters; returns their number.
 
         Always returns: no step with the mailbox waits longer than
         OP_TIMEOUT_S, and RUN_DEADLINE_S after the run began its connection
         is shut. A run cut short says so in the log; the letters it did not
         get to wait for the next run (§89).
         """
-        if not self.is_configured():
-            return 0
-        self._ensure_table()
-
         began = time.monotonic()
         limit = _RunLimit(self.RUN_DEADLINE_S)
         try:
@@ -422,17 +465,15 @@ class MailIntakeService:
             ).fetchone():
                 return False
             owner = address_owner(self.db, addr)
-            cur = conn.execute(
+            # Its card goes at the end of the run (_send_cards).
+            conn.execute(
                 "INSERT INTO email_requests "
                 "(from_addr, subject, message_id, imap_uid, known_user) "
                 "VALUES (?, ?, ?, ?, ?)",
                 (addr, subject, message_id, uid,
                  owner.chat_id if owner else None),
             )
-            req_id = cur.lastrowid
             conn.commit()
-
-        self._notify_admin(req_id, addr, subject, owner)
         return True
 
     # ---- SOS by mail (IMPROVEMENT_PLAN E24) ----
@@ -523,8 +564,70 @@ class MailIntakeService:
         except Exception:
             return value
 
+    # ---- the request cards ----
+
+    def _send_cards(self) -> None:
+        """Send the card of every open request that has none: the ones this
+        run recorded, and the ones Telegram did not take before (§92).
+
+        ``send_message`` never says that a message was lost: it logs the
+        failure and returns None. So a request has a card once Telegram
+        answered for it (``card_at``), and until then every run sends it
+        again. Never raises.
+        """
+        try:
+            with self.db._connect() as conn:
+                waiting = conn.execute(
+                    _NO_CARD_SQL, (f'-{self.LATE_CARD_S} seconds',)).fetchall()
+        except Exception as e:
+            logger.warning(f"mail_intake: request cards not looked up: {_why(e)}")
+            return
+
+        # The least tried first: a card Telegram never takes must not hold up
+        # the ones behind it.
+        waiting.sort(key=lambda row: self._refused[row[0]])
+        began, failed = time.monotonic(), []
+        for req_id, addr, subject, since in waiting[:self.CARDS_PER_RUN]:
+            if time.monotonic() - began >= self.CARDS_S:
+                break
+            if req_id not in self._carded:
+                try:
+                    went = self._notify_admin(
+                        req_id, addr, subject, address_owner(self.db, addr), since)
+                except Exception as e:
+                    logger.warning(f"mail_intake: card of request {req_id}: {_why(e)}")
+                    went = False
+                if not went:
+                    self._refused[req_id] += 1
+                    failed.append(str(req_id))
+                    continue
+                self._carded.add(req_id)
+                if since:
+                    logger.info(f"mail_intake: card of request {req_id} went, "
+                                f"waiting since {since} UTC")
+            self._record_card(req_id)
+        if failed:
+            logger.warning(f"mail_intake: {len(failed)} request card(s) did not go "
+                           f"({', '.join(failed)}); the next run sends them again")
+
+    def _record_card(self, req_id: int) -> None:
+        """The request has its card. When the database does not take that, the
+        next run records it and does not send the card again."""
+        try:
+            with self.db._connect() as conn:
+                conn.execute(
+                    "UPDATE email_requests SET card_at = CURRENT_TIMESTAMP "
+                    "WHERE id = ?", (req_id,))
+                conn.commit()
+        except Exception as e:
+            logger.warning(f"mail_intake: card of request {req_id} went "
+                           f"but is not recorded: {_why(e)}")
+
     def _notify_admin(self, req_id: int, addr: str, subject: str,
-                      owner: Optional[AddressOwner]) -> None:
+                      owner: Optional[AddressOwner],
+                      since: Optional[str] = None) -> bool:
+        """Send the request's card. True when Telegram took it. ``since``:
+        the time the request has been waiting from, when the card is late."""
         from bot.services.demo_tiers import demo_traffic_gb
         demo_gb = demo_traffic_gb(self.config, in_app=False)
         lines = [
@@ -533,6 +636,8 @@ class MailIntakeService:
         ]
         if subject:
             lines.append(f"Тема: {subject}")
+        if since:
+            lines.append(f"🕓 Заявка ждёт с {since} UTC.")
         # What «Выдать» will do — MailRequestHandler decides the same way.
         if owner is None:
             lines.append(f"«Выдать» = демо {demo_gb} ГБ/мес письмом.")
@@ -565,15 +670,16 @@ class MailIntakeService:
         # Forum topic first, admin PM only as fallback (house rule).
         if getattr(self.config, 'FORUM_ENABLED', False) and \
                 getattr(self.config, 'FORUM_GROUP_ID', None):
-            self.bot.send_message(
+            sent = self.bot.send_message(
                 chat_id=self.config.FORUM_GROUP_ID,
                 text='\n'.join(lines), parse_mode='HTML',
                 reply_markup=keyboard,
                 message_thread_id=getattr(self.config, 'TOPIC_REQUESTS', None),
             )
         else:
-            self.bot.send_message(
+            sent = self.bot.send_message(
                 chat_id=str(self.config.SUPER_ADMIN_ID),
                 text='\n'.join(lines), parse_mode='HTML',
                 reply_markup=keyboard,
             )
+        return sent is not None

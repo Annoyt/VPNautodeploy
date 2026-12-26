@@ -31,11 +31,12 @@ A time limit alone would have made both worse: with it, a stall ends as a failed
   - The TLS handshake has one limit for the whole of it inside Python's `ssl` (the stand: a handshake that arrives a byte at a time ends at the step's limit).
 - **Outside these limits:**
   - the lookup of the mailbox's name, which ends by the resolver's own settings;
-  - a card or a reply that is on its way when the 90 s pass: Telegram's three tries, 10 s each to connect and to read; the relay's 20 s a step. The letter it belongs to is done; the next read fails at once.
+  - an SOS letter's reply that is on its way when the 90 s pass, and its report: the relay's 20 s a step; Telegram's three tries, 10 s each to connect and to read. The letter it belongs to is done; the next read fails at once;
+  - the cards of the key requests: they go after the mailbox is closed, under a limit of their own (§92).
 - **A lost connection is not the letter's fault.** Every read of a letter goes through `MailIntakeService._fetch`. A timeout, a reset, a TLS error or imaplib's `abort` there raises `_MailboxLost`:
   - nothing more is read on that connection, and no LOGOUT is sent to it: it is closed;
   - the place in the mailbox moves past the letters handled, and no further;
-  - the letter being read and the ones after it are read by the next run, once each. A letter's reads all come before its first effect (the row, the reply, the card), so a letter that waits has left nothing behind.
+  - the letter being read and the ones after it are read by the next run, once each. A letter's reads all come before its first effect (the row, the reply), so a letter that waits has left nothing behind.
 - **A letter that fails for another reason is skipped, as before** (`uid N failed`): a letter that cannot be handled would otherwise hold every letter after it.
 - **The log.**
   - `mail_intake: run cut short at uid 801: TimeoutError: The read operation timed out; 2 letter(s) wait for the next run; 21 s, run 3 in a row`. The place is `opening the mailbox`, `looking for new letters` or `at uid N`; the reason is the error, or `out of time (90 s)`.
@@ -47,7 +48,7 @@ A time limit alone would have made both worse: with it, a stall ends as a failed
 
 - **No other network call in `bot/` was found without a limit.** A pass over the syntax tree for `requests`, `urlopen`, `socket.create_connection`, `smtplib` and `subprocess`, and a read of the session calls: the `requests` sessions pass `timeout`, the aiohttp ones set `ClientTimeout`, the raw sockets and `http.client` take one. `imaplib` was the one without. Two local `openssl` runs in `bot/services/hop_tls.py` have none. `scripts/` was not looked at.
 - **No alert.** A mail job that reads nothing is seen only in the log. An alert for it is the owner's call.
-- **A card Telegram did not take is not sent again.** `TelegramClient.send_message` logs the failure and returns None, `_notify_admin` does not look, and the request stays `pending` with no card; later letters from that address then fall under the one-open-request rule. Not changed here.
+- **A card Telegram did not take was not sent again.** Mended the same day: §92.
 - `IMAP_HOST` and the new `IMAP_PORT` are read from the config object only: `bot/config/settings.py` and the compose file do not carry them, so prod runs on the defaults (imap.gmail.com, 993).
 
 ## Tests
@@ -57,7 +58,7 @@ A time limit alone would have made both worse: with it, a stall ends as a failed
 - silence at each step: the run returns, says so once, closes its connection, and the next run reads the rest, each letter once;
 - a first run whose STATUS is never answered sets no place;
 - an SOS letter whose text is never answered stays an SOS for the next run;
-- a greeting, a letter and a handshake that arrive a byte at a time; a card that takes longer than the run's limit;
+- a greeting, a letter and a handshake that arrive a byte at a time;
 - a connection closed or reset between two letters;
 - the count of runs in a row and the line when the mailbox answers again;
 - the job runs again after a run the mailbox said nothing to;
