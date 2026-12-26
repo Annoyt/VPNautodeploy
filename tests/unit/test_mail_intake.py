@@ -7,12 +7,14 @@ is issued without the click, the pre-launch mailbox backlog is never
 touched, and machinery senders never become requests.
 """
 
+import imaplib
+import socket
 import sqlite3
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
 
-from bot.services.mail_intake import MailIntakeService
+from bot.services.mail_intake import MailIntakeService, _RunLimit
 
 
 def _config(**over):
@@ -174,6 +176,184 @@ class TestMailIntake:
 
         assert svc.poll_once() == 1
         assert svc.bot.send_message.call_args.kwargs['chat_id'] == '1652899'
+
+
+class TestLostConnection:
+    """A read that fails because the connection is gone is not the letter's
+    fault (§89): the letter waits for the next run. The same rules against a
+    real connection: tests/integration/test_mail_intake_stall.py."""
+
+    LETTERS = {800: _raw('a@mail.ru', msg_id='<a@x>'),
+               801: _raw('b@mail.ru', msg_id='<b@x>'),
+               802: _raw('c@mail.ru', msg_id='<c@x>')}
+
+    def _svc(self, tmp_path, failing_at, error):
+        """The mailbox answers until the headers of ``failing_at`` are asked
+        for; from then on every read raises ``error``."""
+        imap = _imap(messages=self.LETTERS)
+        answer = imap.uid.side_effect
+        gone = []
+
+        def uid(cmd, *args):
+            if cmd == 'FETCH' and (gone or int(args[0]) == failing_at):
+                gone.append(int(args[0]))
+                raise error
+            return answer(cmd, *args)
+
+        imap.uid.side_effect = uid
+        svc = MailIntakeService(Mock(), _FakeDB(tmp_path), _config())
+        svc._connect = Mock(return_value=imap)
+        svc.db.set_setting('mail_intake_last_uid', '800')
+        return svc, imap, gone
+
+    @pytest.mark.parametrize('error', [
+        TimeoutError('The read operation timed out'),
+        ConnectionResetError(104, 'Connection reset by peer'),
+        imaplib.IMAP4.abort('socket error: EOF'),
+    ], ids=['timeout', 'reset', 'abort'])
+    def test_the_letter_and_the_ones_after_it_wait(self, tmp_path, error, caplog):
+        svc, imap, gone = self._svc(tmp_path, 801, error)
+        caplog.set_level('INFO', logger='bot.services.mail_intake')
+
+        assert svc.poll_once() == 1
+
+        assert svc.db.get_setting('mail_intake_last_uid') == '801'
+        assert gone == [801], 'nothing more is read on that connection'
+        imap.logout.assert_not_called()
+        imap.shutdown.assert_called_once()
+        said = [r.getMessage() for r in caplog.records if r.levelname == 'WARNING']
+        assert len(said) == 1, said
+        assert 'run cut short at uid 801' in said[0], said
+        assert '2 letter(s) wait for the next run' in said[0], said
+
+    def test_a_command_the_server_refuses_is_the_letters_own_fault(self, tmp_path, caplog):
+        """imaplib's plain error is the server saying no to one command: the
+        connection still answers, the letter is skipped as before."""
+        imap = _imap(messages=self.LETTERS)
+        answer = imap.uid.side_effect
+
+        def uid(cmd, *args):
+            if cmd == 'FETCH' and int(args[0]) == 801:
+                raise imaplib.IMAP4.error('FETCH command error: BAD')
+            return answer(cmd, *args)
+
+        imap.uid.side_effect = uid
+        svc = MailIntakeService(Mock(), _FakeDB(tmp_path), _config())
+        svc._connect = Mock(return_value=imap)
+        svc.db.set_setting('mail_intake_last_uid', '800')
+        caplog.set_level('INFO', logger='bot.services.mail_intake')
+
+        assert svc.poll_once() == 2
+
+        assert svc.db.get_setting('mail_intake_last_uid') == '803'
+        imap.logout.assert_called_once()
+        said = [r.getMessage() for r in caplog.records if r.levelname == 'WARNING']
+        assert len(said) == 1 and 'uid 801 failed' in said[0], said
+
+    def test_a_search_that_fails_moves_nothing(self, tmp_path, caplog):
+        imap = _imap(messages=self.LETTERS)
+        imap.uid.side_effect = TimeoutError('The read operation timed out')
+        svc = MailIntakeService(Mock(), _FakeDB(tmp_path), _config())
+        svc._connect = Mock(return_value=imap)
+        svc.db.set_setting('mail_intake_last_uid', '800')
+        caplog.set_level('INFO', logger='bot.services.mail_intake')
+
+        assert svc.poll_once() == 0
+
+        assert svc.db.get_setting('mail_intake_last_uid') == '800'
+        imap.logout.assert_not_called()
+        said = [r.getMessage() for r in caplog.records if r.levelname == 'WARNING']
+        assert len(said) == 1 and 'looking for new letters' in said[0], said
+
+    def test_a_mailbox_that_does_not_open(self, tmp_path, caplog):
+        """Whatever the reason, the wrong password too: the run says so and
+        the next one tries again."""
+        svc = MailIntakeService(Mock(), _FakeDB(tmp_path), _config())
+        svc._connect = Mock(side_effect=imaplib.IMAP4.error(
+            b'[AUTHENTICATIONFAILED] Invalid credentials (Failure)'))
+        svc.db.set_setting('mail_intake_last_uid', '800')
+        caplog.set_level('INFO', logger='bot.services.mail_intake')
+
+        assert svc.poll_once() == 0
+        assert svc.poll_once() == 0
+
+        said = [r.getMessage() for r in caplog.records if r.levelname == 'WARNING']
+        assert len(said) == 2, said
+        assert 'run cut short opening the mailbox' in said[0], said
+        assert 'run 2 in a row' in said[1], said
+        assert 'app-pw' not in ''.join(said)
+
+    def test_the_port_and_the_limits_reach_the_connection(self, monkeypatch):
+        """What prod dials: the mailbox's host, 993 unless the config says
+        otherwise, 20 s a step; and the run's limit sees the connection."""
+        import bot.services.mail_intake as mail_intake
+        made = []
+
+        class Fake:
+            def __init__(self, host, port, *, timeout, limit=None):
+                made.append((host, port, timeout, limit))
+
+            def login(self, user, password):
+                made.append(('login', user))
+
+            def select(self, box, readonly=False):
+                made.append(('select', box, readonly))
+
+        monkeypatch.setattr(mail_intake, '_Mailbox', Fake)
+        limit = object()
+        MailIntakeService(Mock(), Mock(), _config())._connect(limit)
+        MailIntakeService(Mock(), Mock(), _config(IMAP_PORT='1993'))._connect()
+
+        assert made[0] == ('imap.test', 993, 20, limit)
+        assert made[1:3] == [('login', 'svc@gmail.com'), ('select', 'INBOX', True)]
+        assert made[3] == ('imap.test', 1993, 20, None)
+        assert MailIntakeService.OP_TIMEOUT_S < MailIntakeService.RUN_DEADLINE_S < 180, \
+            'a run ends before the next is due: start_scheduler runs the job every 3 minutes'
+
+
+class TestRunLimit:
+    """The limit on a whole run shuts the mailbox's connection: the far side
+    of a socket pair reads the end of the stream."""
+
+    @pytest.fixture
+    def pair(self):
+        near, far = socket.socketpair()
+        far.settimeout(10)
+        yield near, far
+        near.close()
+        far.close()
+
+    def test_the_connection_is_shut_when_the_time_passes(self, pair):
+        near, far = pair
+        limit = _RunLimit(0.05)
+        limit.watch(near)
+
+        assert far.recv(1) == b''
+        assert limit.passed
+
+    def test_a_connection_opened_after_it_is_shut_at_once(self, pair):
+        """A connect and a handshake are not under the limit: they have the
+        step's own. What they open late is not read from."""
+        near, far = pair
+        limit = _RunLimit(0.05)
+        limit._timer.join(10)
+        assert limit.passed
+
+        limit.watch(near)
+
+        assert far.recv(1) == b''
+
+    def test_a_run_that_ended_in_time_shuts_nothing(self, pair):
+        near, far = pair
+        limit = _RunLimit(3)
+        limit.watch(near)
+        limit.cancel()
+        limit._timer.join(10)
+
+        assert not limit.passed
+        far.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            far.recv(1)
 
 
 class TestMailRequestCallback:

@@ -10,7 +10,9 @@ box, deliverability is the relay's problem.
 
 Config lives in .env: SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASSWORD/
 SMTP_FROM. With SMTP_HOST empty the feature is dormant and callers
-should degrade gracefully (is_configured() → False).
+should degrade gracefully (is_configured() → False). SMTP_HOST is the name
+on the relay's certificate: a relay that does not prove it gets neither
+the password nor the letter (§91).
 
 Callers run send_key() on a worker thread — an SMTP handshake takes
 seconds and the polling loop must never wait on it (same lesson as the
@@ -21,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import smtplib
+import ssl
 from email.mime.text import MIMEText
 from email.utils import formataddr
 
@@ -255,13 +258,16 @@ class EmailService:
         try:
             # Port 465 is implicit TLS; everything else is submission
             # with STARTTLS (mandatory — creds never travel plaintext).
+            # smtplib left to itself takes any certificate (§91).
+            tls = ssl.create_default_context()
             if self.port == 465:
-                server = smtplib.SMTP_SSL(self.host, self.port, timeout=SMTP_TIMEOUT_S)
+                server = smtplib.SMTP_SSL(self.host, self.port, timeout=SMTP_TIMEOUT_S,
+                                          context=tls)
             else:
                 server = smtplib.SMTP(self.host, self.port, timeout=SMTP_TIMEOUT_S)
             with server:
                 if self.port != 465:
-                    server.starttls()
+                    server.starttls(context=tls)
                 if self.user:
                     server.login(self.user, self.password)
                 server.sendmail(self.from_addr, [to_addr], msg.as_string())

@@ -24,6 +24,11 @@ SOS by mail (IMPROVEMENT_PLAN E24): a letter from a key holder's
 key holders) is answered with the emergency subscription instead of
 becoming a card; see ``bot/services/sos.py``. Unknown senders and letters
 without a trigger word take the request path above, unchanged.
+
+A run always returns (§89). The mailbox is opened with a time limit on
+every step and one on the whole run; a run the mailbox stops answering
+says so in the log, moves its place in the mailbox past the letters it
+handled and no further, and leaves the rest to the next run.
 """
 
 import email
@@ -31,6 +36,10 @@ import email.utils
 import imaplib
 import logging
 import re
+import socket
+import ssl
+import threading
+import time
 from typing import NamedTuple, Optional
 
 logger = logging.getLogger(__name__)
@@ -97,9 +106,122 @@ def address_owner(db, addr: str) -> Optional[AddressOwner]:
     return AddressOwner(str(row[0]), row[1] or '', has_key, payer, lapsed)
 
 
+# What a connection that is gone raises: a timeout, a reset or a TLS error
+# (all OSError), or imaplib's own word for a connection it can no longer use.
+# imaplib.IMAP4.error alone is the server refusing one command.
+_GONE = (OSError, imaplib.IMAP4.abort)
+
+
+def _why(error: BaseException) -> str:
+    return f"{type(error).__qualname__}: {error}"
+
+
+class _MailboxLost(Exception):
+    """A read on the mailbox's connection failed with one of _GONE: nothing
+    more is read on it, and the letter being read was not handled."""
+
+
+class _Stopped(NamedTuple):
+    """Where a run was cut short, on what, and how many letters it left.
+    The error as text: the exception itself would keep the connection's
+    frames alive."""
+    where: str
+    why: str
+    waiting: int = 0
+
+
+class _RunLimit:
+    """Ends a run that takes too long: shuts the mailbox's connection
+    ``seconds`` after the run began.
+
+    The time limit on the socket bounds one read, and a far side that sends
+    a byte at a time passes it for ever. Once the connection is shut, the
+    read the run is waiting in fails, and so does every read after it.
+    """
+
+    def __init__(self, seconds: float):
+        self.seconds = seconds
+        self.passed = False
+        self._sock = None
+        self._lock = threading.Lock()
+        self._timer = threading.Timer(seconds, self._end)
+        self._timer.name = 'mail-intake-run-limit'
+        self._timer.daemon = True
+        self._timer.start()
+
+    def watch(self, sock) -> None:
+        """The connection to shut. One opened after the time has passed is
+        shut at once."""
+        with self._lock:
+            self._sock = sock
+            late = self.passed
+        if late:
+            self._shut(sock)
+
+    def cancel(self) -> None:
+        self._timer.cancel()
+
+    def _end(self) -> None:
+        with self._lock:
+            self.passed = True
+            sock = self._sock
+        if sock is not None:
+            self._shut(sock)
+
+    @staticmethod
+    def _shut(sock) -> None:
+        try:
+            # The TCP shutdown alone. SSLSocket.shutdown() also drops the
+            # TLS state, from under the thread that is reading through it.
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+class _Mailbox(imaplib.IMAP4_SSL):
+    """The mailbox's connection. The run's limit gets it as soon as it is
+    open: the greeting and the login are read under the limit too.
+
+    The server proves its name before the login: imaplib left to itself takes
+    any certificate, and the password goes to whoever answered (§91)."""
+
+    def __init__(self, host, port, *, timeout, limit=None):
+        self._limit = limit
+        super().__init__(host, port, ssl_context=ssl.create_default_context(),
+                         timeout=timeout)
+
+    def open(self, host='', port=imaplib.IMAP4_SSL_PORT, timeout=None):
+        super().open(host, port, timeout)
+        if self._limit is not None:
+            self._limit.watch(self.sock)
+
+
+def _close(m, say_goodbye: bool) -> None:
+    """LOGOUT on a connection that answers. One that is gone is only closed:
+    a LOGOUT there would hold the run for one more time limit."""
+    if say_goodbye:
+        try:
+            m.logout()
+            return
+        except Exception:
+            pass
+    try:
+        m.shutdown()
+    except Exception:
+        pass
+
+
 class MailIntakeService:
     """IMAP poller that turns inbound letters into admin-approvable
     key requests."""
+
+    # One connect, TLS handshake, read or write on the mailbox's connection.
+    # The relay's SMTP has the same (email_service.SMTP_TIMEOUT_S).
+    OP_TIMEOUT_S = 20
+    # A whole run, from its start; the job runs every 180 s. The limit acts
+    # on the mailbox's connection: a name being looked up, or a card or a
+    # reply already on its way, end by their own limits.
+    RUN_DEADLINE_S = 90
 
     def __init__(self, bot, db, config):
         self.bot = bot
@@ -107,8 +229,14 @@ class MailIntakeService:
         self.config = config
         self.imap_host = (getattr(config, 'IMAP_HOST', '') or
                           'imap.gmail.com').strip()
+        try:
+            self.imap_port = int(getattr(config, 'IMAP_PORT', 993) or 993)
+        except (TypeError, ValueError):
+            self.imap_port = 993
         self.user = (getattr(config, 'SMTP_USER', '') or '').strip()
         self.password = getattr(config, 'SMTP_PASSWORD', '') or ''
+        # Runs in a row that were cut short, for the log.
+        self._cut_short = 0
 
     def is_configured(self) -> bool:
         if str(getattr(self.config, 'MAIL_INTAKE_ENABLED', '1')
@@ -138,10 +266,15 @@ class MailIntakeService:
 
     # ---- imap plumbing (separate for testability) ----
 
-    def _connect(self):
-        m = imaplib.IMAP4_SSL(self.imap_host, 993)
-        m.login(self.user, self.password)
-        m.select('INBOX', readonly=True)
+    def _connect(self, limit: Optional[_RunLimit] = None):
+        m = _Mailbox(self.imap_host, self.imap_port,
+                     timeout=self.OP_TIMEOUT_S, limit=limit)
+        try:
+            m.login(self.user, self.password)
+            m.select('INBOX', readonly=True)
+        except BaseException:
+            _close(m, say_goodbye=False)
+            raise
         return m
 
     @staticmethod
@@ -155,18 +288,49 @@ class MailIntakeService:
     # ---- main entry, called from the scheduler ----
 
     def poll_once(self) -> int:
-        """Process new mail; returns the number of requests created."""
+        """Process new mail; returns the number of requests created.
+
+        Always returns: no step with the mailbox waits longer than
+        OP_TIMEOUT_S, and RUN_DEADLINE_S after the run began its connection
+        is shut. A run cut short says so in the log; the letters it did not
+        get to wait for the next run (§89).
+        """
         if not self.is_configured():
             return 0
         self._ensure_table()
 
+        began = time.monotonic()
+        limit = _RunLimit(self.RUN_DEADLINE_S)
         try:
-            m = self._connect()
-        except Exception as e:
-            logger.warning(f"mail_intake: IMAP connect failed: {e}")
-            return 0
+            created, stopped = self._read_mailbox(limit)
+        finally:
+            limit.cancel()
 
-        created = 0
+        if stopped:
+            self._cut_short += 1
+            why = (f"out of time ({limit.seconds:g} s)" if limit.passed
+                   else stopped.why)
+            waiting = (f"; {stopped.waiting} letter(s) wait for the next run"
+                       if stopped.waiting else "")
+            logger.warning(
+                f"mail_intake: run cut short {stopped.where}: {why}{waiting}; "
+                f"{time.monotonic() - began:.0f} s, run {self._cut_short} in a row")
+        elif self._cut_short:
+            logger.info(f"mail_intake: the mailbox answers again after "
+                        f"{self._cut_short} run(s) cut short")
+            self._cut_short = 0
+        if created:
+            logger.info(f"mail_intake: created {created} key request(s)")
+        return created
+
+    def _read_mailbox(self, limit: _RunLimit):
+        """(requests created, what cut the run short or None)."""
+        try:
+            m = self._connect(limit)
+        except Exception as e:
+            return 0, _Stopped('opening the mailbox', _why(e))
+
+        created, answers = 0, True
         try:
             last_raw = self.db.get_setting(_LAST_UID_KEY)
             if not last_raw:
@@ -176,41 +340,52 @@ class MailIntakeService:
                 if nxt:
                     self.db.set_setting(_LAST_UID_KEY, str(nxt))
                     logger.info(f"mail_intake: baseline UID set to {nxt}")
-                return 0
+                return 0, None
 
             last = int(last_raw)
             typ, data = m.uid('SEARCH', None, f'UID {last}:*')
             if typ != 'OK':
-                return 0
-            uids = [int(u) for u in (data[0].split() if data and data[0]
-                                     else []) if int(u) >= last]
-            if not uids:
-                return 0
+                return 0, None
+            uids = sorted(int(u) for u in (data[0].split() if data and data[0]
+                                           else []) if int(u) >= last)
 
-            for uid in sorted(uids):
+            for n, uid in enumerate(uids):
                 try:
                     if self._process_message(m, uid):
                         created += 1
+                except _MailboxLost as e:
+                    # Not this letter's fault: it and the ones after it are
+                    # read by the next run. Nothing more is asked of a
+                    # connection that is gone.
+                    answers = False
+                    self.db.set_setting(_LAST_UID_KEY, str(uid))
+                    return created, _Stopped(f'at uid {uid}', str(e),
+                                             len(uids) - n)
                 except Exception as e:
                     logger.warning(f"mail_intake: uid {uid} failed: {e}")
-            self.db.set_setting(_LAST_UID_KEY, str(max(uids) + 1))
+            if uids:
+                self.db.set_setting(_LAST_UID_KEY, str(uids[-1] + 1))
+            return created, None
+        except _GONE as e:
+            answers = False
+            return created, _Stopped('looking for new letters', _why(e))
         finally:
-            try:
-                m.logout()
-            except Exception:
-                pass
-
-        if created:
-            logger.info(f"mail_intake: created {created} key request(s)")
-        return created
+            _close(m, say_goodbye=answers)
 
     # ---- per-message ----
 
+    @staticmethod
+    def _fetch(m, uid: int, what: str):
+        """One read of a letter. A connection that is gone is not the
+        letter's fault: _MailboxLost, and the letter waits."""
+        try:
+            return m.uid('FETCH', str(uid), what)
+        except _GONE as e:
+            raise _MailboxLost(_why(e)) from e
+
     def _process_message(self, m, uid: int) -> bool:
-        typ, data = m.uid(
-            'FETCH', str(uid),
-            '(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID)])',
-        )
+        typ, data = self._fetch(
+            m, uid, '(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID)])')
         if typ != 'OK' or not data or data[0] is None:
             return False
         raw = data[0][1] if isinstance(data[0], tuple) else data[0]
@@ -292,12 +467,15 @@ class MailIntakeService:
         """The user's own words (quotes stripped) from the first 64 KB."""
         from bot.services.sos import MAIL_BODY_FETCH_BYTES, letter_text
         try:
-            typ, data = m.uid('FETCH', str(uid),
-                              f'(BODY.PEEK[]<0.{MAIL_BODY_FETCH_BYTES}>)')
+            typ, data = self._fetch(
+                m, uid, f'(BODY.PEEK[]<0.{MAIL_BODY_FETCH_BYTES}>)')
             if typ != 'OK' or not data or data[0] is None:
                 return ''
             raw = data[0][1] if isinstance(data[0], tuple) else data[0]
             return letter_text(raw if isinstance(raw, bytes) else b'')
+        except _MailboxLost:
+            # An empty text would make an SOS a key request (§89).
+            raise
         except Exception as e:
             logger.warning(f"mail_intake: uid {uid} body fetch failed: {e}")
             return ''
