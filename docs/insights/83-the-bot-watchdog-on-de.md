@@ -7,7 +7,12 @@ The probes, the alert tick and the healthcheck all run on entry and speak throug
 
 Plan G8 gives the job to a watchdog on Telegram Serverless. On 2026-12-23 the owner had no access to that platform: Telegram opens it per bot on request, and BotFather's waitlist has no dates. The watchdog does not need it. This section is the watchdog on our own server.
 
-**State on 2026-12-24.** Both halves are in the repo. The watchdog's: the script, its unit and timer, the installer, the forward in DE's tunnel unit, the runbook. The bot's: the dashboard block «Сторож бота», the route the watchdog asks, the `/health` field. Nothing is installed on any server and the bot is not deployed with it.
+**State on 2026-12-24, 23:23 UTC.** Both halves are in the repo and on the servers. The watchdog's: the script, its unit and timer, the installer, the forward in DE's tunnel unit, the runbook. The bot's: the dashboard block «Сторож бота», the route the watchdog asks, the `/health` field.
+- 13:16 UTC: the bot deployed with its half.
+- 13:49 UTC: entry's sshd got the two lines for `nekovpn-de`.
+- 23:17 UTC: DE's tunnel reinstalled from the repo with the forward, then the watchdog. Its timer runs since 23:18; every minute both paths answer.
+- **Left to the owner:** the watchdog bot in @BotFather, then its token, the topic and the key's fingerprint in the dashboard. Until then the watchdog counts and says nothing.
+- **Not seen on prod yet:** a message from the watchdog and the token's way to DE (both wait for that step), and an outage: none was provoked.
 
 ## Where it runs and what it asks
 
@@ -88,7 +93,7 @@ The owner's word of 2026-12-24: the second bot's token goes in through chat or t
 - The key and root's manual settings reach it as credentials (`LoadCredential`, systemd 247+); the installer refuses an older systemd.
 - Its state is `StateDirectory=nekovpn-bot-watchdog`, 0700.
 - `nekovpn-bot-watchdog check | fingerprint | say-test | clear-manual` runs the same copy by hand. It refuses `run`: a run by hand would write the state as root under the unit's user.
-- **Never started under a real systemd yet.** `systemd-analyze verify` (systemd 255, the dev machine) takes both unit files, and `systemd-analyze security --offline` rates the service 3.0, «OK». DE has systemd 252; the first real start is the install.
+- **Its first start under a real systemd was the install.** Before it, `systemd-analyze verify` (systemd 255, the dev machine) took both unit files, and `systemd-analyze security --offline` rates the service 3.0, «OK». On DE (systemd 252) the unit was started once by hand before its timer: `Result=success` within a second, the state directory made for the dynamic user (0700), `state.json` in it (0600), both credentials handed over. The runbook keeps that start as a step.
 - **Root's manual file is emptied, never removed** (`clear-manual`): the unit is handed it as a credential and is not expected to start without it. The installer puts a missing one back.
 
 ## What it does not see
@@ -102,6 +107,9 @@ The owner's word of 2026-12-24: the second bot's token goes in through chat or t
 - A watcher must not stand where the thing it watches stands, nor speak through it.
 - Two paths that share nothing but the target turn «it does not answer» into a diagnosis.
 - An `ExitOnForwardFailure` tunnel carries everything or nothing: check a new forward's port before the unit changes.
+- A restart of the tunnel trades a session that holds for a new login. Log in once more beside it first, with only the new forward: on 2026-12-24 that second session showed the sshd lines, the pin and the login itself before the running tunnel was touched.
+- A `-L` that entry does not allow never shows at login. ssh opens its local port either way, and the refusal comes with the first connection through it: «соединение оборвано».
+- The backup of a unit is everything the unit reads. The hand-made unit looked entry's host key up by address; the installer keeps it under the alias `entry-node`. Put back alone, the old unit ends in `Host key verification failed`. The runbook's roll back restores the unit, `/etc/nekovpn-revssh` and the helper together.
 
 **Tests:**
 - `tests/unit/test_bot_watchdog.py`: the verdict, the streak, whole runs with a clock the test moves (one message per verdict, a reboot, an untaken message, DE's own network loss), the settings from the bot, the token out of every log line, real sockets on loopback (the pin by the hop's name, another certificate, proxy variables ignored), and the script as the unit runs it.
@@ -114,4 +122,4 @@ The owner's word of 2026-12-24: the second bot's token goes in through chat or t
 - `TestWatchdogSettings` in `tests/e2e`: Chromium seals the token, the bot opens it, the watchdog's question fetches it and the page says so; the main bot's token and a missing fingerprint never leave the page.
 - Mutants on throwaway copies. 51 of the script: 49 killed at once, the other two after a test was added for each (an error status with a «healthy» body; a state file of another version). 44 of the bot's half (the service, its routes, the Telegram age): 42 killed at once; one needed a test (a 200 from Telegram's side without `ok: true`), and one was no mutant as written and was killed once it noted the caller before the key check.
 
-**Install:** `docs/runbooks/bot_watchdog.md`, each step on the owner's word.
+**Install:** `docs/runbooks/bot_watchdog.md`, each step on the owner's word. Done on 2026-12-24 (the state above); what the install showed is in the runbook: the whole set to keep before the tunnel's unit is replaced, the second session, the unit's first start by hand. Its blocks for DE ran as written on a stand with a real sshd; nothing in the repo runs that stand.

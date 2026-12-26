@@ -1,6 +1,6 @@
 """Secrets the bot keeps next to its database (2026-11-11).
 
-Two files in ``<dirname(DB_PATH)>/secrets/``; on entry that is the
+Three files in ``<dirname(DB_PATH)>/secrets/``; on entry that is the
 ``vpn-bot-data`` volume, ``/var/lib/vpn-bot/secrets``. The directory is
 0700 and the files 0600, owned by the bot's user. Root on the host can
 read them, as it can read .env, and the volume backups carry them: they
@@ -23,6 +23,10 @@ are as secret as .env. Never print them (hermes/AGENTS.md, the skills).
     after that has the newer word: .env wins, and the bot moves this file
     aside at startup.
 
+``openweather.json`` holds the OpenWeather key for the site on entry
+    (Settings → «Погода для сайта», bot/services/site_weather.py). Without
+    it the site has the weather it finds itself.
+
 Stdlib only: ``Settings`` reads this while ``bot.config`` is still being
 imported.
 """
@@ -41,11 +45,15 @@ SECRETS_DIRNAME = 'secrets'
 SUB_SECRET_FILE = 'sub_token_secret.json'
 BOT_TOKEN_FILE = 'bot_token.json'
 SUPERSEDED_PREFIX = 'bot_token.superseded-'
+OPENWEATHER_FILE = 'openweather.json'
 
 # <bot id>:<secret>. BotFather issues 8-10 digits and 35 characters; both
 # sides are a little wider, so a longer id or secret later still passes.
 TOKEN_RE = re.compile(r'^([0-9]{5,15}):[A-Za-z0-9_-]{30,64}$')
 _SHA256_HEX_RE = re.compile(r'^[0-9a-f]{64}$')
+# OpenWeather issues 32 hex digits. A little wider, as above; no colon, so
+# a bot token is never taken for one.
+OPENWEATHER_KEY_RE = re.compile(r'[A-Za-z0-9_-]{16,64}')
 
 
 class SecretFileError(Exception):
@@ -159,6 +167,43 @@ def retire_bot_token_record(data_dir: str) -> Optional[str]:
         return None
     _fsync_dir(secrets_dir(data_dir))
     return os.path.basename(dest)
+
+
+# ---------- the site's OpenWeather key ----------
+
+def read_openweather_record(data_dir: str) -> Optional[dict]:
+    """``openweather.json`` if it holds a key, else None.
+
+    A broken file is logged and treated as absent: the dashboard then asks
+    for the key again, and the site does without it.
+    """
+    try:
+        rec = _read_json(_path(data_dir, OPENWEATHER_FILE))
+    except SecretFileError as e:
+        logger.error(f"OpenWeather key: {e}")
+        return None
+    if rec is None:
+        return None
+    key = rec.get('key')
+    if not isinstance(key, str) or not OPENWEATHER_KEY_RE.fullmatch(key):
+        logger.error("OpenWeather key: openweather.json holds no key")
+        return None
+    return rec
+
+
+def write_openweather_record(data_dir: str, record: dict) -> str:
+    return write_secret(data_dir, OPENWEATHER_FILE, record)
+
+
+def remove_openweather_record(data_dir: str) -> bool:
+    """Delete ``openweather.json``; whether there was one. Nothing is kept
+    aside: OpenWeather's site shows the key to its owner at any time."""
+    try:
+        os.unlink(_path(data_dir, OPENWEATHER_FILE))
+    except FileNotFoundError:
+        return False
+    _fsync_dir(secrets_dir(data_dir))
+    return True
 
 
 # ---------- the key of the subscription tokens ----------
