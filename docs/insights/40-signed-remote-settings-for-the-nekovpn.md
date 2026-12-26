@@ -14,7 +14,7 @@
     - The app asks each one in order for `/neko/settings`. SOS reports go to them in order too (§41).
     - Network diagnostics (§67) use only the first one, and only through the VPN: the `ours` probe and the upload.
     - Since v3 (2026-12-01) the list is exit's domain `autonekovpn.duckdns.org:9443`, then the users' address on entry `radar.nekoweather.xyz:8443` (§60), then the CF mirror `sub.nekoweather.xyz:2096`.
-    - **Keep exit's domain first.** The Clash profile sends entry's address DIRECT (`GEOIP,RU,DIRECT`; current geodata puts 157.22.231.40 in RU). Diagnostics sent there would see a working channel with the tunnel down, and entry's nginx would log the phone's own address. Through exit, entry's address is closed anyway (§62).
+    - **Keep exit's domain first.** The Clash profile sends entry's address DIRECT, and since 2026-12-25 the mirror too when no server answers (§85). Diagnostics sent there would see a working channel with the tunnel down, and entry's nginx would log the phone's own address. Through exit, entry's address is closed anyway (§62). For the same reason exit's domain stays out of `SUB_PUBLIC_URL` and `SUB_MIRROR_URLS`, and the first is never left empty on prod (it then falls back to `WEBAPP_URL`, exit's domain): the profile opens the hosts named there past a dead tunnel.
     - `test_the_users_address_is_named_but_not_first` checks the order.
   - `min_version`: `x.y.z-neko.n` or null; below it the app asks the user to update.
   - `message`: `{id, ru, en?, url?}` or null; shown once per `id`, so give every new message a new id.

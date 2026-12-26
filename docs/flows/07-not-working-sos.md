@@ -178,7 +178,7 @@ flowchart TD
 | A20 | Файл не принят: «⚠️ Не получилось отправить комплект…», лимит снимается, можно повторить. | `bot/services/sos.py` · `kit_error_text`; `bot/services/sos.py` · `SosService.send_kit` |
 | A21 | `sos:share` под ответом или /share; ключ не нужен. | `bot/handlers/callbacks/sos.py` · `SosCallbackHandler.handle`; `bot/handlers/commands.py` · `CommandHandler.handle_share` |
 | A22 | «📶 Раздать VPN соседям»: во FlClash «Разрешить LAN», порт 7890, IP устройства, прокси на втором устройстве. NekoVPN: на компьютере то же в расширенном режиме с портом 17890 (§84), на телефоне — «Шлюз для соседа». | `bot/services/sos.py` · `SosService.send_share`; `bot/services/sos.py` · `share_text` |
-| B1 | POST /api/neko/sos/<token> с замерами приложения (JSON до 16 КБ). | `bot/core/web_server.py` · `WebAppServer.handle_neko_sos` |
+| B1 | POST /api/neko/sos/<token> с замерами приложения (JSON до 16 КБ). Как отчёт доходит при включённом VPN и мёртвых серверах — [06](06-subscription-serving.md), часть 5. | `bot/core/web_server.py` · `WebAppServer.handle_neko_sos` |
 | B2 | Токен /sub должен найти пользователя (404), статус demo, paid или support_topic (410), тело ≤16 КБ (413) и JSON (400). Повторная проверка ключа в `handle_app_sos` (`no_key`) через этот вход не срабатывает. | `bot/core/web_server.py` · `WebAppServer.handle_neko_sos`; `bot/services/subscription.py` · `SubscriptionService.find_user_by_token` |
 | B3 | Ответ с кодом ошибки, без строки и отчёта. | `bot/core/web_server.py` · `WebAppServer.handle_neko_sos` |
 | B4 | Строки «что работает» без HTML и без «шаг 2»; аварийная ссылка в формате FlClash. | `bot/services/sos.py` · `SosService.handle_app_sos`; `bot/services/sos.py` · `status_lines`; `bot/services/sos.py` · `emergency_urls` |

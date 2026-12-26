@@ -74,14 +74,15 @@ class TestCommittedFile:
         # in order, and since 2026-11-18 users' subscriptions come from
         # entry (§60), which needs neither exit nor the tunnel. Network
         # diagnostics probe and upload to the first endpoint only, through
-        # the VPN (§67), and the profile sends entry's address DIRECT
-        # (GEOIP,RU): the probe would pass with the tunnel down, and
-        # entry's nginx would log the phone's own address.
+        # the VPN (§67), and the profile sends entry's address DIRECT, the
+        # mirror too when no server answers (§85): the probe would pass
+        # with the tunnel down, and entry's nginx would log the phone's
+        # own address.
         users, mirror = 'https://radar.nekoweather.xyz:8443', 'https://sub.nekoweather.xyz:2096'
         doc, _, _ = ns.decode(json.loads(ns.SIGNED.read_text(encoding='utf-8')))
         endpoints = doc['endpoints']
         assert users in endpoints and mirror in endpoints
-        assert endpoints[0] != users
+        assert endpoints[0] not in (users, mirror)
         assert endpoints.index(users) < endpoints.index(mirror)
 
     def test_every_preinstall_app_stays_out_of_the_vpn(self):
