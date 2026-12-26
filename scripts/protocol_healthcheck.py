@@ -109,7 +109,10 @@ a certificate with the name clients send. Now:
   * every run a throwaway sing-box in the probe sidecar, with a copy of the
     probe's hy2 outbound, makes a NEW session (``collect_hy2_fresh``). Two
     attempts failed: hy2 is DOWN whatever the probe rows say, and
-    ``entry_fresh:hy2`` pages.
+    ``entry_fresh:hy2`` pages. Both failed at the server's NAME: that is the
+    sidecar's DNS, hy2 was never asked: ``entry_fresh_dns:hy2`` (warn);
+  * the containers that look names up (the sidecars, the RU exit) ask the DNS
+    servers the node has today: ``entry_dns:containers`` (warn).
 
 HOW TO RUN (as root on the ENTRY host; plain python3, no bot imports)
 ---------------------------------------------------------------------
@@ -315,6 +318,14 @@ FRESH_GAP_S = 5                  # between the two attempts
 # Keys whose values are secrets in a sing-box outbound: scrubbed from what the
 # throwaway sing-box prints before a line of it reaches the report.
 SECRET_KEYS = ('password', 'uuid', 'private_key', 'pre_shared_key', 'psk', 'auth_str', 'token')
+# A container copies the node's DNS servers when it starts and never looks
+# again (§78). Entry's list changed on 2026-12-19; these three went on asking
+# a server that no longer answers, 5 s for every name. The bot's container is
+# left out: every deploy makes it anew.
+DNS_CONTAINERS = (PROBE_SIDECAR, MIHOMO_SIDECAR, 'ru-exit')
+DNS_KEY = 'entry_dns:containers'
+# The files of the node Docker copies the list from; it names the one it took.
+NODE_RESOLV = ('/etc/resolv.conf', '/run/systemd/resolve/resolv.conf')
 
 # Which exit inbound serves which probed protocol (xhttp inbound-2054
 # is not probed — sing-box has no XHTTP transport).
@@ -1210,8 +1221,9 @@ head -c 3000 "$f.log"
 '''
 
 # sing-box's log line: level, the seconds counter, the connection's id and age.
-_SB_LINE = re.compile(r'^(?:\x1b\[[0-9;]*m)*(FATAL|ERROR|WARN)(?:\x1b\[[0-9;]*m)*'
-                      r'(?:\[\d+\])?\s*(?:\[\d+ [^\]]*\]\s*)?(.*)$')
+# It colours the level and the id even into a file.
+_SB_COLOUR = re.compile(r'\x1b\[[0-9;]*m')
+_SB_LINE = re.compile(r'^(FATAL|ERROR|WARN)(?:\[\d+\])?\s*(?:\[\d+ [^\]]*\]\s*)?(.*)$')
 # What a finished request leaves in the log of a session that worked.
 _SB_BENIGN = ('use of closed network connection',)
 
@@ -1220,7 +1232,7 @@ def _singbox_error(log_text) -> Optional[str]:
     """The first FATAL/ERROR line of a sing-box log (else the first WARN),
     without its prefix and the HTTP inbound's "process connection from …"."""
     found: Dict[str, str] = {}
-    for line in str(log_text or '').splitlines():
+    for line in _SB_COLOUR.sub('', str(log_text or '')).splitlines():
         m = _SB_LINE.match(line.strip())
         if not m or any(b in m.group(2) for b in _SB_BENIGN):
             continue
@@ -1229,11 +1241,29 @@ def _singbox_error(log_text) -> Optional[str]:
     return found.get('ERROR') or found.get('WARN')
 
 
-def parse_fresh_output(stdout, stderr, rc, secrets=()) -> dict:
+def _no_address(error, servers) -> bool:
+    """Did sing-box get no address for its own server (one of ``servers``), so
+    that nothing was sent to it? As v1.11.15, the sidecar's version, puts it:
+    ``lookup <server>: i/o timeout``, ``lookup <server> on 127.0.0.11:53:
+    server misbehaving``, and ``name error`` for a name that has none.
+
+    The name must be the server's own. When EXIT cannot look a site up, the
+    session is there and the line reads ``remote error: resolve error: lookup
+    www.gstatic.com …: no such host``: no site opens for anyone, and that is
+    a failure of hy2. Pure."""
+    text = str(error or '')
+    return bool(servers) and (
+        text.endswith('open outbound connection: name error')
+        or any(re.search(rf'\blookup {re.escape(str(name))}(?: on |: )', text) for name in servers))
+
+
+def parse_fresh_output(stdout, stderr, rc, secrets=(), servers=()) -> dict:
     """One attempt of FRESH_SH: ``state`` ok (a 2xx came back through the
     session), fail (it did not; ``error`` = why, from sing-box's log or
-    wget), or error (the check itself could not run: no sidecar, no
-    sing-box, a config it refused). Everything shown is scrubbed. Pure."""
+    wget), dns (the sidecar's DNS gave no address for one of ``servers``, the
+    outbound's own: hy2 was never asked), or error (the check itself could
+    not run: no sidecar, no sing-box, a config it refused). Everything shown
+    is scrubbed. Pure."""
     text = str(stdout or '')
     lines = text.splitlines()
     head, _, rest = text.partition('--- wget')
@@ -1257,8 +1287,21 @@ def parse_fresh_output(stdout, stderr, rc, secrets=()) -> dict:
     wget_line = next((ln.strip() for ln in wget_out.splitlines()
                       if ln.strip() and not ln.strip().startswith('HTTP/')), '')
     why = sb_err or wget_line or f"wget rc={m.group(1) if m else '?'}"
-    out.update(state='fail', error=scrub(why, secrets)[:200])
+    out.update(state='dns' if _no_address(sb_err, servers) else 'fail',
+               error=scrub(why, secrets)[:200])
     return out
+
+
+def dns_servers(text) -> List[str]:
+    """The DNS servers a resolv.conf leads to, in the order they are asked. In
+    a container on a network of its own the only ``nameserver`` is Docker's
+    127.0.0.11, and Docker writes the servers behind it into a comment:
+    ``# ExtServers: [host(192.0.2.1) 192.0.2.2]``. ``[]``: it does not say. Pure."""
+    behind = re.search(r'^# ExtServers: \[(.*)\]\s*$', str(text or ''), re.M)
+    if behind:
+        return [re.sub(r'^host\((.*)\)$', r'\1', word) for word in behind.group(1).split()]
+    return [ip for ip in re.findall(r'^\s*nameserver\s+(\S+)', str(text or ''), re.M)
+            if ip != '127.0.0.11']
 
 
 # ---------------------------------------------------------------------------
@@ -1362,7 +1405,9 @@ def collect_hy2_fresh(run=None, sleep=time.sleep, pick_port=None) -> dict:
     outbound, one request through it; a second attempt (a new process, the
     other target) only after a failure. ``ok`` True: a session came up;
     False: both attempts failed; None: the check could not run (``error``),
-    ``absent`` when the probe has no hy2 at all. Nothing secret leaves:
+    ``absent`` when the probe has no hy2 at all, ``dns`` (the server's name)
+    when both attempts ended at the sidecar's DNS. One attempt that ended
+    there and one that hy2 failed are hy2's failure. Nothing secret leaves:
     the config goes in on stdin, what comes back is scrubbed."""
     run = run or _run
     pick_port = pick_port or (lambda: random.randint(*FRESH_PORTS))
@@ -1384,22 +1429,60 @@ def collect_hy2_fresh(run=None, sleep=time.sleep, pick_port=None) -> dict:
         if built is None:
             return {'ok': None, 'absent': True, 'error': f'в конфиге пробы нет {FRESH_INBOUND}'}
         config, secrets, sni = built
+        servers = [o['server'] for o in config['outbounds'] if o.get('server')]
         script = FRESH_SH % {'run_s': FRESH_RUN_S, 'hex': '%04X' % port, 'port': port,
                              'wget_s': FRESH_WGET_S, 'target': target}
         started = time.monotonic()
         rc, so, se = run(['docker', 'exec', '-i', PROBE_SIDECAR, 'sh', '-c', script],
                          FRESH_RUN_S + 10, stdin=json.dumps(config))
-        attempt = parse_fresh_output(so, se, rc, secrets)
+        attempt = parse_fresh_output(so, se, rc, secrets, servers)
         attempt.update(target=target, secs=round(time.monotonic() - started, 1))
         tries.append(attempt)
-        if attempt['state'] != 'fail':
+        if attempt['state'] not in ('fail', 'dns'):
             break
     states = {t['state'] for t in tries}
-    ok = True if 'ok' in states else (False if states == {'fail'} else None)
+    ok = True if 'ok' in states else (None if 'error' in states or states == {'dns'} else False)
     out = {'ok': ok, 'sni': sni, 'tries': tries}
-    if ok is None:
+    if states == {'dns'}:
+        out['dns'] = servers[0]
+        out['error'] = (f'DNS в контейнере {PROBE_SIDECAR} не дал адрес {servers[0]}: '
+                        + tries[-1]['error'].rsplit(': ', 1)[-1])
+    elif ok is None:
         out['error'] = next((t.get('error') for t in tries if t['state'] == 'error'), None)
     return out
+
+
+def _container_dns(path: str) -> Optional[dict]:
+    """The DNS servers in the resolv.conf Docker keeps for a container at
+    ``path`` and those in the node's file it was copied from: ``{'has': …,
+    'node': …}``. ``{}``: servers of its own (``--dns``), nothing to compare.
+    None: the files do not say."""
+    try:
+        with open(path, encoding='utf-8', errors='replace') as fh:
+            text = fh.read(65536)
+        if re.search(r'^# Overrides: \[[^\]]*\bnameservers\b', text, re.M):
+            return {}
+        source = re.search(r"^# Based on host file: '([^']+)'", text, re.M)
+        if not source or source.group(1) not in NODE_RESOLV:
+            return None
+        with open(source.group(1), encoding='utf-8', errors='replace') as fh:
+            lists = {'has': dns_servers(text), 'node': dns_servers(fh.read(65536))}
+    except OSError:
+        return None
+    return lists if lists['has'] and lists['node'] else None
+
+
+def collect_container_dns() -> Optional[Dict[str, Optional[dict]]]:
+    """``{container: _container_dns}`` for the running DNS_CONTAINERS: one
+    ``docker inspect`` and files on the node, no ``exec``. A container that is
+    missing or stopped is left out (it copies the list when it starts). None:
+    docker could not be asked."""
+    rc, so, se = _run(['docker', 'inspect', '-f',
+                       '{{.Name}}|{{.State.Status}}|{{.ResolvConfPath}}', *DNS_CONTAINERS], 10)
+    if rc != 0 and not so.strip() and 'no such object' not in se.lower():
+        return None
+    rows = [(line.strip().lstrip('/').split('|') + ['', ''])[:3] for line in so.splitlines()]
+    return {name: _container_dns(path) for name, state, path in rows if state == 'running'}
 
 
 def collect_layer_a() -> dict:
@@ -1479,6 +1562,10 @@ def collect_layer_b(env: Optional[dict] = None) -> dict:
         out['wait_front'] = collect_wait_front()
     except Exception:                         # noqa: BLE001 - not looked, never "fine"
         out['wait_front'] = None
+    try:
+        out['dns'] = collect_container_dns()
+    except Exception:                         # noqa: BLE001 - not looked, never "fine"
+        out['dns'] = None
     if errors:
         out['ok'] = False
         out['error'] = '; '.join(errors)
@@ -3257,9 +3344,11 @@ def acme_verdict(c: dict, env: dict) -> Tuple[List[dict], List[str]]:
 
 
 def fresh_failure(fresh: dict) -> str:
-    """Why the fresh hy2 session failed, in a few words."""
+    """Why the fresh hy2 session failed, in a few words: the last attempt that
+    says, one that reached hy2 before one that ended at the sidecar's DNS."""
     tries = [t for t in fresh.get('tries') or [] if isinstance(t, dict)]
-    last = next((t.get('error') for t in reversed(tries) if t.get('error')), None)
+    told = sorted((t for t in tries if t.get('error')), key=lambda t: t.get('state') != 'dns')
+    last = told[-1]['error'] if told else None
     return f'{len(tries)} попытки через {PROBE_SIDECAR}' + (f': {last}' if last else '')
 
 
@@ -3281,25 +3370,66 @@ def entry_fresh_verdict(b: dict, off) -> Tuple[List[dict], List[str]]:
     """(findings, unjudged keys) for the fresh hy2 session (§78):
     ``entry_fresh:hy2`` critical when both attempts failed; a check that
     could not run is ``entry_fresh_unread:hy2`` (warn) and leaves the first
-    key as it was. hy2 switched off in the cascade, or a probe without hy2:
-    nothing to say."""
-    key, unread = 'entry_fresh:hy2', 'entry_fresh_unread:hy2'
+    key as it was. So does one that ended at the sidecar's DNS twice,
+    ``entry_fresh_dns:hy2`` (warn): hy2 was never asked. 60 runs in the week
+    from 2026-12-19 had called it dead for that. hy2 switched off in the
+    cascade, or a probe without hy2: nothing to say."""
+    key, unread, dns = 'entry_fresh:hy2', 'entry_fresh_unread:hy2', 'entry_fresh_dns:hy2'
     fresh = b.get('hy2_fresh')
     if not isinstance(fresh, dict):
-        return [], [key, unread]
+        return [], [key, unread, dns]
     if 'hy2' in off or fresh.get('absent'):
         return [], []
+    if fresh.get('dns'):
+        return [{'key': dns, 'severity': 'warn', 'layer': 'b',
+                 'title': f"свежая сессия hy2 не проверена: {fresh.get('error')}",
+                 'next': (f"getent hosts {fresh['dns']} && docker restart {PROBE_SIDECAR}  "
+                          '# §78: DNS-серверы контейнер берёт с узла при старте; узел сам не '
+                          'знает адреса — чинить его /etc/resolv.conf')}], [key]
     if fresh.get('ok') is None:
         return [{'key': unread, 'severity': 'warn', 'layer': 'b',
                  'title': f"свежая сессия hy2 не проверена: {fresh.get('error') or '?'}",
                  'next': f'docker ps -a --filter name={PROBE_SIDECAR}; '
-                         f'docker exec {PROBE_SIDECAR} sing-box version  # §78'}], [key]
+                         f'docker exec {PROBE_SIDECAR} sing-box version  # §78'}], [key, dns]
     if fresh.get('ok') is False:
         return [{'key': key, 'severity': 'critical', 'layer': 'b',
                  'title': (f'hy2: новая сессия не устанавливается ({fresh_failure(fresh)}); '
                            'живут только старые, пробы на своей долгой сессии этого не видят'),
                  'next': HY2_FRESH_NEXT}], []
     return [], []
+
+
+def entry_dns_verdict(b: dict) -> Tuple[List[dict], List[str]]:
+    """(findings, unjudged keys) for the DNS servers entry's containers ask
+    (``collect_container_dns``, §78). ``entry_dns:containers``, warn: a
+    container was started with other servers than the node has now, or with
+    the same ones in another order (they are asked in turn). A restart copies
+    the list again. Loopback and IPv6 servers are not compared: Docker does
+    not hand them to a container on its default bridge. Docker not asked, or
+    a list that could not be read while the others are right: the key stays
+    as it was."""
+    dns = b.get('dns')
+    if not isinstance(dns, dict):
+        return [], [DNS_KEY]
+
+    def handed(servers) -> List[str]:
+        return [ip for ip in servers if ':' not in ip and not ip.startswith('127.')]
+
+    old: Dict[str, List[str]] = {}               # the old list -> who has it
+    now_list: List[str] = []
+    for name, lists in dns.items():
+        if lists and handed(lists['node']) and handed(lists['has']) != handed(lists['node']):
+            old.setdefault(', '.join(lists['has']), []).append(name)
+            now_list = lists['node']
+    if not old:
+        return [], [DNS_KEY] if None in dns.values() else []
+    who = [name for names in old.values() for name in names]
+    return [{'key': DNS_KEY, 'severity': 'warn', 'layer': 'b',
+             'title': ('контейнеры на entry спрашивают старые DNS-серверы: '
+                       + '; '.join(f"{', '.join(names)} ({has})" for has, names in old.items())
+                       + f"; на узле теперь {', '.join(now_list)}"),
+             'next': (f"docker restart {' '.join(who)}  "
+                      '# §78: список контейнер берёт с узла при старте')}], []
 
 
 def cert_lines(layers: dict, now: datetime) -> List[str]:
@@ -3345,6 +3475,7 @@ def unjudged_for(layers: dict, now: Optional[datetime] = None) -> List[str]:
         out += [f'entry_dnat:{tag}' for tag in ENTRY_DNAT_FOR
                 if tag not in off and entry_udp_gaps(tag, b) is None]
         out += entry_tls_verdict(b, now)[1] + entry_fresh_verdict(b, off)[1]
+        out += entry_dns_verdict(b)[1]
         out += ru_reach_verdict(b, env)[1]
     if c.get('ok'):
         out += exit_guard(c)[1] + exit_servers(c, _cascade_off(layers))[1]
@@ -3418,6 +3549,7 @@ def findings_for(layers: dict, now: Optional[datetime] = None) -> List[dict]:
     # Their own looks, whatever entry's iptables answered (§78).
     out.extend(entry_tls_verdict(b, now)[0])
     out.extend(entry_fresh_verdict(b, off)[0])
+    out.extend(entry_dns_verdict(b)[0])
     out.extend(ru_reach_verdict(b, env)[0])
     if b.get('ok'):
         for tag in ENTRY_DNAT_FOR:
