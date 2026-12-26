@@ -12,6 +12,7 @@ import hashlib
 import ipaddress
 import math
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from urllib.parse import parse_qs, unquote, urlencode
 from aiohttp import web
 from pathlib import Path
@@ -27,6 +28,8 @@ from bot.services.xui_service import XUIService
 from bot.services.system_stats import SystemStatsService
 from bot.services.subscription import SubscriptionService
 from bot.services.bot_token import BotTokenChanger
+from bot.services.site_weather import ANSWER_S as SITE_WEATHER_ANSWER_S
+from bot.services.site_weather import SiteWeather, place_of
 from bot.services.watchdog_link import AUTH_SCHEME as WATCHDOG_AUTH_SCHEME
 from bot.services.watchdog_link import PROXY_HEADERS as WATCHDOG_PROXY_HEADERS
 from bot.services.watchdog_link import WatchdogLink
@@ -124,6 +127,10 @@ NEKO_SOS_MAX_BODY = 16 * 1024
 # scripts/neko_settings.py signs it on the dev machine; deployed with bot/.
 NEKO_SETTINGS_PATH = Path(__file__).resolve().parents[1] / 'neko' / 'settings.json'
 
+# GET /api/site/weather: so many wait for OpenWeather at once, the next ones
+# are told to come later (handle_site_weather).
+SITE_WEATHER_MAX_WAITING = 8
+
 # Networks whose addresses are a hop in front of the client, never the
 # client's own network (see handle_subscription).
 CDN_HOP_ASNS = frozenset({'AS13335'})  # Cloudflare
@@ -157,6 +164,14 @@ class WebAppServer:
         # Settings → «Сторож бота»: the watchdog bot's token on its way to
         # DE, and what the watchdog is handed when it asks (§83).
         self.watchdog_link = WatchdogLink(config, db)
+        # Settings → «Погода для сайта»: the OpenWeather key of the site on
+        # entry, and the weather the site gets with it (§90). Its calls wait
+        # for OpenWeather in two threads of their own: the default pool
+        # serves /sub's lookups (§24).
+        self.site_weather = SiteWeather(db)
+        self._site_weather_pool = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix='site-weather')
+        self._site_weather_waiting = 0
         # Connected admin WebSocket clients. handle_user_action /
         # broadcast / other writes publish a dict here so every
         # client repaints instantly instead of waiting for the next
@@ -229,6 +244,10 @@ class WebAppServer:
         # token, the chat, the topic). Its own key in the Authorization
         # header; never through a proxy (bot/services/watchdog_link.py).
         self.app.router.add_get('/api/watchdog/settings', self.handle_watchdog_settings)
+        # The weather for the site on entry (bot/services/site_weather.py).
+        # Asked by nginx on this machine; never through a proxy.
+        self.app.router.add_get('/api/site/weather/{lat}/{lon}', self.handle_site_weather,
+                                allow_head=False)
         # Sing-box subscription endpoint. Public — the path token is
         # the auth (HMAC of the user's UUID with the pinned subscription
         # secret as key, SubscriptionService.derive_token).
@@ -327,6 +346,17 @@ class WebAppServer:
         )
         self.app.router.add_post(
             '/api/admin/watchdog/apply', self.handle_admin_watchdog_apply,
+        )
+        # Settings → «Погода для сайта»
+        self.app.router.add_get('/api/admin/openweather', self.handle_admin_openweather_get)
+        self.app.router.add_post(
+            '/api/admin/openweather/challenge', self.handle_admin_openweather_challenge,
+        )
+        self.app.router.add_post(
+            '/api/admin/openweather/apply', self.handle_admin_openweather_apply,
+        )
+        self.app.router.add_post(
+            '/api/admin/openweather/clear', self.handle_admin_openweather_clear,
         )
         # Failure-report / ASN-heatmap endpoints — back the new Signals
         # dashboard tab where the operator triages user complaints and
@@ -3935,6 +3965,85 @@ class WebAppServer:
         if status == 404:
             return web.Response(status=404, text='404: Not Found')
         return web.json_response(payload, status=status, headers=self._NO_STORE)
+
+    # ---- Settings → «Погода для сайта» (bot/services/site_weather.py) ----
+
+    async def _ask_site_weather(self, call, *args, **kwargs):
+        return await asyncio.get_running_loop().run_in_executor(
+            self._site_weather_pool, partial(call, *args, **kwargs))
+
+    async def handle_admin_openweather_get(self, request: web.Request) -> web.Response:
+        """GET /api/admin/openweather — whether OpenWeather takes the key,
+        whether One Call answers, when the site last asked. Of the key, its
+        first four characters."""
+        tg_user = self._validate_admin(request)
+        if not tg_user:
+            return web.json_response({'error': 'Unauthorized'}, status=401)
+        data = await self._ask_site_weather(self.site_weather.status)
+        return web.json_response(data, headers=self._NO_STORE)
+
+    async def handle_admin_openweather_challenge(self, request: web.Request) -> web.Response:
+        """POST /api/admin/openweather/challenge — a one-time share to seal
+        the key against (bot/utils/token_envelope.py)."""
+        tg_user, error = self._validate_admin_with_rate_limit(request)
+        if error is not None:
+            return error
+        return web.json_response(self.site_weather.challenge(), headers=self._NO_STORE)
+
+    async def handle_admin_openweather_apply(self, request: web.Request) -> web.Response:
+        """POST /api/admin/openweather/apply ``{id, A, ct, tag}`` — the sealed
+        key. Checks it with OpenWeather and keeps it."""
+        tg_user, error = self._validate_admin_with_rate_limit(request)
+        if error is not None:
+            return error
+        raw = await read_body(request, self.BOT_TOKEN_MAX_BODY)
+        if raw is None:
+            return web.json_response({'ok': False, 'error': 'too_large'}, status=413)
+        try:
+            body = json.loads(raw.decode('utf-8'))
+        except (UnicodeDecodeError, ValueError):
+            return web.json_response({'ok': False, 'error': 'invalid json'}, status=400)
+        status, payload = await self._ask_site_weather(
+            self.site_weather.apply, str(tg_user.get('id')), body)
+        return web.json_response(payload, status=status, headers=self._NO_STORE)
+
+    async def handle_admin_openweather_clear(self, request: web.Request) -> web.Response:
+        """POST /api/admin/openweather/clear — forget the key."""
+        tg_user, error = self._validate_admin_with_rate_limit(request)
+        if error is not None:
+            return error
+        status, payload = await self._ask_site_weather(
+            self.site_weather.clear, str(tg_user.get('id')))
+        return web.json_response(payload, status=status, headers=self._NO_STORE)
+
+    async def handle_site_weather(self, request: web.Request) -> web.Response:
+        """GET /api/site/weather/<lat>/<lon> — OpenWeather's weather for the
+        site on entry; nginx there asks for it and keeps the answer.
+
+        The address holds a visitor's place, to 0.1°: no line of it in the
+        logs. 404 in aiohttp's own words when there is no key, and to a
+        request that came through a proxy: the route is for entry's nginx,
+        not for whoever finds the bot behind Caddy or Cloudflare."""
+        unlogged()
+        place = place_of('{lat}/{lon}'.format(**request.match_info))
+        if place is None or any(name in request.headers for name in WATCHDOG_PROXY_HEADERS):
+            return web.Response(status=404, text='404: Not Found')
+        if self._site_weather_waiting >= SITE_WEATHER_MAX_WAITING:
+            return web.Response(status=503, text='Busy', headers={'Retry-After': '10'})
+        self._site_weather_waiting += 1
+        try:
+            status, body = await self._ask_site_weather(
+                self.site_weather.answer, *place,
+                deadline=time.monotonic() + SITE_WEATHER_ANSWER_S)
+        except Exception as e:  # noqa: BLE001: aiohttp would log the address with it
+            logger.error(f'site weather: request failed: {type(e).__name__}')
+            return web.Response(status=500, text='Error')
+        finally:
+            self._site_weather_waiting -= 1
+        if body is None:
+            text = {404: '404: Not Found', 429: 'Too many requests'}.get(status, 'No answer')
+            return web.Response(status=status, text=text)
+        return web.json_response(body, headers=self._NO_STORE)
 
     async def handle_admin_plans_get(self, request: web.Request) -> web.Response:
         """Return the active Stars pricing ladder for the buy menu.

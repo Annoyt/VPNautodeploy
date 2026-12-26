@@ -1055,6 +1055,176 @@ class TestWatchdogSettings:
         page.close()
 
 
+# ---------------------------------------------------------------------------
+# Settings → «Погода для сайта»: the page seals the OpenWeather key, the bot
+# checks it with OpenWeather and gives the site its weather
+# (bot/services/site_weather.py ↔ app.js applyOpenweather; AGENTS.md §90).
+# ---------------------------------------------------------------------------
+
+OW_KEY = 'c0ffee00' * 4
+
+
+class SiteWeatherStack:
+    """Its own server; OpenWeather is a function that takes the keys in
+    ``keys`` and has One Call for those in ``subscribed``."""
+
+    def __init__(self, tmp_path):
+        from unittest.mock import Mock
+
+        from bot.core.database import Database
+        from bot.core.web_server import WebAppServer
+        from bot.services import site_weather as sw
+        from .conftest import E2E_ADMIN_ID, serve_in_thread
+
+        self.sw = sw
+        self.admin = E2E_ADMIN_ID
+        self.keys, self.subscribed, self.asked = {OW_KEY}, set(), []
+        self.late = 0
+        self.db = Database(str(tmp_path / 'bot.db'))
+        config = Mock()
+        config.BOT_TOKEN = TB_OLD
+        config.PAID_TRAFFIC_GB = 100
+        config.is_admin = lambda uid: str(uid) == E2E_ADMIN_ID
+        self.server = WebAppServer(config, self.db, xui_service=Mock())
+        self.server.notification_service = Mock()
+        self.site = sw.SiteWeather(self.db, ask=self._ask, clock=self._clock)
+        self.server.site_weather = self.site
+        self.base = serve_in_thread(self.server, name='e2e-openweather')
+
+    def _clock(self):
+        import time
+        return time.time() + self.late
+
+    def _ask(self, path, params, key, *, deadline, on_call):
+        on_call()
+        self.asked.append((path, key))
+        if key not in self.keys:
+            raise self.sw.Refused('HTTP 401')
+        if path.startswith(self.sw.ONE_CALL):
+            if key not in self.subscribed:
+                raise self.sw.Refused('HTTP 401')
+            return {'timezone_offset': 0, 'data': [{'dt': 1, 'temp': 3.5}]}
+        step = {'dt': 1, 'main': {'temp': 3.5}}
+        return {**step, 'list': [step]}
+
+    def url(self):
+        from bot.utils.admin_token import make_admin_token
+        return f'{self.base}/?admin_token={make_admin_token(TB_OLD, self.admin)}'
+
+    def the_site_asks(self):
+        """nginx's question for a visitor's page; None when there is no
+        such route."""
+        import urllib.error
+        import urllib.request
+        try:
+            with urllib.request.urlopen(f'{self.base}/api/site/weather/64.1/-21.9', timeout=10) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            assert e.code == 404
+            return None
+
+
+@pytest.fixture
+def openweather_stack(tmp_path):
+    return SiteWeatherStack(tmp_path)
+
+
+def _open_openweather_section(page_factory, stack):
+    page = page_factory(users_tab=False, url=stack.url())
+    page.click('[data-tab="settings"]')
+    page.wait_for_selector('#openweather-status .bottoken-line')
+    return page
+
+
+def _openweather_says(page, box, *words):
+    """``box`` (status or result) once it says one of ``words`` or an error."""
+    page.wait_for_function(
+        """([id, words]) => {
+            const t = document.getElementById(id).textContent;
+            return t.startsWith('⚠') || words.some(w => t.includes(w));
+        }""", arg=[f'openweather-{box}', list(words)], timeout=20000)
+    return page.inner_text(f'#openweather-{box}')
+
+
+class TestSiteWeatherSettings:
+
+    def test_the_browser_seals_and_the_site_gets_its_weather(self, page_factory, openweather_stack):
+        stack = openweather_stack
+        page = _open_openweather_section(page_factory, stack)
+        assert page.inner_text('#openweather-status') == 'Ключа нет: сайт берёт погоду из Open-Meteo'
+        assert page.is_hidden('#openweather-clear')
+        page.fill('#openweather-key', f' {OW_KEY} ')
+        page.click('#openweather-apply')
+        assert _openweather_says(page, 'result', 'Ключ принят') == '✅ Ключ принят'
+        # the bot opened what Chromium sealed and asked OpenWeather with it
+        assert {key for _, key in stack.asked} == {OW_KEY}
+        status = _openweather_says(page, 'status', '✅ OpenWeather принимает ключ')
+        assert '✅ OpenWeather принимает ключ c0ff…' in status
+        assert 'One Call не подключён' in status and f'(админ {stack.admin})' in status
+        assert 'Сайт ещё не спрашивал о погоде' in status
+        assert page.input_value('#openweather-key') == '' and OW_KEY not in page.content()
+        assert page.is_visible('#openweather-clear')
+        assert stack.the_site_asks()['current']['main'] == {'temp': 3.5}
+        # the owner subscribes to One Call and presses ⟳
+        stack.subscribed.add(OW_KEY)
+        stack.late += 61
+        page.click('#openweather-reload')
+        status = _openweather_says(page, 'status', 'One Call подключён')
+        assert 'Вызовов за сутки: 2 из 900' in status and 'спрашивал о погоде' in status
+        assert stack.the_site_asks()['api'] == '4.0'
+        page.close()
+
+    def test_a_key_openweather_has_not_switched_on_yet(self, page_factory, openweather_stack):
+        stack = openweather_stack
+        stack.keys.clear()
+        page = _open_openweather_section(page_factory, stack)
+        page.fill('#openweather-key', OW_KEY)
+        page.click('#openweather-apply')
+        assert 'ещё не включил' in _openweather_says(page, 'result', 'Ключ')
+        assert '⏳ OpenWeather пока не принимает ключ c0ff…' in _openweather_says(
+            page, 'status', 'ключ c0ff')
+        # it is switched on later: nobody types it again
+        stack.keys.add(OW_KEY)
+        stack.late += 61
+        page.click('#openweather-reload')
+        _openweather_says(page, 'status', '✅ OpenWeather принимает ключ c0ff…')
+        assert page.inner_text('#openweather-result') == ''      # what it said is no longer so
+        # and then the key is deleted in OpenWeather's own dashboard
+        stack.keys.clear()
+        stack.late += 61
+        page.click('#openweather-reload')
+        assert 'больше не принимает' in _openweather_says(page, 'status', 'больше не принимает')
+        page.close()
+
+    def test_a_bot_token_never_leaves_the_page(self, page_factory, openweather_stack):
+        page = _open_openweather_section(page_factory, openweather_stack)
+        sent = []
+        page.on('request', lambda r: sent.append(r.url) if r.method == 'POST' else None)
+        for text, words in ((f'{TB_ID}:AAE' + 'x' * 32, 'Это токен бота'), ('', 'не похоже на ключ'),
+                            ('ключ от сайта', 'не похоже на ключ')):
+            page.fill('#openweather-key', text)
+            page.click('#openweather-apply')
+            assert words in page.inner_text('#openweather-result')
+        assert sent == [] and openweather_stack.asked == []
+        page.close()
+
+    def test_the_key_is_taken_away(self, page_factory, openweather_stack):
+        stack = openweather_stack
+        page = _open_openweather_section(page_factory, stack)
+        page.fill('#openweather-key', OW_KEY)
+        page.click('#openweather-apply')
+        _openweather_says(page, 'status', '✅ OpenWeather принимает ключ')
+        page.click('#openweather-clear')
+        assert 'Убрать ключ' in page.inner_text('#modal-title')
+        page.click('#modal-cancel')
+        assert stack.the_site_asks() is not None
+        page.click('#openweather-clear')
+        page.click('#modal-confirm')
+        assert _openweather_says(page, 'status', 'Ключа нет').startswith('Ключа нет')
+        assert page.is_hidden('#openweather-clear') and stack.the_site_asks() is None
+        page.close()
+
+
 # ------------------------------------------------- users added by email ----
 
 EMAIL_USER_MAIL = 'ivan@example.com'
